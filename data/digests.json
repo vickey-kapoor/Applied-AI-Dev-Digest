@@ -1,6 +1,14 @@
 {
   "digests": [
     {
+      "date": "2026-12-10",
+      "run_at": "2026-12-10T18:01:54.935065Z",
+      "top_paper_id": "f30ae759-cbc8-5101-9d28-656fdf290bf2",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "48611115111"
+    },
+    {
       "date": "2026-12-09",
       "run_at": "2026-12-09T18:01:12.164907Z",
       "top_paper_id": "08960ab8-6c50-54cc-bc43-a4511bd0df5e",
@@ -711,14 +719,6 @@
       "papers_fetched": 2,
       "telegram_sent": true,
       "workflow_run_id": "34632388208"
-    },
-    {
-      "date": "2026-09-10",
-      "run_at": "2026-09-10T17:34:56.447077Z",
-      "top_paper_id": "53142528-7498-5f81-a0cb-ccadb59f8586",
-      "papers_fetched": 2,
-      "telegram_sent": true,
-      "workflow_run_id": "34509033749"
     }
   ]
 }

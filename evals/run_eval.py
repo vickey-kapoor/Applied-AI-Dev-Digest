@@ -23,7 +23,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.ai_text import sanitize_prompt_text
-from src.constants import DEDUP_SIMILARITY_THRESHOLD, EXCLUDE_KEYWORDS, OPENAI_MODEL
+from src.constants import (
+    DEDUP_SIMILARITY_THRESHOLD,
+    EXCLUDE_KEYWORDS,
+    OPENAI_MAX_TOKENS_BUNDLE,
+    OPENAI_MAX_TOKENS_RANKING,
+    OPENAI_MODEL,
+)
 from src.news_summarizer import verify_summary_grounding
 from src.relevance_filter import (
     deduplicate_items,
@@ -50,9 +56,70 @@ LEGACY_ENABLED_KEYWORDS = [
     "agent", "tool use", "multi-agent", "autonomous", "agentic",
 ]
 
-# Approximate gpt-4o-mini list pricing ($ per 1M tokens) for cost estimation only
+# Approximate gpt-4o-mini list pricing ($ per 1M tokens) for conservative budget enforcement
 _EST_INPUT_USD_PER_1M = 0.15
 _EST_OUTPUT_USD_PER_1M = 0.60
+_RANKER_MAX_ATTEMPTS = 3  # 1 initial + 2 retries in @retry_with_backoff
+_SUMMARY_MAX_ATTEMPTS = 3  # 1 initial + 2 retries in @retry_with_backoff
+
+
+class BudgetTracker:
+    """Enforces a hard USD spending cap using conservative worst-case pre-reservation
+    (accounting for max_tokens and retries) plus actual API response.usage tracking."""
+
+    def __init__(self, max_budget_usd: float):
+        if max_budget_usd <= 0:
+            raise ValueError("max_budget_usd must be positive")
+        self.max_budget_usd = float(max_budget_usd)
+        self.actual_spent_usd = 0.0
+        self.total_prompt_tokens = 0
+        self.total_completion_tokens = 0
+        self.calls_made = 0
+
+    @staticmethod
+    def tokens_to_usd(prompt_tokens: int, completion_tokens: int) -> float:
+        return (prompt_tokens / 1_000_000) * _EST_INPUT_USD_PER_1M + (
+            completion_tokens / 1_000_000
+        ) * _EST_OUTPUT_USD_PER_1M
+
+    @classmethod
+    def worst_case_call_usd(
+        cls,
+        prompt_chars: int,
+        max_output_tokens: int,
+        max_attempts: int = 3,
+    ) -> float:
+        # Conservative ~2 chars/token upper bound (well above English ~4 chars/token) + system overhead
+        est_prompt_tokens = max(500, (prompt_chars // 2) + 400)
+        single_attempt_usd = cls.tokens_to_usd(est_prompt_tokens, max_output_tokens)
+        return single_attempt_usd * max(1, max_attempts)
+
+    def can_afford(self, worst_case_usd: float) -> bool:
+        return (self.actual_spent_usd + worst_case_usd) <= self.max_budget_usd
+
+    def record_response_usage(self, response: Any, fallback_prompt_tokens: int, fallback_completion_tokens: int) -> float:
+        """Record actual token usage from an OpenAI response (falls back to conservative cap if absent)."""
+        usage = getattr(response, "usage", None)
+        prompt_tokens = getattr(usage, "prompt_tokens", None) if usage is not None else None
+        completion_tokens = getattr(usage, "completion_tokens", None) if usage is not None else None
+        if not isinstance(prompt_tokens, int) or prompt_tokens < 0:
+            prompt_tokens = fallback_prompt_tokens
+        if not isinstance(completion_tokens, int) or completion_tokens < 0:
+            completion_tokens = fallback_completion_tokens
+        cost = self.tokens_to_usd(prompt_tokens, completion_tokens)
+        self.total_prompt_tokens += prompt_tokens
+        self.total_completion_tokens += completion_tokens
+        self.actual_spent_usd += cost
+        self.calls_made += 1
+        return cost
+
+    def record_failed_attempt(self, fallback_prompt_tokens: int) -> float:
+        """Conservatively charge prompt tokens if an API attempt fails before returning usage."""
+        cost = self.tokens_to_usd(fallback_prompt_tokens, 0)
+        self.total_prompt_tokens += fallback_prompt_tokens
+        self.actual_spent_usd += cost
+        self.calls_made += 1
+        return cost
 
 
 def _active_phase_a_keywords() -> list[str]:
@@ -334,16 +401,24 @@ def evaluate_dataset(dataset: dict) -> dict[str, Any]:
 def estimate_llm_eval_cost(dataset_paths: list[Path]) -> dict[str, Any]:
     """Dry-run token & USD cost estimate for opt-in LLM evaluation ($0 spent)."""
     total_items = 0
+    worst_case_total_usd = 0.0
     for path in dataset_paths:
         data = json.loads(path.read_text(encoding="utf-8"))
-        total_items += len(data.get("items", []))
+        for record in data.get("items", []):
+            total_items += 1
+            item = record.get("item", {})
+            raw_len = len(item.get("title", "")) + len(item.get("raw_summary") or item.get("summary", ""))
+            worst_case_total_usd += BudgetTracker.worst_case_call_usd(
+                raw_len, OPENAI_MAX_TOKENS_RANKING, max_attempts=_RANKER_MAX_ATTEMPTS
+            )
+            worst_case_total_usd += BudgetTracker.worst_case_call_usd(
+                raw_len, OPENAI_MAX_TOKENS_BUNDLE, max_attempts=_SUMMARY_MAX_ATTEMPTS
+            )
 
-    # Estimate ~600 input tokens + ~220 output tokens per ranked/summarized item (upper bound)
+    # Expected typical usage (1 attempt each, ~650 input + ~250 output tokens)
     est_input_tokens = total_items * 650
     est_output_tokens = total_items * 250
-    est_usd = (est_input_tokens / 1_000_000) * _EST_INPUT_USD_PER_1M + (
-        est_output_tokens / 1_000_000
-    ) * _EST_OUTPUT_USD_PER_1M
+    est_usd = BudgetTracker.tokens_to_usd(est_input_tokens, est_output_tokens)
     return {
         "model": OPENAI_MODEL,
         "datasets": [str(p.name) for p in dataset_paths],
@@ -351,12 +426,57 @@ def estimate_llm_eval_cost(dataset_paths: list[Path]) -> dict[str, Any]:
         "estimated_input_tokens": est_input_tokens,
         "estimated_output_tokens": est_output_tokens,
         "estimated_cost_usd": round(est_usd, 4),
-        "recommended_hard_cap_usd": round(max(0.10, est_usd * 3), 2),
+        "worst_case_with_retries_usd": round(worst_case_total_usd, 4),
+        "recommended_hard_cap_usd": round(max(0.10, worst_case_total_usd * 1.2), 2),
     }
 
 
+def _install_usage_accounting_client(base_cls, tracker: BudgetTracker, max_output_tokens: int):
+    """Wrap OpenAI client class so every chat.completions.create attempt records real usage."""
+    class _TrackedOpenAI:
+        def __init__(self, *args, **kwargs):
+            self._inner = base_cls(*args, **kwargs)
+            self.chat = self._TrackedChat(self._inner.chat, tracker, max_output_tokens)
+
+        class _TrackedChat:
+            def __init__(self, inner_chat, budget: BudgetTracker, max_out: int):
+                self.completions = self._TrackedCompletions(inner_chat.completions, budget, max_out)
+
+            class _TrackedCompletions:
+                def __init__(self, inner_comp, budget: BudgetTracker, max_out: int):
+                    self._inner = inner_comp
+                    self._budget = budget
+                    self._max_out = max_out
+
+                def create(self, *args, **kwargs):
+                    msgs = kwargs.get("messages") or []
+                    prompt_chars = sum(len(str(m.get("content", ""))) for m in msgs if isinstance(m, dict))
+                    single_worst = BudgetTracker.worst_case_call_usd(
+                        prompt_chars, kwargs.get("max_tokens", self._max_out), max_attempts=1
+                    )
+                    if not self._budget.can_afford(single_worst):
+                        raise RuntimeError(
+                            f"Hard spending cap (${self._budget.max_budget_usd:.4f}) would be exceeded "
+                            f"(actual=${self._budget.actual_spent_usd:.4f}, next_worst_case=${single_worst:.4f})"
+                        )
+                    fallback_prompt_tokens = max(500, (prompt_chars // 2) + 400)
+                    try:
+                        resp = self._inner.create(*args, **kwargs)
+                    except Exception:
+                        self._budget.record_failed_attempt(fallback_prompt_tokens)
+                        raise
+                    self._budget.record_response_usage(
+                        resp,
+                        fallback_prompt_tokens=fallback_prompt_tokens,
+                        fallback_completion_tokens=int(kwargs.get("max_tokens", self._max_out)),
+                    )
+                    return resp
+
+    return _TrackedOpenAI
+
+
 def run_llm_evaluation(dataset_paths: list[Path], max_budget_usd: float, confirm: bool) -> int:
-    """Opt-in paid LLM evaluation entry point — refuses to run without explicit confirmation."""
+    """Opt-in paid LLM evaluation entry point — enforces real token usage & worst-case pre-reservation."""
     estimate = estimate_llm_eval_cost(dataset_paths)
     if not confirm:
         print(
@@ -364,46 +484,89 @@ def run_llm_evaluation(dataset_paths: list[Path], max_budget_usd: float, confirm
             f"Dry-run estimate: {json.dumps(estimate, indent=2)}"
         )
         return 2
-    if max_budget_usd <= 0 or estimate["estimated_cost_usd"] > max_budget_usd:
-        print(
-            f"Refusing to run: estimated cost ${estimate['estimated_cost_usd']:.4f} exceeds "
-            f"--max-budget-usd=${max_budget_usd:.4f}."
-        )
+    if max_budget_usd <= 0:
+        print(f"Refusing to run: --max-budget-usd must be > 0 (got {max_budget_usd}).")
         return 2
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is not set; cannot execute paid LLM evaluation.")
         return 1
 
     # Lazy import to avoid touching OpenAI in deterministic runs
-    from src.news_ranker import rank_research
-    from src.news_summarizer import summarize_research_bundle
+    from unittest.mock import patch
+    from src import news_ranker, news_summarizer
 
     api_key = os.environ["OPENAI_API_KEY"]
-    spent_usd = 0.0
+    tracker = BudgetTracker(max_budget_usd=max_budget_usd)
     results = []
+    budget_stopped = False
+
     for path in dataset_paths:
+        if budget_stopped:
+            break
         data = json.loads(path.read_text(encoding="utf-8"))
         for record in data.get("items", []):
-            if spent_usd >= max_budget_usd:
-                print(f"Hard spending cap (${max_budget_usd:.4f}) reached; stopping early.")
-                break
             item = record["item"]
             ok, _ = has_groundable_content(item)
             if not ok:
                 continue
-            selected = rank_research([item], api_key)
-            spent_usd += (600 / 1_000_000) * _EST_INPUT_USD_PER_1M + (150 / 1_000_000) * _EST_OUTPUT_USD_PER_1M
+
+            item_chars = len(item.get("title", "")) + len(item.get("raw_summary") or item.get("summary", ""))
+            rank_reserve = BudgetTracker.worst_case_call_usd(
+                item_chars, OPENAI_MAX_TOKENS_RANKING, max_attempts=_RANKER_MAX_ATTEMPTS
+            )
+            if not tracker.can_afford(rank_reserve):
+                print(
+                    f"Hard spending cap (${max_budget_usd:.4f}) reached before ranking "
+                    f"(actual=${tracker.actual_spent_usd:.4f}, reserve=${rank_reserve:.4f}); stopping."
+                )
+                budget_stopped = True
+                break
+
+            tracked_rank_cls = _install_usage_accounting_client(
+                news_ranker.OpenAI, tracker, OPENAI_MAX_TOKENS_RANKING
+            )
+            with patch.object(news_ranker, "OpenAI", tracked_rank_cls):
+                selected = news_ranker.rank_research([item], api_key)
+
             summary_out = None
-            if selected and spent_usd < max_budget_usd:
-                summary_out = summarize_research_bundle(selected, api_key)
-                spent_usd += (700 / 1_000_000) * _EST_INPUT_USD_PER_1M + (300 / 1_000_000) * _EST_OUTPUT_USD_PER_1M
+            if selected:
+                sum_reserve = BudgetTracker.worst_case_call_usd(
+                    item_chars, OPENAI_MAX_TOKENS_BUNDLE, max_attempts=_SUMMARY_MAX_ATTEMPTS
+                )
+                if not tracker.can_afford(sum_reserve):
+                    print(
+                        f"Hard spending cap (${max_budget_usd:.4f}) reached before summarizing "
+                        f"(actual=${tracker.actual_spent_usd:.4f}, reserve=${sum_reserve:.4f}); stopping."
+                    )
+                    budget_stopped = True
+                    break
+                tracked_sum_cls = _install_usage_accounting_client(
+                    news_summarizer.OpenAI, tracker, OPENAI_MAX_TOKENS_BUNDLE
+                )
+                with patch.object(news_summarizer, "OpenAI", tracked_sum_cls):
+                    summary_out = news_summarizer.summarize_research_bundle(selected, api_key)
+
             results.append({
                 "id": record["id"],
                 "selected": selected is not None,
                 "grounding_passed": summary_out.get("grounding_passed") if summary_out else None,
             })
 
-    print(json.dumps({"estimated_spent_usd": round(spent_usd, 4), "evaluated": len(results), "results": results}, indent=2))
+    print(
+        json.dumps(
+            {
+                "max_budget_usd": max_budget_usd,
+                "actual_spent_usd": round(tracker.actual_spent_usd, 6),
+                "total_prompt_tokens": tracker.total_prompt_tokens,
+                "total_completion_tokens": tracker.total_completion_tokens,
+                "api_calls_made": tracker.calls_made,
+                "stopped_by_budget": budget_stopped,
+                "evaluated": len(results),
+                "results": results,
+            },
+            indent=2,
+        )
+    )
     return 0
 
 

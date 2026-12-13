@@ -6,8 +6,9 @@ from html.parser import HTMLParser
 import socket
 
 import feedparser
+import requests
 
-from src.constants import BLOG_FEEDS, FILTER_KEYWORDS
+from src.constants import BLOG_FEEDS, FILTER_KEYWORDS, REQUEST_TIMEOUT, USER_AGENT
 from src.logger import get_logger
 from src.relevance_filter import is_excluded, matches_any_keyword, normalize_published_utc
 from src.utils.retry import retry_with_backoff
@@ -61,11 +62,23 @@ def _strip_html(text: str) -> str:
 @retry_with_backoff(
     max_retries=2,
     base_delay=1.0,
-    exceptions=(socket.timeout, OSError),
+    exceptions=(requests.Timeout, requests.ConnectionError, socket.timeout, OSError),
 )
+def _fetch_feed_bytes(url: str) -> bytes:
+    """Fetch raw RSS/Atom feed bytes with an explicit per-request bounded timeout."""
+    resp = requests.get(
+        url,
+        timeout=REQUEST_TIMEOUT,
+        headers={"User-Agent": USER_AGENT},
+    )
+    resp.raise_for_status()
+    return resp.content
+
+
 def _parse_blog_feed(url: str):
-    """Parse blog RSS/Atom feed with retry on timeout (thread-safe, no global socket mutation)."""
-    return feedparser.parse(url)
+    """Fetch with bounded per-request timeout and parse RSS/Atom feed (thread-safe)."""
+    raw_bytes = _fetch_feed_bytes(url)
+    return feedparser.parse(raw_bytes)
 
 
 def _parse_date(entry: dict) -> str:
@@ -135,7 +148,7 @@ def _fetch_single_feed(source: str, url: str, max_per_source: int, filter_keywor
 
         return posts
 
-    except socket.timeout:
+    except (requests.Timeout, socket.timeout):
         logger.error("%s blog request timed out", source)
         return []
     except Exception:

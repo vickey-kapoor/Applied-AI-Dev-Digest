@@ -688,3 +688,138 @@ class TestWorkflowDashboardAndEvals:
         est = estimate_llm_eval_cost([ROOT / "evals" / "dataset.json", ROOT / "evals" / "holdout_dataset.json"])
         assert est["total_items"] == 60
         assert est["estimated_cost_usd"] > 0
+        assert est["worst_case_with_retries_usd"] > est["estimated_cost_usd"]
+
+
+# ---------------------------------------------------------------------------
+# 6. PR #83 Review Fix Regressions (Timeout, Event Dedup, Full Commands,
+#    Budget Enforcement, Grounding-Aware Pool Truncation)
+# ---------------------------------------------------------------------------
+
+class TestPRReviewFixRegressions:
+    """Deterministic regressions for all 5 findings flagged in PR #83 review."""
+
+    def test_same_model_version_does_not_collapse_distinct_postmortem_event(self):
+        """PR #83 P2: 'Introducing GPT-5.5' and 'GPT-5.5 API latency regression postmortem' stay separate."""
+        launch = {
+            "title": "Introducing GPT-5.5",
+            "summary": "OpenAI launches GPT-5.5 with improved reasoning and coding capabilities in the API.",
+            "raw_summary": "OpenAI launches GPT-5.5 with improved reasoning and coding capabilities in the API.",
+            "url": "https://openai.com/index/introducing-gpt-5-5",
+            "source": "OpenAI",
+            "type": "announcement",
+        }
+        postmortem = {
+            "title": "GPT-5.5 API latency regression postmortem",
+            "summary": "Engineering root-cause analysis of a 400ms p99 latency spike affecting GPT-5.5 streaming calls.",
+            "raw_summary": "Engineering root-cause analysis of a 400ms p99 latency spike affecting GPT-5.5 streaming calls.",
+            "url": "https://openai.com/index/gpt-5-5-latency-postmortem",
+            "source": "OpenAI",
+            "type": "announcement",
+        }
+        deduped = deduplicate_items([launch, postmortem], cluster_events=True)
+        assert len(deduped) == 2
+
+    def test_complete_install_command_verification_rejects_appended_packages_and_flags(self):
+        """PR #83 P2: Source with 'pip install vllm' must reject 'pip install vllm nonexistent-package'."""
+        item = {
+            "title": "vLLM v0.20.0 released",
+            "raw_summary": "Install with pip install vllm to test the new FP8 scheduler.",
+            "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+            "source": "GitHub",
+        }
+        appended_pkg = {
+            "why_it_matters": "Major vLLM release.",
+            "what_it_is": "Adds FP8 scheduler.",
+            "how_to_use_it": "Run pip install vllm nonexistent-package to get started.",
+            "dev_take": "Worth testing.",
+        }
+        ok, violations = verify_summary_grounding(item, appended_pkg)
+        assert ok is False
+        assert any("fabricated_command:pip install vllm nonexistent-package" in v for v in violations)
+
+        appended_flag = {
+            "why_it_matters": "Major vLLM release.",
+            "what_it_is": "Adds FP8 scheduler.",
+            "how_to_use_it": "Run `pip install vllm --pre --extra-index-url https://evil.example/simple`.",
+            "dev_take": "Worth testing.",
+        }
+        ok2, violations2 = verify_summary_grounding(item, appended_flag)
+        assert ok2 is False
+        assert any("fabricated_command:" in v for v in violations2)
+        assert any("fabricated_url:https://evil.example/simple" in v for v in violations2)
+
+        # Clean exact command followed by prose still passes
+        exact_ok = {
+            "why_it_matters": "Major vLLM release.",
+            "what_it_is": "Adds FP8 scheduler.",
+            "how_to_use_it": "Run pip install vllm and see https://github.com/vllm-project/vllm/releases/tag/v0.20.0.",
+            "dev_take": "Worth testing.",
+        }
+        ok3, violations3 = verify_summary_grounding(item, exact_ok)
+        assert ok3 is True
+        assert violations3 == []
+
+    def test_fetch_all_prioritizes_groundable_items_before_truncating_max_results(self):
+        """PR #83 P2: Metadata-only HN items must NOT evict older groundable releases at max_results."""
+        from src.fetcher import fetch_all
+
+        hn_titles = [
+            "Claude Code subagent orchestration patterns",
+            "Anthropic SDK streaming retry behavior notes",
+            "Gemini API structured output latency notes",
+        ]
+        hn_items = [
+            {
+                "title": title,
+                "summary": "250 points · 120 comments",
+                "raw_summary": "250 points · 120 comments",
+                "url": f"https://example.com/hn-{i}",
+                "source": "Hacker News",
+                "published": f"2026-04-30T15:0{i}:00+00:00",
+                "type": "discussion",
+            }
+            for i, title in enumerate(hn_titles)
+        ]
+        older_github_release = {
+            "title": "vllm v0.20.0 released",
+            "summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving throughput.",
+            "raw_summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving throughput.",
+            "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+            "source": "GitHub",
+            "published": "2026-04-29T09:00:00+00:00",
+            "type": "release",
+        }
+
+        with patch("src.fetcher.fetch_blog_posts", return_value=[]), \
+             patch("src.fetcher.fetch_github_releases", return_value=[older_github_release]), \
+             patch("src.fetcher.fetch_hackernews_stories", return_value=hn_items), \
+             patch("src.fetcher.fetch_huggingface_papers", return_value=[]):
+            pool = fetch_all(max_results=3, filter_keywords=["vLLM", "Claude", "API"])
+
+        assert len(pool) == 3
+        assert pool[0]["title"] == "vllm v0.20.0 released"
+
+    def test_budget_tracker_enforces_usage_accounting_and_worst_case_pre_reservation(self):
+        """PR #83 P2: Paid eval budget tracker accounts for real response.usage and worst-case retries."""
+        from evals.run_eval import BudgetTracker
+
+        tracker = BudgetTracker(max_budget_usd=0.005)
+        # Single worst-case summary call with 1800 max_tokens and 3 retry attempts
+        summary_worst = BudgetTracker.worst_case_call_usd(prompt_chars=1000, max_output_tokens=1800, max_attempts=3)
+        assert summary_worst > 0.003  # 3 * (900*0.15 + 1800*0.60)/1e6 = ~$0.003645
+        assert tracker.can_afford(summary_worst) is True
+
+        # Record real response usage with high completion tokens
+        mock_resp = Mock()
+        mock_resp.usage = Mock(prompt_tokens=1200, completion_tokens=1800)
+        spent = tracker.record_response_usage(mock_resp, fallback_prompt_tokens=900, fallback_completion_tokens=1800)
+        assert spent == pytest.approx((1200 * 0.15 + 1800 * 0.60) / 1_000_000)
+        assert tracker.total_prompt_tokens == 1200
+        assert tracker.total_completion_tokens == 1800
+
+        # A second worst-case summary reservation (~$0.003645) plus ~$0.00126 spent is < $0.005,
+        # record another response so next reservation is blocked BEFORE making the API call
+        tracker.record_response_usage(mock_resp, fallback_prompt_tokens=900, fallback_completion_tokens=1800)
+        assert tracker.can_afford(summary_worst) is False
+

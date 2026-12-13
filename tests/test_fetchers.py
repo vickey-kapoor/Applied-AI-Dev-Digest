@@ -4,16 +4,26 @@ import socket
 from unittest.mock import patch, MagicMock
 
 import pytest
+import requests
 
+from src.constants import REQUEST_TIMEOUT
 from src.fetchers.blog_fetcher import fetch_blog_posts, _fetch_single_feed, _is_dev_relevant
+
+
+def _mock_http_response(content: bytes = b"<rss/>"):
+    resp = MagicMock()
+    resp.content = content
+    resp.raise_for_status = MagicMock()
+    return resp
 
 
 class TestBlogFetcher:
     """Tests for blog fetcher."""
 
     def test_fetch_single_feed_success(self, mock_blog_feed):
-        """Test successful single feed fetching with matching active keywords."""
-        with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
+        """Test successful single feed fetching with bounded per-request timeout and active keywords."""
+        with patch("src.fetchers.blog_fetcher.requests.get", return_value=_mock_http_response()) as mock_get, \
+             patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = False
             mock_response.entries = mock_blog_feed["entries"]
@@ -30,12 +40,13 @@ class TestBlogFetcher:
             assert posts[0]["source"] == "OpenAI"
             assert posts[0]["type"] == "announcement"
             assert posts[0]["raw_summary"] == posts[0]["summary"]
+            mock_get.assert_called_once()
+            assert mock_get.call_args[1]["timeout"] == REQUEST_TIMEOUT
 
     def test_fetch_single_feed_timeout(self):
-        """Test single feed handles timeout gracefully."""
-        with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
-            mock_parse.side_effect = socket.timeout()
-
+        """Test single feed handles bounded HTTP timeout gracefully without hanging."""
+        with patch("src.utils.retry.time.sleep", return_value=None), \
+             patch("src.fetchers.blog_fetcher.requests.get", side_effect=requests.Timeout("timed out")):
             posts = _fetch_single_feed("Test Blog", "https://test.com/rss", 5)
 
             assert posts == []
@@ -61,7 +72,8 @@ class TestBlogFetcher:
 
     def test_fetch_single_feed_parse_error(self):
         """Test single feed handles parse errors gracefully."""
-        with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
+        with patch("src.fetchers.blog_fetcher.requests.get", return_value=_mock_http_response()), \
+             patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = True
             mock_response.entries = []
@@ -73,14 +85,15 @@ class TestBlogFetcher:
 
     def test_fetch_single_feed_respects_max(self, mock_blog_feed):
         """Test that single feed respects max_per_source limit."""
-        with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
+        with patch("src.fetchers.blog_fetcher.requests.get", return_value=_mock_http_response()), \
+             patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = False
             # Create multiple entries
             mock_response.entries = mock_blog_feed["entries"] * 10
             mock_parse.return_value = mock_response
 
-            posts = _fetch_single_feed("OpenAI", "https://openai.com/blog/rss.xml", 2)
+            posts = _fetch_single_feed("OpenAI", "https://openai.com/blog/rss.xml", 2, filter_keywords=["GPT"])
 
             assert len(posts) <= 2
 
@@ -110,7 +123,8 @@ class TestDevRelevanceFilter:
 
     def test_filter_fails_closed_when_all_filtered(self, mock_blog_feed):
         """When all posts fail relevance or exclusion filters, return empty list (fail closed)."""
-        with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
+        with patch("src.fetchers.blog_fetcher.requests.get", return_value=_mock_http_response()), \
+             patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = False
             entry = {

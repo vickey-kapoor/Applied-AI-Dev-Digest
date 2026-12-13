@@ -27,19 +27,21 @@ _SUMMARY_SYSTEM_PROMPT = (
     "Return a single valid JSON object with no markdown fences."
 )
 
-# Regexes for deterministic post-verification of URLs and CLI/package install commands
+# Regexes for deterministic post-verification of URLs and complete CLI/package install commands
 _URL_RE = re.compile(r"https?://[^\s\)\],;\"'<>`]+", re.IGNORECASE)
-_COMMAND_RES = [
-    re.compile(
-        r"\b(?:pip3?|uv\s+pip|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?)\s+"
-        r"(?:install|add|uninstall)\s+[A-Za-z0-9_.\-@/=\[\]:]+",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\b(?:docker\s+pull|git\s+clone)\s+[A-Za-z0-9_.\-/:@]+",
-        re.IGNORECASE,
-    ),
-]
+_COMMAND_START_RE = re.compile(
+    r"\b(?:(?:pip3?|uv\s+pip|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?)\s+"
+    r"(?:install|add|uninstall)|docker\s+pull|git\s+clone)\b",
+    re.IGNORECASE,
+)
+# Prose words that terminate an inline unquoted CLI command in natural-language sentences
+_PROSE_TERMINATORS = {
+    "and", "or", "to", "for", "via", "then", "from", "see", "check", "visit",
+    "use", "using", "in", "on", "at", "if", "when", "which", "that", "with",
+    "before", "after", "as", "by", "the", "a", "an", "is", "are", "was",
+    "available", "docs", "documentation", "details", "instructions", "start",
+    "try", "test", "install", "run", "running", "upgrade", "read", "explore",
+}
 
 
 def _prepare_inputs(research: dict) -> tuple[str, str, str]:
@@ -62,13 +64,40 @@ def _extract_urls(text: str) -> list[str]:
 
 
 def _extract_commands(text: str) -> list[str]:
-    """Extract package-install and CLI commands from generated text."""
-    commands = []
-    for regex in _COMMAND_RES:
-        for match in regex.findall(text or ""):
-            normalized = " ".join(match.strip().rstrip(".,;:!?)`'\"").split())
-            if normalized:
-                commands.append(normalized)
+    """Extract complete package-install and CLI commands including all flags and extra arguments."""
+    if not text:
+        return []
+
+    commands: list[str] = []
+    for match in _COMMAND_START_RE.finditer(text):
+        prefix = " ".join(match.group(0).split())
+        rest = text[match.end():]
+        # Stop at shell/quote/clause boundaries (`;`, `&&`, `||`, `|`, backtick, quotes, newline, parens)
+        clause = re.split(r"[\r\n`;|&()\[\]\"']", rest, maxsplit=1)[0]
+
+        arg_tokens: list[str] = []
+        for raw_tok in clause.split():
+            # Strip trailing sentence punctuation but preserve punctuation inside flags/versions
+            ended_sentence = raw_tok.endswith((".", ",", ";", ":"))
+            tok = raw_tok.rstrip(".,;:!?)")
+            if not tok:
+                break
+            tok_lower = tok.lower()
+            # Stop at prose words or URLs that begin a natural-language continuation
+            # (allow URLs immediately following a flag like --extra-index-url or git clone)
+            prev_is_flag = bool(arg_tokens and arg_tokens[-1].startswith("-"))
+            is_git_clone = prefix.lower() == "git clone"
+            if tok_lower in _PROSE_TERMINATORS and not prev_is_flag:
+                break
+            if re.match(r"^https?://", tok_lower) and not (prev_is_flag or is_git_clone):
+                break
+            arg_tokens.append(tok)
+            if ended_sentence:
+                break
+
+        if arg_tokens:
+            commands.append(f"{prefix} {' '.join(arg_tokens)}")
+
     return commands
 
 

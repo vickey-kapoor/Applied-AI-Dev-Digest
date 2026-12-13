@@ -11,6 +11,7 @@ from src.logger import get_logger
 from src.relevance_filter import (
     canonicalize_url,
     deduplicate_items,
+    has_groundable_content,
     is_excluded,
     is_relevant_item,
     normalize_published_utc,
@@ -111,7 +112,19 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
     if filter_keywords:
         logger.info("After relevance & exclusion filter: %d items match active topics", len(filtered))
 
-    # Sort by canonical UTC published timestamp (most recent first)
-    filtered.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+    # Prioritize groundable items before truncating to max_results so recent
+    # metadata-only HN stories or empty RSS entries cannot evict eligible updates.
+    groundable_items = []
+    ungroundable_items = []
+    for item in filtered:
+        ok, _ = has_groundable_content(item)
+        if ok:
+            groundable_items.append(item)
+        else:
+            ungroundable_items.append(item)
 
-    return filtered[:max_results]
+    groundable_items.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+    ungroundable_items.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+
+    prioritized = groundable_items + ungroundable_items
+    return prioritized[:max_results]

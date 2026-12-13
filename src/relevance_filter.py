@@ -320,25 +320,60 @@ def _extract_event_keys(item: dict) -> set[str]:
     return keys
 
 
+# Tokens signaling a distinct downstream engineering event (not the initial launch/release)
+_DISTINCT_EVENT_RE = re.compile(
+    r"\b(?:postmortem|regression|outage|incident|vulnerability|vulnerabilities|exploit|"
+    r"jailbreak|benchmark\w*|eval(?:s|uation)?|latency|pricing|fine[- ]?tun\w*|"
+    r"quantiz\w*|migrat\w*|tutorial|guide|review|comparison|vs\.?|bug|crash|refusal\w*|"
+    r"deprecation|security|breach|audit|critique|cancelled)\b",
+    re.IGNORECASE,
+)
+
+# Tokens signaling a primary model/product launch or companion release artifact
+_LAUNCH_ARTIFACT_RE = re.compile(
+    r"\b(?:introducing|announcing|launching|releases?|released|system\s+card|"
+    r"in\s+the\s+api|available|now\s+available|for\s+the\s+agentic\s+era)\b",
+    re.IGNORECASE,
+)
+
+
 def _is_same_event(item_a: dict, item_b: dict, similarity_threshold: float) -> bool:
-    """Detect whether two items with different URLs cover the same underlying development."""
-    # Exact entity/version key overlap (e.g., GPT-5.5 blog + GPT-5.5 System Card + GPT-5.5 API changelog)
+    """Detect whether two items with different URLs cover the same underlying development.
+
+    Requires event evidence beyond a shared model/version identifier so distinct events
+    about the same model (e.g. a launch vs a later latency regression postmortem) are not collapsed.
+    """
+    title_a = item_a.get("title", "") or ""
+    title_b = item_b.get("title", "") or ""
+    tokens_a = _title_tokens(title_a)
+    tokens_b = _title_tokens(title_b)
+
+    union = len(tokens_a | tokens_b)
+    intersection = len(tokens_a & tokens_b)
+    jaccard = (intersection / union) if union else 0.0
+
+    # Shared entity/version key only merges when both headlines describe the same launch/release
+    # cluster (or have strong title overlap), never when one signals a distinct downstream event.
     keys_a = _extract_event_keys(item_a)
     keys_b = _extract_event_keys(item_b)
     if keys_a and keys_b and (keys_a & keys_b):
-        return True
+        distinct_a = set(m.lower() for m in _DISTINCT_EVENT_RE.findall(title_a))
+        distinct_b = set(m.lower() for m in _DISTINCT_EVENT_RE.findall(title_b))
+        if distinct_a != distinct_b:
+            # One headline is a distinct event (e.g. postmortem/regression) not shared by the other
+            return jaccard >= max(0.65, similarity_threshold)
+        if not distinct_a:
+            # Neither is a distinct downstream event: require launch/artifact evidence or bare model headline
+            launch_or_bare_a = bool(_LAUNCH_ARTIFACT_RE.search(title_a)) or len(tokens_a) <= 3
+            launch_or_bare_b = bool(_LAUNCH_ARTIFACT_RE.search(title_b)) or len(tokens_b) <= 3
+            if launch_or_bare_a and launch_or_bare_b:
+                return True
+        if jaccard >= 0.5:
+            return True
 
-    tokens_a = _title_tokens(item_a.get("title", ""))
-    tokens_b = _title_tokens(item_b.get("title", ""))
     if len(tokens_a) < 3 or len(tokens_b) < 3:
         return False
 
-    intersection = len(tokens_a & tokens_b)
-    union = len(tokens_a | tokens_b)
-    if union == 0:
-        return False
-
-    jaccard = intersection / union
     # Also catch subset headlines (e.g., "Workspace Agents in ChatGPT" vs "Introducing workspace agents in ChatGPT")
     overlap_min = intersection / min(len(tokens_a), len(tokens_b))
     return jaccard >= similarity_threshold or (overlap_min >= 0.8 and intersection >= 3)

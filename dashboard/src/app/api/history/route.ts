@@ -5,7 +5,9 @@ const KV_KEY = "digest:weekly";
 
 export interface HistoryEntry {
   title: string;
-  authors: string;
+  source?: string;
+  type?: string;
+  authors?: string;
   institution?: string;
   topic_id?: string;
   url: string;

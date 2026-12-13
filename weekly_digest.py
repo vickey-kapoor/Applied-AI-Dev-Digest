@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 from src.kv_client import kv_get_list, kv_delete
 from src.logger import get_logger
+from src.relevance_filter import canonicalize_url
 from src.telegram_sender import send_telegram_message, _escape_markdown, _truncate_message
 
 logger = get_logger(__name__)
@@ -17,14 +18,22 @@ MAX_PAPERS = 5
 
 
 def _deduplicate(papers):
-    """Deduplicate papers by title, keeping the first occurrence."""
-    seen = set()
+    """Deduplicate papers by canonical URL and normalized title, keeping the first occurrence."""
+    seen_titles = set()
+    seen_urls = set()
     unique = []
     for p in papers:
-        title_key = p.get("title", "").strip().lower()
-        if title_key not in seen:
-            seen.add(title_key)
-            unique.append(p)
+        title_key = " ".join((p.get("title", "") or "").strip().lower().split())
+        url_key = canonicalize_url(p.get("url", "") or "")
+        if title_key and title_key in seen_titles:
+            continue
+        if url_key and url_key in seen_urls:
+            continue
+        if title_key:
+            seen_titles.add(title_key)
+        if url_key:
+            seen_urls.add(url_key)
+        unique.append(p)
     return unique
 
 

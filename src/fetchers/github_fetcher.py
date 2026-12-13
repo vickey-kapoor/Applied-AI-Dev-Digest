@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from src.constants import GITHUB_REPOS, REQUEST_TIMEOUT
 from src.logger import get_logger
+from src.relevance_filter import normalize_published_utc
 
 logger = get_logger(__name__)
 
@@ -57,14 +58,16 @@ def _fetch_latest_release(repo: str, headers: dict) -> dict | None:
 
     repo_name = repo.split("/")[-1]
 
+    body_excerpt = body[:1200]
     return {
         "title": f"{repo_name} {tag_name} released",
-        "summary": body[:500],
+        "summary": body_excerpt,
+        "raw_summary": body_excerpt,
         "url": data.get("html_url", ""),
         "source": "GitHub",
         "repo": repo_name,
         "version": tag_name,
-        "published": published_str,
+        "published": normalize_published_utc(published_str),
         "type": "release",
     }
 

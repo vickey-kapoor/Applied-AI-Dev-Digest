@@ -12,18 +12,24 @@ class TestBlogFetcher:
     """Tests for blog fetcher."""
 
     def test_fetch_single_feed_success(self, mock_blog_feed):
-        """Test successful single feed fetching."""
+        """Test successful single feed fetching with matching active keywords."""
         with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = False
             mock_response.entries = mock_blog_feed["entries"]
             mock_parse.return_value = mock_response
 
-            posts = _fetch_single_feed("OpenAI", "https://openai.com/blog/rss.xml", 5)
+            posts = _fetch_single_feed(
+                "OpenAI",
+                "https://openai.com/blog/rss.xml",
+                5,
+                filter_keywords=["GPT", "API"],
+            )
 
             assert len(posts) == 1
             assert posts[0]["source"] == "OpenAI"
             assert posts[0]["type"] == "announcement"
+            assert posts[0]["raw_summary"] == posts[0]["summary"]
 
     def test_fetch_single_feed_timeout(self):
         """Test single feed handles timeout gracefully."""
@@ -102,25 +108,19 @@ class TestDevRelevanceFilter:
         post = {"title": "Our company vision for the future", "summary": "Thoughts on progress"}
         assert _is_dev_relevant(post) is False
 
-    def test_filter_fallback_when_all_filtered(self, mock_blog_feed):
-        """When all posts are filtered out, unfiltered list is returned."""
+    def test_filter_fails_closed_when_all_filtered(self, mock_blog_feed):
+        """When all posts fail relevance or exclusion filters, return empty list (fail closed)."""
         with patch("src.fetchers.blog_fetcher.feedparser.parse") as mock_parse:
             mock_response = MagicMock()
             mock_response.bozo = False
-            # Create entries that won't match any filter keywords
-            entry = MagicMock()
-            entry.get = lambda k, d="": {
+            entry = {
                 "title": "Our company culture",
-                "summary": "A day in the life",
-                "summary": "",
+                "summary": "A day in the life at the office",
                 "link": "https://test.com/post",
-            }.get(k, d)
-            entry.__contains__ = lambda self, k: k in ["title", "summary"]
+            }
             mock_response.entries = [entry]
             mock_parse.return_value = mock_response
 
             posts = _fetch_single_feed("TestBlog", "https://test.com/rss", 5)
 
-            # Should return unfiltered posts as fallback
-            assert len(posts) == 1
-            assert posts[0]["title"] == "Our company culture"
+            assert posts == []

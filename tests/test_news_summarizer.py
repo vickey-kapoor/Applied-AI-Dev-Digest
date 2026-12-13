@@ -68,11 +68,11 @@ class TestSummarizeResearchBundle:
         assert result == sample_paper
 
     def test_adds_structured_fields(self, sample_paper):
-        """The call should populate structured summary fields."""
+        """Grounded response populates structured fields and preserves raw_summary & provenance."""
         response_json = json.dumps({
             "why_it_matters": "Major cost reduction for API users.",
             "what_it_is": "GPT-4o mini with 128K context at $0.15/1M tokens.",
-            "how_to_use_it": "pip install openai; use model gpt-4o-mini.",
+            "how_to_use_it": "See https://openai.com/blog/gpt-4o-mini for API usage details.",
             "dev_take": "Worth testing for high-volume workloads.",
         })
 
@@ -87,15 +87,18 @@ class TestSummarizeResearchBundle:
 
             result = summarize_research_bundle(sample_paper, "test_api_key")
 
+            assert result["grounding_passed"] is True
             assert result["why_it_matters"] == "Major cost reduction for API users."
             assert result["what_it_is"] == "GPT-4o mini with 128K context at $0.15/1M tokens."
-            assert result["how_to_use_it"] == "pip install openai; use model gpt-4o-mini."
+            assert result["how_to_use_it"] == "See https://openai.com/blog/gpt-4o-mini for API usage details."
             assert result["dev_take"] == "Worth testing for high-volume workloads."
+            assert result["raw_summary"] == sample_paper["summary"]
+            assert result["provenance"]["url"] == sample_paper["url"]
             assert "summary" in result
             assert "detailed_summary" in result
 
     def test_handles_bad_response(self, sample_paper):
-        """Unexpected response formats should preserve the original paper."""
+        """Unexpected response formats should fail closed and preserve original source content."""
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
             mock_response.choices = [Mock()]
@@ -107,10 +110,12 @@ class TestSummarizeResearchBundle:
 
             result = summarize_research_bundle(sample_paper, "test_api_key")
 
-            assert result == sample_paper
+            assert result["grounding_passed"] is False
+            assert result["raw_summary"] == sample_paper["summary"]
+            assert "why_it_matters" not in result
 
     def test_handles_api_error(self, sample_paper):
-        """API errors should preserve the original paper."""
+        """API errors should fail closed and preserve original source content."""
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_client = Mock()
             mock_client.chat.completions.create.side_effect = Exception("API Error")
@@ -118,7 +123,9 @@ class TestSummarizeResearchBundle:
 
             result = summarize_research_bundle(sample_paper, "test_api_key")
 
-            assert result == sample_paper
+            assert result["grounding_passed"] is False
+            assert result["raw_summary"] == sample_paper["summary"]
+            assert "why_it_matters" not in result
 
     def test_original_paper_not_modified(self, sample_paper):
         """Test that original paper dict is not modified."""

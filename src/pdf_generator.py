@@ -82,12 +82,29 @@ def generate_research_pdf(research: dict, output_dir: str = "reports") -> str:
     title = _sanitize_text_for_pdf(research.get("title", "Today's AI Discovery"))
     authors = _sanitize_text_for_pdf(research.get("source", "Unknown"))
     source = _sanitize_text_for_pdf(research.get("source", "Unknown"))
-    # Use detailed_summary for PDF if available, fallback to short summary
-    summary = _sanitize_text_for_pdf(
+    structured_sections = [
+        (label, _sanitize_text_for_pdf(research.get(key, "")))
+        for key, label in [
+            ("why_it_matters", "Why it matters"),
+            ("what_it_is", "What it is"),
+            ("how_to_use_it", "How to use it"),
+            ("dev_take", "Dev take"),
+        ]
+        if research.get(key)
+    ]
+    detailed_fallback = _sanitize_text_for_pdf(
         research.get("detailed_summary", "") or research.get("summary", "")
     )
-    description = _sanitize_text_for_pdf(research.get("summary", ""))
-    url = research.get("url", "")
+    # Preserve original raw source excerpt separately (avoid duplicating generated summary)
+    raw_source = _sanitize_text_for_pdf(
+        research.get("raw_summary")
+        if research.get("raw_summary") is not None
+        else research.get("description", "")
+    )
+    generated_summary = _sanitize_text_for_pdf(research.get("summary", ""))
+    if raw_source and raw_source.strip() == generated_summary.strip():
+        raw_source = ""
+    url = _sanitize_text_for_pdf(research.get("url", ""))
 
     # Create PDF
     pdf = ResearchPDF()
@@ -116,44 +133,67 @@ def generate_research_pdf(research: dict, output_dir: str = "reports") -> str:
     pdf.line(20, pdf.get_y(), 190, pdf.get_y())
     pdf.ln(10)
 
-    # "What's This About?" section - the main detailed explanation
+    # Structured summary section (proper bold headings, never raw **asterisks**)
     pdf.set_font("Helvetica", "B", 14)
     pdf.set_text_color(50, 100, 50)
     pdf.cell(0, 10, "What's New", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
-    # Detailed explanation (ELI5 summary) - use readable font size
-    if summary:
-        pdf.set_font("Helvetica", "", 11)
-        pdf.set_text_color(40, 40, 40)
-        pdf.multi_cell(0, 6, summary)
-        pdf.ln(10)
+    if structured_sections:
+        for heading, body_text in structured_sections:
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.set_text_color(30, 30, 30)
+            pdf.cell(0, 6, heading, new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Helvetica", "", 11)
+            pdf.set_text_color(40, 40, 40)
+            pdf.multi_cell(0, 6, body_text)
+            pdf.ln(4)
+        pdf.ln(4)
+    elif detailed_fallback:
+        for block in detailed_fallback.split("\n\n"):
+            lines = block.strip().split("\n", 1)
+            if lines and re.fullmatch(r"\*\*[^*]+\*\*", lines[0].strip()):
+                heading = lines[0].strip().strip("*")
+                pdf.set_font("Helvetica", "B", 11)
+                pdf.set_text_color(30, 30, 30)
+                pdf.cell(0, 6, heading, new_x="LMARGIN", new_y="NEXT")
+                if len(lines) > 1 and lines[1].strip():
+                    pdf.set_font("Helvetica", "", 11)
+                    pdf.set_text_color(40, 40, 40)
+                    pdf.multi_cell(0, 6, lines[1].strip())
+                pdf.ln(4)
+            else:
+                pdf.set_font("Helvetica", "", 11)
+                pdf.set_text_color(40, 40, 40)
+                pdf.multi_cell(0, 6, block.replace("**", ""))
+                pdf.ln(4)
+        pdf.ln(4)
 
     # Divider line
     pdf.line(20, pdf.get_y(), 190, pdf.get_y())
-    pdf.ln(10)
+    pdf.ln(8)
 
-    # "The Technical Bit" section (optional - original abstract) - smaller, for reference
-    if description:
+    # Original Source Excerpt (only shown when distinct from generated summary)
+    if raw_source:
         pdf.set_font("Helvetica", "B", 11)
         pdf.set_text_color(100, 100, 100)
-        pdf.cell(0, 8, "Full Announcement Details", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 8, "Original Source Excerpt", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
 
         pdf.set_font("Helvetica", "I", 9)
         pdf.set_text_color(100, 100, 100)
-        pdf.multi_cell(0, 5, description)
-        pdf.ln(10)
+        pdf.multi_cell(0, 5, raw_source)
+        pdf.ln(8)
 
-    # Link section
+    # Link section (wrapped with multi_cell so long URLs never overflow the right margin)
     if url:
         pdf.set_font("Helvetica", "B", 11)
         pdf.set_text_color(50, 50, 50)
-        pdf.cell(0, 8, "Want to learn more?", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 8, "Verified Source Link", new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 10)
         pdf.set_text_color(0, 100, 200)
-        pdf.cell(0, 6, url, new_x="LMARGIN", new_y="NEXT")
-        pdf.ln(10)
+        pdf.multi_cell(0, 6, url)
+        pdf.ln(8)
 
     # Friendly closing
     pdf.ln(5)

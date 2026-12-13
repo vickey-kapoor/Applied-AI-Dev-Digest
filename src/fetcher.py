@@ -1,41 +1,64 @@
-"""Aggregate items from all fetcher sources (blogs, GitHub, Hacker News)."""
+"""Aggregate items from all fetcher sources (blogs, GitHub, Hacker News, HF Papers)."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from src.constants import THREAD_POOL_WORKERS
+from src.constants import DEDUP_SIMILARITY_THRESHOLD, THREAD_POOL_WORKERS
 from src.fetchers.blog_fetcher import fetch_blog_posts
 from src.fetchers.github_fetcher import fetch_github_releases
 from src.fetchers.hackernews_fetcher import fetch_hackernews_stories
 from src.fetchers.huggingface_fetcher import fetch_huggingface_papers
 from src.logger import get_logger
+from src.relevance_filter import (
+    canonicalize_url,
+    deduplicate_items,
+    is_excluded,
+    is_relevant_item,
+    normalize_published_utc,
+)
 from src.topic_config import get_active_topics
 
 logger = get_logger(__name__)
 
 
 def _deduplicate_by_url(items: list[dict]) -> list[dict]:
-    """Remove duplicate items based on URL."""
-    seen_urls: set[str] = set()
-    unique = []
-    for item in items:
-        url = item.get("url", "")
-        if url and url in seen_urls:
-            continue
-        if url:
-            seen_urls.add(url)
-        unique.append(item)
-    return unique
+    """Remove duplicate items based on canonicalized URL."""
+    return deduplicate_items(items, cluster_events=False)
+
+
+def _attach_provenance(item: dict) -> dict:
+    """Ensure raw_summary, canonical_url, normalized UTC published, and provenance are preserved."""
+    enriched = item.copy()
+    raw = enriched.get("raw_summary")
+    if raw is None:
+        raw = enriched.get("summary", "") or ""
+        enriched["raw_summary"] = raw
+    url = enriched.get("url", "") or ""
+    canon = enriched.get("canonical_url") or canonicalize_url(url)
+    if canon:
+        enriched["canonical_url"] = canon
+    published = normalize_published_utc(enriched.get("published", ""))
+    if published:
+        enriched["published"] = published
+    enriched["provenance"] = {
+        "source": enriched.get("source", "Unknown"),
+        "url": url,
+        "canonical_url": canon,
+        "published": published,
+        "type": enriched.get("type", "announcement"),
+        "content_chars": len(raw),
+    }
+    return enriched
 
 
 def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -> list[dict]:
-    """Fetch items from all sources in parallel, deduplicate, and sort by date.
+    """Fetch items from all sources in parallel, deduplicate, filter, and sort by UTC date.
 
     Args:
         max_results: Maximum number of items to return
         filter_keywords: Keyword list used to filter every source to matching topics only
 
     Returns:
-        Combined, deduplicated, keyword-filtered, and sorted list of items
+        Combined, deduplicated, relevance-filtered, and UTC-sorted list of items
     """
     fetchers = [
         ("Blogs", lambda: fetch_blog_posts(max_results=10, filter_keywords=filter_keywords)),
@@ -46,7 +69,7 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
 
     all_items: list[dict] = []
 
-    with ThreadPoolExecutor(max_workers=THREAD_POOL_WORKERS) as executor:
+    with ThreadPoolExecutor(max_workers=max(THREAD_POOL_WORKERS, len(fetchers))) as executor:
         future_to_source = {
             executor.submit(fn): name
             for name, fn in fetchers
@@ -57,35 +80,38 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
             try:
                 results = future.result()
                 logger.info("Fetched %d items from %s", len(results), source)
-                all_items.extend(results)
-            except Exception:
-                logger.error("Failed to fetch from %s", source)
+                all_items.extend(_attach_provenance(item) for item in results)
+            except Exception as exc:
+                logger.error("Failed to fetch from %s: %s", source, exc)
 
-    # Deduplicate by URL
-    unique = _deduplicate_by_url(all_items)
-    logger.info("After deduplication: %d unique items", len(unique))
+    # Deduplicate by canonical URL + same-event clustering (preferring primary sources)
+    unique = deduplicate_items(
+        all_items,
+        similarity_threshold=DEDUP_SIMILARITY_THRESHOLD,
+        cluster_events=True,
+    )
+    logger.info("After canonical URL & event deduplication: %d unique items", len(unique))
 
-    # Final keyword filter — drop anything that doesn't mention a topic keyword
-    # Also assign topic_id to each item based on first matching topic
-    if filter_keywords:
-        topics = get_active_topics()
-        kw_lower = [k.lower() for k in filter_keywords]
-        filtered = []
-        for item in unique:
-            text = (item.get("title", "") + " " + item.get("summary", "")).lower()
-            if not any(kw in text for kw in kw_lower):
+    # Apply uniform exclusions and word-boundary keyword filtering across ALL sources
+    topics = get_active_topics() if filter_keywords else None
+    filtered = []
+    for item in unique:
+        if filter_keywords:
+            relevant, topic_id, _ = is_relevant_item(item, filter_keywords=filter_keywords, topics=topics)
+            if not relevant:
                 continue
-            # Tag with the first topic whose keywords match
-            if not item.get("topic_id"):
-                for topic in topics:
-                    if any(kw.lower() in text for kw in topic["keywords"]):
-                        item = {**item, "topic_id": topic["id"]}
-                        break
-            filtered.append(item)
-        unique = filtered
-        logger.info("After keyword filter: %d items match active topics", len(unique))
+            if topic_id and not item.get("topic_id"):
+                item = {**item, "topic_id": topic_id}
+        else:
+            excluded, _ = is_excluded(item)
+            if excluded:
+                continue
+        filtered.append(item)
 
-    # Sort by published date (most recent first)
-    unique.sort(key=lambda x: x.get("published", ""), reverse=True)
+    if filter_keywords:
+        logger.info("After relevance & exclusion filter: %d items match active topics", len(filtered))
 
-    return unique[:max_results]
+    # Sort by canonical UTC published timestamp (most recent first)
+    filtered.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+
+    return filtered[:max_results]

@@ -20,10 +20,43 @@ DIGEST_MAX_RESULTS = int(os.getenv("DIGEST_MAX_RESULTS", "10"))
 # OpenAI model settings
 OPENAI_MODEL = "gpt-4o-mini"
 OPENAI_TEMPERATURE = 0.7
-OPENAI_MAX_TOKENS_RANKING = 150
+OPENAI_TEMPERATURE_RANKING = 0.0
+OPENAI_TEMPERATURE_SUMMARY = 0.2
+OPENAI_MAX_TOKENS_RANKING = 250
 OPENAI_MAX_TOKENS_SUMMARY = 500
 OPENAI_MAX_TOKENS_DETAILED = 1500
 OPENAI_MAX_TOKENS_BUNDLE = 1800
+
+# Quality & grounding gates (fail closed when unmet)
+MIN_GROUNDING_CHARS = int(os.getenv("MIN_GROUNDING_CHARS", "40"))
+MIN_QUALITY_SCORE = float(os.getenv("MIN_QUALITY_SCORE", "5.0"))
+MIN_LLM_RANK_SCORE = float(os.getenv("MIN_LLM_RANK_SCORE", "6.0"))
+
+# Short/ambiguous acronyms matched case-sensitively with word boundaries
+CASE_SENSITIVE_ACRONYMS = {
+    "LoRA",
+    "QLoRA",
+    "RAG",
+    "PEFT",
+    "TPU",
+    "CUDA",
+    "MCP",
+}
+
+# Source credibility tier weights (0.0 - 1.0) used in deterministic quality gating
+SOURCE_TIER_WEIGHTS = {
+    "OpenAI": 1.0,
+    "Anthropic": 1.0,
+    "Google DeepMind": 1.0,
+    "PyTorch": 0.95,
+    "Hugging Face": 0.9,
+    "Meta AI": 0.85,
+    "GitHub": 0.8,
+    "AWS AI": 0.55,
+    "Hacker News": 0.45,
+    "Microsoft AI": 0.7,
+    "Google AI": 0.35,
+}
 
 # Telegram settings
 TELEGRAM_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
@@ -93,7 +126,7 @@ FILTER_KEYWORDS = [
     "desktop agent",
 ]
 
-# Keywords to exclude non-developer content (lowercase)
+# Keywords to exclude non-developer content (word-boundary matched across sources)
 EXCLUDE_KEYWORDS = [
     "partnership",
     "partners with",
@@ -108,6 +141,73 @@ EXCLUDE_KEYWORDS = [
     "appointed",
     "raises",
     "funding round",
+]
+
+# Context-aware exclusion patterns (regex, applied with word boundaries)
+# Title-only patterns avoid false exclusions when technical changelogs mention e.g. "scheduler policy"
+TITLE_EXCLUDE_PATTERNS = [
+    r"\bpartnership\b",
+    r"\bpartners with\b",
+    r"\bindustrial policy\b",
+    r"\bpublic policy\b",
+    r"\bpolicy\b",
+    r"\bregulation\b",
+    r"\bsafety board\b",
+    r"\badvisory board\b",
+    r"\bchild safety\b",
+    r"\bcommunity safety\b",
+    r"\bsafety fellowship\b",
+    r"\bhiring\b",
+    r"\bcareers\b",
+    r"\bto join\b",
+    r"\bjoins\b",
+    r"\bleadership\b",
+    r"\bappointed\b",
+    r"\bacquires\b",
+    r"\braises\s+\$?\d",
+    r"\bfunding round\b",
+    r"\bvaluation\b",
+    r"\bbuilt a \$\d+[bm]\b",
+    r"\bpricing for teams\b",
+    r"\borganizing your space\b",
+    r"\bvibe coding course\b",
+    r"\bi cancelled\b",
+    r"\bthoughts and feelings\b",
+    r"\bfor marketing teams\b",
+    r"\bfor customer success\b",
+    r"\bfor creative work\b",
+    r"\bserves ads\b",
+    r"\bad placements?\b",
+    r"\bage-verification\b",
+    r"\bemail reputation\b",
+    r"\bhelps\s+\w+\s+advance ai\b",
+    r"\bautomates food distribution\b",
+    r"\bemployee mouse movements\b",
+    r"\bbilling issue\b",
+    r"\block(?:ing)? people out\b",
+    r"\bremoved\b.*\bplan\b",
+    r"\bsilently removed\b",
+    r"\berdos problem\b|\berdős problem\b",
+    r"\bbill that would\b",
+    r"\bselling chatgpt ad\b",
+    r"\busing custom gpts\b",
+    r"\busing projects in chatgpt\b",
+    r"\bpersonalized title suggestions\b|\bpersonalised title suggestions\b",
+    r"\bflexible pricing\b",
+]
+
+# Body-level exclusions are stricter to avoid dropping technical release notes (e.g. "scheduler policy")
+BODY_EXCLUDE_PATTERNS = [
+    r"\bpartnership\b",
+    r"\bpartners with\b",
+    r"\bfunding round\b",
+    r"\bsafety board\b",
+    r"\badvisory board\b",
+    r"\bhiring\b",
+    r"\bcareers\b",
+    r"\bcommunity safety in chatgpt\b",
+    r"\bindustrial policy\b",
+    r"\bpublic policy\b",
 ]
 
 # Blog RSS feeds for AI labs and platforms

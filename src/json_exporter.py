@@ -10,6 +10,7 @@ from typing import Any
 
 from src.constants import PAPERS_CAP, DIGEST_CAP_DAYS
 from src.logger import get_logger
+from src.relevance_filter import canonicalize_url
 
 logger = get_logger(__name__)
 
@@ -78,11 +79,22 @@ def _normalize_title(title: str) -> str:
 
 
 def _paper_identity(item: dict) -> str:
-    """Build a stable identity key for a paper."""
+    """Build a stable identity key for a paper using canonicalized URL when available."""
+    raw_url = (item.get("canonical_url") or item.get("url") or "").strip()
+    canon_url = canonicalize_url(raw_url)
+    if canon_url:
+        return f"url:{canon_url}"
+
+    source = (item.get("source") or "unknown").strip().lower()
+    title = _normalize_title(item.get("title", ""))
+    return f"title:{source}:{title}"
+
+
+def _legacy_paper_identity(item: dict) -> str:
+    """Legacy raw-URL identity key so historical IDs in digests.json remain recognized."""
     url = (item.get("url") or "").strip().lower()
     if url:
         return f"url:{url}"
-
     source = (item.get("source") or "unknown").strip().lower()
     title = _normalize_title(item.get("title", ""))
     return f"title:{source}:{title}"
@@ -93,6 +105,11 @@ def _paper_id_for_item(item: dict) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, _paper_identity(item)))
 
 
+def _legacy_paper_id_for_item(item: dict) -> str:
+    """Generate the legacy deterministic ID for backward-compat sent-history checks."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, _legacy_paper_identity(item)))
+
+
 def get_sent_top_paper_ids() -> set[str]:
     """Return all top_paper_ids that have been sent in past digests."""
     data = load_json("digests.json")
@@ -101,6 +118,39 @@ def get_sent_top_paper_ids() -> set[str]:
         for d in data.get("digests", [])
         if d.get("top_paper_id") and d.get("telegram_sent", False)
     }
+
+
+def get_sent_canonical_urls() -> set[str]:
+    """Return canonicalized URLs of all items already sent in past digests."""
+    digests_data = load_json("digests.json")
+    sent_ids = get_sent_top_paper_ids()
+    sent_urls: set[str] = set()
+
+    for d in digests_data.get("digests", []):
+        if d.get("telegram_sent") and d.get("canonical_url"):
+            canon = canonicalize_url(d["canonical_url"])
+            if canon:
+                sent_urls.add(canon)
+
+    if sent_ids:
+        papers_data = load_json("papers.json")
+        for paper in papers_data.get("papers", []):
+            if paper.get("id") in sent_ids:
+                canon = canonicalize_url(paper.get("canonical_url") or paper.get("url") or "")
+                if canon:
+                    sent_urls.add(canon)
+
+    return sent_urls
+
+
+def was_digest_sent_today(today_utc: str | None = None) -> bool:
+    """Return True if a digest has already been successfully sent today (UTC)."""
+    target_date = today_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data = load_json("digests.json")
+    for digest in data.get("digests", []):
+        if digest.get("date") == target_date and digest.get("telegram_sent", False):
+            return True
+    return False
 
 
 def export_papers(research_items: list[dict], ranked_paper: dict = None) -> str:
@@ -134,29 +184,60 @@ def export_papers(research_items: list[dict], ranked_paper: dict = None) -> str:
         normalized_title = _normalize_title(item.get("title", ""))
         existing_paper = existing_by_identity.get(identity) or existing_by_title.get(normalized_title)
 
-        is_top = ranked_paper and identity == _paper_identity(ranked_paper)
+        is_top = bool(ranked_paper) and identity == _paper_identity(ranked_paper)
+        source_record = ranked_paper if is_top else item
+
         if existing_paper:
             if is_top:
                 top_paper_id = existing_paper.get("id")
+                # Enrich existing record additively with ranking & verified summary metadata
+                if ranked_paper.get("ranking_score"):
+                    existing_paper["ranking_score"] = ranked_paper["ranking_score"]
+                if ranked_paper.get("ranking_reason"):
+                    existing_paper["ranking_reason"] = ranked_paper["ranking_reason"]
+                for field in ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take", "effort"):
+                    if ranked_paper.get(field):
+                        existing_paper[field] = ranked_paper[field]
+                if ranked_paper.get("raw_summary") and "raw_summary" not in existing_paper:
+                    existing_paper["raw_summary"] = ranked_paper["raw_summary"][:1200]
+                if ranked_paper.get("summary") and ranked_paper.get("why_it_matters"):
+                    existing_paper["summary"] = ranked_paper["summary"][:1000]
+                if ranked_paper.get("provenance"):
+                    existing_paper["provenance"] = ranked_paper["provenance"]
+                if "grounding_status" in ranked_paper:
+                    existing_paper["grounding_status"] = ranked_paper["grounding_status"]
             continue
 
         paper_id = _paper_id_for_item(item)
         if is_top:
             top_paper_id = paper_id
 
+        raw_summary = (
+            source_record.get("raw_summary")
+            if source_record.get("raw_summary") is not None
+            else item.get("summary", "")
+        ) or ""
         paper = {
             "id": paper_id,
-            "title": item.get("title", "Untitled"),
-            "summary": (item.get("summary", "") or "")[:1000],
-            "source": item.get("source", "Unknown"),
-            "url": item.get("url", ""),
-            "published_at": item.get("published", item.get("published_at", now.split("T")[0])),
+            "title": source_record.get("title", "Untitled"),
+            "summary": (source_record.get("summary", "") or "")[:1000],
+            "raw_summary": raw_summary[:1200],
+            "source": source_record.get("source", "Unknown"),
+            "url": source_record.get("url", ""),
+            "canonical_url": source_record.get("canonical_url") or canonicalize_url(source_record.get("url", "")),
+            "published_at": source_record.get("published", source_record.get("published_at", now.split("T")[0])),
             "fetched_at": now,
-            "type": item.get("type", "announcement"),
-            "topics": extract_topics(item),
+            "type": source_record.get("type", "announcement"),
+            "topics": extract_topics(source_record),
             "ranking_score": ranked_paper.get("ranking_score", 0) if is_top else 0,
-            "status": "unread"
+            "status": "unread",
         }
+        if is_top:
+            for field in ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take", "effort", "ranking_reason", "grounding_status"):
+                if ranked_paper.get(field):
+                    paper[field] = ranked_paper[field]
+        if source_record.get("provenance"):
+            paper["provenance"] = source_record["provenance"]
 
         data["papers"].append(paper)
         existing_by_identity[identity] = paper
@@ -206,17 +287,14 @@ def export_digest(
     papers_fetched: int,
     pdf_path: str = None,
     telegram_sent: bool = False,
-    workflow_run_id: str = None
+    workflow_run_id: str = None,
+    abstained: bool = False,
+    canonical_url: str = "",
 ):
     """
     Export digest entry to digests.json.
 
-    Args:
-        top_paper_id: ID of the top-ranked paper
-        papers_fetched: Number of papers fetched
-        pdf_path: Path to generated PDF report
-        telegram_sent: Whether Telegram message was sent
-        workflow_run_id: GitHub Actions run ID (optional)
+    Preserves an already-sent daily entry if a subsequent partial/abstained run occurs.
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -227,14 +305,21 @@ def export_digest(
     # Check if digest for today already exists
     for digest in data["digests"]:
         if digest.get("date") == today:
-            # Update existing entry
-            digest["top_paper_id"] = top_paper_id
+            # Never overwrite an already-sent digest with a non-sent/abstained run
+            if digest.get("telegram_sent", False) and not telegram_sent:
+                logger.info("Preserving already-sent digest entry for %s", today)
+                return
+            digest["top_paper_id"] = top_paper_id or ""
             digest["papers_fetched"] = papers_fetched
             if pdf_path:
                 digest["pdf_path"] = pdf_path
             digest["telegram_sent"] = telegram_sent
             if workflow_run_id:
                 digest["workflow_run_id"] = workflow_run_id
+            if abstained:
+                digest["abstained"] = True
+            if canonical_url:
+                digest["canonical_url"] = canonical_url
             save_json("digests.json", data)
             logger.info("Updated digest for %s", today)
             return
@@ -246,8 +331,12 @@ def export_digest(
         "papers_fetched": papers_fetched,
         "pdf_path": pdf_path or "",
         "telegram_sent": telegram_sent,
-        "workflow_run_id": workflow_run_id or ""
+        "workflow_run_id": workflow_run_id or "",
     }
+    if abstained:
+        digest["abstained"] = True
+    if canonical_url:
+        digest["canonical_url"] = canonical_url
 
     # Add to beginning of list
     data["digests"].insert(0, digest)

@@ -7,41 +7,54 @@ import socket
 
 import feedparser
 
-from src.constants import BLOG_FEEDS, EXCLUDE_KEYWORDS, FILTER_KEYWORDS, REQUEST_TIMEOUT
+from src.constants import BLOG_FEEDS, FILTER_KEYWORDS
 from src.logger import get_logger
+from src.relevance_filter import is_excluded, matches_any_keyword, normalize_published_utc
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
 
 
 class _HTMLTextExtractor(HTMLParser):
-    """Extract plain text from HTML content."""
+    """Extract plain text from HTML content, ignoring scripts, styles, and image captions."""
+
+    _SKIP_TAGS = {"script", "style", "figcaption", "noscript"}
 
     def __init__(self):
         super().__init__()
         self._parts: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs):
+        if tag.lower() in self._SKIP_TAGS:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str):
+        if tag.lower() in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
 
     def handle_data(self, data: str):
-        self._parts.append(data)
+        if self._skip_depth == 0:
+            self._parts.append(data)
 
     def get_text(self) -> str:
         return " ".join("".join(self._parts).split())
 
 
 def _is_dev_relevant(post: dict, filter_keywords: list[str] | None = None) -> bool:
-    """Check if a post is developer-relevant based on keyword matching."""
-    text = f"{post.get('title', '')} {post.get('summary', '')}".lower()
-    if any(kw in text for kw in EXCLUDE_KEYWORDS):
+    """Check if a post is developer-relevant using word-boundary keywords and exclusions."""
+    excluded, _ = is_excluded(post)
+    if excluded:
         return False
+    text = f"{post.get('title', '')} {post.get('summary', '')}"
     keywords = filter_keywords if filter_keywords is not None else FILTER_KEYWORDS
-    return any(kw in text for kw in keywords)
+    return bool(matches_any_keyword(text, keywords))
 
 
 def _strip_html(text: str) -> str:
     """Remove HTML tags and decode entities from text."""
     extractor = _HTMLTextExtractor()
     extractor.feed(text)
-    # Decode HTML entities (e.g. &amp; &#39; &quot;)
     return html.unescape(extractor.get_text())
 
 
@@ -51,33 +64,45 @@ def _strip_html(text: str) -> str:
     exceptions=(socket.timeout, OSError),
 )
 def _parse_blog_feed(url: str):
-    """Parse blog RSS feed with retry on timeout."""
-    old_timeout = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(REQUEST_TIMEOUT)
-    try:
-        return feedparser.parse(url)
-    finally:
-        socket.setdefaulttimeout(old_timeout)
+    """Parse blog RSS/Atom feed with retry on timeout (thread-safe, no global socket mutation)."""
+    return feedparser.parse(url)
 
 
 def _parse_date(entry: dict) -> str:
-    """Parse publication date from feed entry."""
-    # Try common date fields
+    """Parse publication date from feed entry and normalize to UTC ISO-8601."""
     for field in ["published", "updated", "created"]:
         date_str = entry.get(field, "")
         if date_str:
             try:
-                # feedparser provides parsed time tuples
                 parsed = entry.get(f"{field}_parsed")
                 if parsed:
-                    return datetime(*parsed[:6]).isoformat()
+                    dt = datetime(*parsed[:6], tzinfo=timezone.utc)
+                    return dt.strftime("%Y-%m-%dT%H:%M:%S+00:00")
             except (TypeError, ValueError):
                 pass
-    return datetime.now(timezone.utc).isoformat()
+            normalized = normalize_published_utc(date_str)
+            if normalized:
+                return normalized
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
+def _extract_entry_summary(entry: dict) -> str:
+    """Extract clean text summary from RSS summary, description, or Atom content."""
+    raw = entry.get("summary", "") or entry.get("description", "")
+    if not raw:
+        content_list = entry.get("content")
+        if isinstance(content_list, list) and content_list:
+            first = content_list[0]
+            if isinstance(first, dict):
+                raw = first.get("value", "") or ""
+    cleaned = _strip_html(raw)
+    if len(cleaned) > 1200:
+        cleaned = cleaned[:1197] + "..."
+    return cleaned.strip()
 
 
 def _fetch_single_feed(source: str, url: str, max_per_source: int, filter_keywords: list[str] | None = None) -> list[dict]:
-    """Fetch posts from a single RSS feed."""
+    """Fetch and filter posts from a single RSS/Atom feed (fails closed when none match)."""
     try:
         feed = _parse_blog_feed(url)
 
@@ -86,30 +111,29 @@ def _fetch_single_feed(source: str, url: str, max_per_source: int, filter_keywor
             return []
 
         posts = []
-        for entry in feed.entries:
-            title = entry.get("title", "")
-            summary = entry.get("summary", "") or entry.get("description", "")
-
-            # Clean summary (remove HTML tags)
-            summary = _strip_html(summary)
-            if len(summary) > 500:
-                summary = summary[:497] + "..."
+        # Inspect up to max(max_per_source * 3, 10) recent entries before enforcing per-source cap
+        scan_limit = max(max_per_source * 3, 10)
+        for entry in feed.entries[:scan_limit]:
+            title = (entry.get("title", "") or "").strip()
+            summary = _extract_entry_summary(entry)
+            link = (entry.get("link", "") or "").strip()
+            published = _parse_date(entry)
 
             post = {
-                "title": title.strip(),
-                "summary": summary.strip(),
-                "url": entry.get("link", ""),
+                "title": title,
+                "summary": summary,
+                "raw_summary": summary,
+                "url": link,
                 "source": source,
-                "published": _parse_date(entry),
+                "published": published,
                 "type": "announcement",
             }
-            posts.append(post)
+            if _is_dev_relevant(post, filter_keywords):
+                posts.append(post)
+                if len(posts) >= max_per_source:
+                    break
 
-            if len(posts) >= max_per_source:
-                break
-
-        filtered = [p for p in posts if _is_dev_relevant(p, filter_keywords)]
-        return filtered if filtered else posts
+        return posts
 
     except socket.timeout:
         logger.error("%s blog request timed out", source)

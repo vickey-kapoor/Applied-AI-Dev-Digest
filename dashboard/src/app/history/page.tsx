@@ -9,7 +9,9 @@ import { format, parseISO } from "date-fns";
 
 interface HistoryEntry {
   title: string;
-  authors: string;
+  source?: string;
+  type?: string;
+  authors?: string;
   institution?: string;
   topic_id?: string;
   url: string;
@@ -171,8 +173,8 @@ export default function HistoryPage() {
                   </div>
                   <CardTitle className="text-base mt-2">{entry.title}</CardTitle>
                   <p className="text-sm text-muted-foreground">
-                    {entry.authors}
-                    {entry.institution && ` — ${entry.institution}`}
+                    {entry.source || entry.authors || "Unknown"}
+                    {(entry.type || entry.institution) && ` — ${entry.type || entry.institution}`}
                   </p>
                 </CardHeader>
                 <CardContent>

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from src.constants import HN_KEYWORDS, HN_MAX_STORIES, HN_MIN_SCORE, REQUEST_TIMEOUT
 from src.logger import get_logger
+from src.relevance_filter import is_excluded, matches_any_keyword, normalize_published_utc
 
 logger = get_logger(__name__)
 
@@ -21,12 +22,9 @@ def _fetch_json(url: str):
 
 
 def _matches_keywords(title: str, keywords: list[str] | None = None) -> bool:
-    """Check if title matches any keyword (case-insensitive)."""
+    """Check if title matches any keyword on word boundaries (case-sensitive for key acronyms)."""
     kw_list = keywords if keywords is not None else HN_KEYWORDS
-    for kw in kw_list:
-        if re.search(re.escape(kw), title, re.IGNORECASE):
-            return True
-    return False
+    return bool(matches_any_keyword(title, kw_list))
 
 
 def fetch_hackernews_stories(filter_keywords: list[str] | None = None) -> list[dict]:
@@ -70,20 +68,27 @@ def fetch_hackernews_stories(filter_keywords: list[str] | None = None) -> list[d
         if published_dt < cutoff:
             continue
 
-        # Check keyword match
+        # Check keyword match and exclusions
         if not _matches_keywords(title, filter_keywords):
+            continue
+
+        excluded, _ = is_excluded({"title": title, "summary": ""})
+        if excluded:
             continue
 
         comments = item.get("descendants", 0)
         url = item.get("url", "") or f"https://news.ycombinator.com/item?id={story_id}"
+        metadata_summary = f"{score} points \u00b7 {comments} comments"
 
         matches.append({
             "title": title,
-            "summary": f"{score} points \u00b7 {comments} comments",
+            "summary": metadata_summary,
+            "raw_summary": metadata_summary,
             "url": url,
             "source": "Hacker News",
             "score": score,
-            "published": published_dt.isoformat(),
+            "comments": comments,
+            "published": normalize_published_utc(published_dt.isoformat()),
             "type": "discussion",
         })
 

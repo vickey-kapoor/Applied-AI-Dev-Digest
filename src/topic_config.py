@@ -48,37 +48,37 @@ DEFAULT_TOPICS = [
     },
     {
         "id": "models",
-        "keywords": ["GPT", "Claude", "Gemini", "Llama", "Mistral", "model release"],
+        "keywords": ["GPT", "Claude", "Gemini", "Llama", "Mistral", "DeepSeek", "Gemma", "model release", "system card"],
         "default_enabled": True,
     },
     {
         "id": "apis",
-        "keywords": ["API", "SDK", "endpoint", "breaking change", "deprecation"],
+        "keywords": ["API", "SDK", "endpoint", "breaking change", "deprecation", "MCP", "WebSockets"],
         "default_enabled": True,
     },
     {
         "id": "frameworks",
-        "keywords": ["LangChain", "LlamaIndex", "AutoGen", "CrewAI", "framework"],
+        "keywords": ["LangChain", "LangGraph", "LlamaIndex", "AutoGen", "CrewAI", "Strands Agents", "agent framework", "LLM framework"],
         "default_enabled": True,
     },
     {
         "id": "inference",
-        "keywords": ["vLLM", "Ollama", "TensorRT", "quantization", "serving", "deployment"],
+        "keywords": ["vLLM", "Ollama", "TensorRT", "quantization", "model serving", "inference", "MXFP8", "NVFP4", "SGLang"],
         "default_enabled": True,
     },
     {
         "id": "finetuning",
-        "keywords": ["fine-tuning", "LoRA", "QLoRA", "Unsloth", "training", "PEFT"],
+        "keywords": ["fine-tuning", "LoRA", "QLoRA", "Unsloth", "PEFT", "distributed training", "post-training", "RL training", "DiLoCo", "AutoSP", "sequence-parallel"],
         "default_enabled": True,
     },
     {
         "id": "rag",
-        "keywords": ["RAG", "retrieval", "vector database", "embedding", "memory"],
+        "keywords": ["RAG", "retrieval", "vector database", "embedding", "reranker", "context management", "agent memory", "memory layer"],
         "default_enabled": True,
     },
     {
         "id": "agents",
-        "keywords": ["agent", "tool use", "multi-agent", "autonomous", "agentic"],
+        "keywords": ["agent", "tool use", "multi-agent", "autonomous agent", "agentic", "agent harness", "evals", "benchmark", "TerminalBench", "SWE-bench"],
         "default_enabled": True,
     },
     {

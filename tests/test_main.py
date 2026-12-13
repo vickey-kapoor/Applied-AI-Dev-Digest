@@ -53,6 +53,7 @@ class TestMain:
             **paper,
             "summary": "Short summary",
             "detailed_summary": "Detailed summary",
+            "grounding_passed": True,
         }
 
         mock_fetch_all.return_value = [paper]
@@ -102,7 +103,7 @@ class TestMain:
 
         mock_fetch_all.return_value = [paper]
         mock_rank_news_ranked.return_value = [paper]
-        mock_summarize_release.return_value = paper
+        mock_summarize_release.return_value = {**paper, "grounding_passed": True}
         mock_format_digest_message.return_value = "formatted"
         mock_send_telegram_message.side_effect = RuntimeError("send failed")
 
@@ -144,20 +145,19 @@ class TestMain:
         assert kwargs["workflow_run_id"] == "run-456"
 
 
-class TestQuietDayNotice:
-    """A day with nothing to send says so, instead of passing in silence.
+class TestQuietDaySilence:
+    """Approved policy: complete Telegram silence on quiet/abstained days.
 
-    Three days in the 45 to 07-Oct-2026 sent nothing — the pool came back
-    empty — and every one of them is a green run in the Actions tab. The only
-    signal reaching anyone was the absence of a message, which reads exactly
-    like a broken pipeline.
+    Abstentions are recorded internally in data/digests.json with explicit
+    delivery_status='skipped' and abstention_reason, without sending any
+    Telegram message.
     """
 
     @patch("main.send_telegram_message")
     @patch("main.export_digest")
     @patch("main.get_active_keywords", return_value=["frontier model"])
     @patch("main.fetch_all", return_value=[])
-    def test_an_empty_pool_is_announced(
+    def test_an_empty_pool_abstains_silently(
         self,
         mock_fetch_all,
         mock_get_active_keywords,
@@ -169,15 +169,16 @@ class TestQuietDayNotice:
             main.main()
 
         assert exc_info.value.code == 0
-        mock_send.assert_called_once()
-        assert "No digest today" in mock_send.call_args.args[2]
+        mock_send.assert_not_called()
+        assert mock_export_digest.call_args.kwargs["delivery_status"] == "skipped"
+        assert mock_export_digest.call_args.kwargs["abstention_reason"]
 
     @patch("main.send_telegram_message")
     @patch("main.export_digest")
     @patch("main.get_sent_top_paper_ids")
     @patch("main.fetch_all")
     @patch("main.get_active_keywords", return_value=["frontier model"])
-    def test_an_all_seen_day_is_announced(
+    def test_an_all_seen_day_abstains_silently(
         self,
         mock_get_active_keywords,
         mock_fetch_all,
@@ -199,8 +200,9 @@ class TestQuietDayNotice:
 
         main.main()
 
-        mock_send.assert_called_once()
-        assert "already been sent" in mock_send.call_args.args[2]
+        mock_send.assert_not_called()
+        assert mock_export_digest.call_args.kwargs["delivery_status"] == "skipped"
+        assert "already been sent" in mock_export_digest.call_args.kwargs["abstention_reason"]
 
     @patch("main.send_telegram_message")
     @patch("main.export_digest")
@@ -208,7 +210,7 @@ class TestQuietDayNotice:
     @patch("main.get_sent_top_paper_ids", return_value=set())
     @patch("main.fetch_all")
     @patch("main.get_active_keywords", return_value=["frontier model"])
-    def test_a_rejected_pool_is_announced(
+    def test_a_rejected_pool_abstains_silently(
         self,
         mock_get_active_keywords,
         mock_fetch_all,
@@ -231,27 +233,8 @@ class TestQuietDayNotice:
 
         main.main()
 
-        mock_send.assert_called_once()
-        assert "worth sending" in mock_send.call_args.args[2]
-
-    @patch("main.send_telegram_message", side_effect=RuntimeError("telegram down"))
-    @patch("main.export_digest")
-    @patch("main.get_active_keywords", return_value=["frontier model"])
-    @patch("main.fetch_all", return_value=[])
-    def test_a_failed_notice_does_not_fail_the_run(
-        self,
-        mock_fetch_all,
-        mock_get_active_keywords,
-        mock_export_digest,
-        mock_send,
-        env_vars,
-    ):
-        """A quiet day is already the mild outcome; failing to announce it is
-        not worth turning into a red run and a retry."""
-        with pytest.raises(SystemExit) as exc_info:
-            main.main()
-
-        assert exc_info.value.code == 0
+        mock_send.assert_not_called()
+        assert mock_export_digest.call_args.kwargs["delivery_status"] == "skipped"
 
     @patch("main.send_telegram_message")
     @patch("main.format_digest_message", return_value="formatted")
@@ -261,7 +244,7 @@ class TestQuietDayNotice:
     @patch("main.get_sent_top_paper_ids", return_value=set())
     @patch("main.fetch_all")
     @patch("main.get_active_keywords", return_value=["frontier model"])
-    def test_a_normal_day_sends_no_notice(
+    def test_a_normal_day_sends_single_verified_digest(
         self,
         mock_get_active_keywords,
         mock_fetch_all,
@@ -273,7 +256,7 @@ class TestQuietDayNotice:
         mock_send,
         env_vars,
     ):
-        """The digest itself is the only message on a day that has one."""
+        """The digest itself is the only message on a day that has a grounded pick."""
         paper = {
             "title": "Something shipped",
             "url": "https://openai.com/blog/new",
@@ -283,7 +266,7 @@ class TestQuietDayNotice:
         }
         mock_fetch_all.return_value = [paper]
         mock_rank.return_value = [paper]
-        mock_summarize.return_value = paper
+        mock_summarize.return_value = {**paper, "grounding_passed": True}
 
         main.main()
 
@@ -356,7 +339,7 @@ class TestCandidatesAreOpenedBeforeRanking:
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
     @patch("main.format_digest_message")
-    @patch("main.summarize_release", side_effect=lambda item, key: item)
+    @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_text", return_value="fetched late")
     @patch("main.attach_article_text")
     @patch("main.rank_news_ranked")
@@ -384,7 +367,7 @@ class TestCandidatesAreOpenedBeforeRanking:
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
     @patch("main.format_digest_message")
-    @patch("main.summarize_release", side_effect=lambda item, key: item)
+    @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_text", return_value="fetched late")
     @patch("main.attach_article_text")
     @patch("main.rank_news_ranked")
@@ -409,7 +392,7 @@ class TestCandidatesAreOpenedBeforeRanking:
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
     @patch("main.format_digest_message")
-    @patch("main.summarize_release", side_effect=lambda item, key: item)
+    @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_text", return_value="fetched late")
     @patch("main.attach_article_text", side_effect=Exception("every host down"))
     @patch("main.rank_news_ranked")

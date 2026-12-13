@@ -211,14 +211,16 @@ _READER_BODY_MARKER = "Markdown Content:"
 
 
 def _fetch_via_reader(url: str) -> str:
-    """Retrieve a page's readable text through the reader proxy. Never raises.
+    """Retrieve a page's readable text through the optional reader proxy. Never raises.
 
-    Used only when a direct fetch is turned away by a Cloudflare challenge. The
-    proxy returns rendered text (not HTML), so this does not run it through the
-    HTML extractor — it takes the body, drops the proxy's header preamble, and
-    applies the same length bounds a direct fetch would.
+    Used only when a direct fetch is turned away by a Cloudflare challenge.
+    Enforces HTTPS on the configured proxy URL and validates the target URL
+    shape before forwarding.
     """
     if not READER_PROXY_URL:
+        return ""
+    if not READER_PROXY_URL.strip().lower().startswith("https://"):
+        logger.warning("Refusing non-HTTPS READER_PROXY_URL")
         return ""
 
     try:
@@ -257,49 +259,34 @@ def _fetch_via_reader(url: str) -> str:
     return text
 
 
-def fetch_article_text(url: str) -> str:
-    """Return the article's readable text, or "" if it cannot be had.
-
-    Never raises: the caller's fallback is the RSS summary, and a digest that
-    skips a day because a blog was down would be worse than a thin brief.
-    """
+def fetch_article_with_provenance(url: str) -> tuple[str, str]:
+    """Return ``(article_text, method)`` where ``method`` is direct, reader_proxy, or none."""
     try:
         check_url_shape(url)
     except UnsafeUrlError as exc:
         logger.info("Skipping %s: %s", url or "(no URL)", exc)
-        return ""
+        return "", "none"
 
     try:
         response = _get(url)
         with response:
             if response.status_code != 200:
-                # Name the cause when the edge tells us. openai.com answers 403
-                # with `cf-mitigated: challenge` to this project's user agent,
-                # to curl's, and to no user agent at all — so a reader of these
-                # logs does not waste an afternoon trying headers. Those items
-                # fall back to the feed summary, and OpenAI's API news comes in
-                # through src/fetchers/openai_changelog_fetcher.py instead.
                 mitigated = response.headers.get("cf-mitigated", "")
                 if mitigated:
-                    # A Cloudflare challenge, not a user-agent issue — no header
-                    # defeats it, so fall back to the reader proxy, which
-                    # renders the page and returns its text. This is what lets
-                    # openai.com/index/* reach the digest with a real body.
                     logger.info(
                         "Article fetch got HTTP %s (Cloudflare %s) for %s — trying the reader proxy",
                         response.status_code, mitigated, url,
                     )
-                    return _fetch_via_reader(url)
+                    proxied = _fetch_via_reader(url)
+                    return (proxied, "reader_proxy") if proxied else ("", "none")
                 logger.info("Article fetch got HTTP %s for %s", response.status_code, url)
-                return ""
+                return "", "none"
 
             content_type = response.headers.get("Content-Type", "")
             if "html" not in content_type.lower():
                 logger.info("Article is not HTML (%s): %s", content_type or "no type", url)
-                return ""
+                return "", "none"
 
-            # Read with a cap rather than trusting Content-Length, which is
-            # absent on chunked responses.
             chunks, total = [], 0
             for chunk in response.iter_content(chunk_size=65536, decode_unicode=True):
                 if not chunk:
@@ -312,19 +299,28 @@ def fetch_article_text(url: str) -> str:
                     break
             markup = "".join(chunks)
     except UnsafeUrlError as exc:
-        # A redirect into a private address, or a chain too long to be real.
         logger.warning("Refused to fetch %s: %s", url, exc)
-        return ""
+        return "", "none"
     except Exception:
         logger.info("Could not fetch article %s", url)
-        return ""
+        return "", "none"
 
     text = extract_text(markup)
     if len(text) < MIN_USEFUL_CHARS:
         logger.info("Article extraction too thin (%d chars), using the feed summary: %s", len(text), url)
-        return ""
+        return "", "none"
 
     logger.info("Read %d chars from %s", len(text), url)
+    return text, "direct"
+
+
+def fetch_article_text(url: str) -> str:
+    """Return the article's readable text, or "" if it cannot be had.
+
+    Never raises: the caller's fallback is the RSS summary, and a digest that
+    skips a day because a blog was down would be worse than a thin brief.
+    """
+    text, _ = fetch_article_with_provenance(url)
     return text
 
 

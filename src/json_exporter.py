@@ -130,7 +130,9 @@ def export_digest(
     top_paper_id: str,
     papers_fetched: int,
     telegram_sent: bool = False,
-    workflow_run_id: str = None
+    workflow_run_id: str = None,
+    delivery_status: str | None = None,
+    abstention_reason: str | None = None,
 ):
     """
     Export digest entry to digests.json.
@@ -140,11 +142,8 @@ def export_digest(
         papers_fetched: Number of papers fetched
         telegram_sent: Whether Telegram message was sent
         workflow_run_id: GitHub Actions run ID (optional)
-
-    The entry records run_at (full UTC timestamp) alongside the date. GitHub's
-    scheduler has delivered this workflow up to 9 hours late, which pushes a
-    run past midnight onto the next date; run_at makes that visible rather than
-    leaving an unexplained gap in the record.
+        delivery_status: Optional explicit outcome (delivered, skipped, failed, ambiguous_delivery)
+        abstention_reason: Optional internal reason recorded when abstaining silently
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -157,14 +156,15 @@ def export_digest(
     # Check if digest for today already exists
     for digest in data["digests"]:
         if digest.get("date") == today:
-            # Update existing entry. Two runs can land on one UTC date when
-            # GitHub's scheduler delivers late — record run_at so the drift is
-            # visible instead of the second run silently overwriting the first.
             previous_run_at = digest.get("run_at")
             digest["top_paper_id"] = top_paper_id
             digest["papers_fetched"] = papers_fetched
             digest["telegram_sent"] = telegram_sent
             digest["run_at"] = run_at
+            if delivery_status is not None:
+                digest["delivery_status"] = delivery_status
+            if abstention_reason is not None:
+                digest["abstention_reason"] = abstention_reason
             if previous_run_at:
                 digest["previous_run_at"] = previous_run_at
                 logger.warning(
@@ -185,8 +185,12 @@ def export_digest(
         "top_paper_id": top_paper_id or "",
         "papers_fetched": papers_fetched,
         "telegram_sent": telegram_sent,
-        "workflow_run_id": workflow_run_id or ""
+        "workflow_run_id": workflow_run_id or "",
     }
+    if delivery_status is not None:
+        digest["delivery_status"] = delivery_status
+    if abstention_reason is not None:
+        digest["abstention_reason"] = abstention_reason
 
     # Add to beginning of list
     data["digests"].insert(0, digest)

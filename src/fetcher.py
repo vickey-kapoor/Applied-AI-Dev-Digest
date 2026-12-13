@@ -26,6 +26,7 @@ from src.fetchers.github_fetcher import fetch_github_releases
 from src.fetchers.hackernews_fetcher import fetch_hackernews_stories
 from src.fetchers.huggingface_fetcher import fetch_huggingface_papers
 from src.fetchers.openai_changelog_fetcher import fetch_openai_changelog
+from src.grounding import has_groundable_content
 from src.logger import get_logger
 from src.topic_config import best_topic_id, get_active_topics
 
@@ -238,6 +239,40 @@ CURATED_SOURCES = frozenset(BLOG_FEEDS) | {
 # different ones describe different releases however similar they read.
 _VERSION_TOKEN = re.compile(r"\bv?\d+(?:[.\-]\d+)+\b|\bv\d+\b")
 
+# Model/product family + version pairs so conflicting versions (e.g. GPT-5.4 vs GPT-5.5,
+# Claude 4.5 vs 4.6, vLLM v0.20 vs v0.21) NEVER merge regardless of headline similarity.
+_MODEL_VERSION_FAMILY_RE = re.compile(
+    r"\b(gpt|claude|gemini|llama|qwen|deepseek|mistral|grok|vllm|sglang|pytorch|ray)\b"
+    r"[\s\-]*v?(\d+(?:\.\d+)*(?:[a-z])?)\b",
+    re.IGNORECASE,
+)
+
+# Distinct downstream event signals that separate e.g. a model launch from a later
+# outage, latency regression, postmortem, vulnerability, or benchmark critique.
+_DISTINCT_EVENT_RE = re.compile(
+    r"\b(postmortem|outage|incident|regression|vulnerability|cve|exploit|deprecation|"
+    r"pricing|benchmark|critique|audit|fine[- ]?tuning|quantization|distillation)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_model_versions(text: str) -> dict[str, set[str]]:
+    """Extract {family: {version_strings}} from text."""
+    versions: dict[str, set[str]] = {}
+    for family, ver in _MODEL_VERSION_FAMILY_RE.findall(text or ""):
+        versions.setdefault(family.lower(), set()).add(ver.lower())
+    return versions
+
+
+def _has_conflicting_model_versions(title_a: str, title_b: str) -> bool:
+    """Return True if two titles name the same model/product family with conflicting versions."""
+    va = _extract_model_versions(title_a)
+    vb = _extract_model_versions(title_b)
+    for fam in set(va) & set(vb):
+        if va[fam] != vb[fam] and not (va[fam] & vb[fam]):
+            return True
+    return False
+
 
 def _fuzzy_title(title: str) -> str:
     """Reduce a title to bare words for similarity comparison.
@@ -263,16 +298,28 @@ def _is_same_story(a: dict, b: dict, threshold: float) -> bool:
     real data was same-source — "anthropic-sdk-python v1.3.0" and "v1.2.0"
     score 0.97 but are distinct releases, as do "GLM-5.3" and "GLM 5.2".
     Coverage of one launch, by contrast, shows up under different sources.
-    Differing version tokens veto a match outright.
+    Conflicting model/product versions and distinct downstream events (e.g.
+    launch vs. latency regression postmortem) veto a match outright.
     """
     if a.get("source", "") == b.get("source", ""):
         return False
 
-    title_a, title_b = _fuzzy_title(a.get("title", "")), _fuzzy_title(b.get("title", ""))
+    raw_a, raw_b = a.get("title", "") or "", b.get("title", "") or ""
+    title_a, title_b = _fuzzy_title(raw_a), _fuzzy_title(raw_b)
     if not title_a or not title_b:
         return False
 
-    if _version_tokens(a.get("title", "")) != _version_tokens(b.get("title", "")):
+    if _has_conflicting_model_versions(raw_a, raw_b):
+        return False
+
+    if _version_tokens(raw_a) != _version_tokens(raw_b):
+        return False
+
+    # Distinct downstream events (e.g. a launch vs. a later regression postmortem)
+    # must not collapse into one story merely because they share a model name.
+    events_a = {m.lower() for m in _DISTINCT_EVENT_RE.findall(raw_a)}
+    events_b = {m.lower() for m in _DISTINCT_EVENT_RE.findall(raw_b)}
+    if events_a != events_b:
         return False
 
     return SequenceMatcher(None, title_a, title_b).ratio() >= threshold
@@ -327,6 +374,23 @@ def _deduplicate_by_similarity(items: list[dict], threshold: float) -> list[dict
         logger.info("Merged %d cross-source duplicate(s)", merged)
 
     return kept
+
+
+def _prioritize_groundable(items: list[dict]) -> list[dict]:
+    """Place groundable items ahead of ungroundable ones while preserving order within each group.
+
+    Prevents newer ungroundable stubs (e.g. HN point/comment blurbs) from starving out
+    older groundable releases before final ``[:max_results]`` truncation.
+    """
+    groundable = []
+    ungroundable = []
+    for item in items:
+        ok, _ = has_groundable_content(item)
+        if ok:
+            groundable.append(item)
+        else:
+            ungroundable.append(item)
+    return groundable + ungroundable
 
 
 def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -> list[dict]:
@@ -434,5 +498,8 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
         unique, MAX_ITEMS_PER_SOURCE, DIGEST_MIN_CANDIDATES, max_results
     )
     logger.info("After per-source cap: %d items", len(unique))
+
+    # Prioritize groundable items before final truncation to prevent candidate starvation
+    unique = _prioritize_groundable(unique)
 
     return unique[:max_results]

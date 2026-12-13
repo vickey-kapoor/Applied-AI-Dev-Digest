@@ -143,10 +143,13 @@ Benchmark numbers are self-reported and the announcement gives no independent ev
 
 @pytest.fixture
 def mock_openai_response():
-    """Mock OpenAI API response."""
+    """Mock OpenAI API response matching RANKING_SCHEMA."""
     mock_response = Mock()
     mock_response.choices = [Mock()]
-    mock_response.choices[0].message.content = '{"index": 1, "reason": "New model release"}'
+    mock_response.choices[0].message.content = (
+        '{"keep": [{"index": 1, "line": "New model release"}], '
+        '"reject": [], "reason": "New model release"}'
+    )
     return mock_response
 
 

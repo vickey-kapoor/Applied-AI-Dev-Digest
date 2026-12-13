@@ -30,7 +30,7 @@ key, not the TTL, is what separates one day from the next.
 import logging
 import sys
 
-from src.kv_client import kv_configured, kv_delete, kv_set_if_absent
+from src.kv_client import kv_configured, kv_delete, kv_get, kv_set, kv_set_if_absent
 from src.logger import get_logger
 from src.schedule_guard import now_local
 
@@ -39,6 +39,9 @@ logger = get_logger(__name__)
 # Two days: long enough that an abandoned claim cannot be mistaken for today's
 # while today is still running, short enough that the keys do not accumulate.
 CLAIM_TTL_SECONDS = 172800
+
+# Claim statuses that MUST NEVER be automatically released by failure handlers.
+LOCKED_CLAIM_STATUSES = frozenset({"delivered", "ambiguous_delivery"})
 
 
 def claim_key(date_iso: str) -> str:
@@ -62,12 +65,18 @@ def claim_today(force: bool = False) -> bool:
         # An explicit instruction to send, so the claim is recorded rather than
         # consulted: whoever else held it today does not get a veto.
         kv_delete(claim_key(today))
-        kv_set_if_absent(claim_key(today), {"forced": True}, CLAIM_TTL_SECONDS)
+        kv_set_if_absent(
+            claim_key(today),
+            {"forced": True, "status": "sending", "at": now_local().isoformat()},
+            CLAIM_TTL_SECONDS,
+        )
         logger.info("Forced send for %s", today)
         return True
 
     acquired = kv_set_if_absent(
-        claim_key(today), {"at": now_local().isoformat()}, CLAIM_TTL_SECONDS
+        claim_key(today),
+        {"at": now_local().isoformat(), "status": "sending"},
+        CLAIM_TTL_SECONDS,
     )
     if acquired:
         logger.info("Claimed the digest for %s", today)
@@ -76,13 +85,81 @@ def claim_today(force: bool = False) -> bool:
     return acquired
 
 
-def release_today() -> None:
-    """Give up today's claim, so a later tick can retry the send."""
+def mark_delivered_today(top_paper_id: str = "") -> None:
+    """Record that today's digest was confirmed delivered to Telegram.
+
+    Locks the claim so neither post-send persistence errors nor workflow failure
+    handlers can release it and trigger a duplicate send.
+    """
     if not kv_configured():
         return
     today = now_local().date().isoformat()
-    kv_delete(claim_key(today))
+    kv_set(
+        claim_key(today),
+        {
+            "status": "delivered",
+            "top_paper_id": top_paper_id or "",
+            "at": now_local().isoformat(),
+        },
+        CLAIM_TTL_SECONDS,
+    )
+    logger.info("Marked claim as delivered for %s", today)
+
+
+def mark_ambiguous_today(reason: str = "") -> None:
+    """Lock today's claim after an ambiguous Telegram transport outcome.
+
+    Prevents automatic retries or workflow failure handlers from releasing the
+    claim and risking a duplicate delivery.
+    """
+    if not kv_configured():
+        return
+    today = now_local().date().isoformat()
+    kv_set(
+        claim_key(today),
+        {
+            "status": "ambiguous_delivery",
+            "reason": (reason or "")[:300],
+            "at": now_local().isoformat(),
+        },
+        CLAIM_TTL_SECONDS,
+    )
+    logger.warning("Locked claim as ambiguous_delivery for %s — manual inspection required", today)
+
+
+def release_today() -> bool:
+    """Give up today's claim ONLY when delivery definitively did not occur.
+
+    Refuses to release a claim marked ``delivered`` or ``ambiguous_delivery``,
+    and fails closed (keeps claim locked) if the current status cannot be read.
+    Returns True if the claim was deleted, False if kept locked or unconfigured.
+    """
+    if not kv_configured():
+        return False
+    today = now_local().date().isoformat()
+    key = claim_key(today)
+    try:
+        existing = kv_get(key)
+    except Exception as exc:
+        logger.warning(
+            "Could not inspect claim status for %s (%s) — keeping claim locked",
+            today,
+            type(exc).__name__,
+        )
+        return False
+
+    if isinstance(existing, dict) and existing.get("status") in LOCKED_CLAIM_STATUSES:
+        logger.warning(
+            "Refusing to release %s claim for %s (status=%s)",
+            key,
+            today,
+            existing.get("status"),
+        )
+        return False
+
+    kv_delete(key)
     logger.info("Released the claim for %s", today)
+    return True
 
 
 def _log_to_stderr() -> None:

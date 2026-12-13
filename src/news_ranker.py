@@ -1,6 +1,7 @@
 """Rank AI lab developments by significance using OpenAI."""
 
 import json
+import math
 import re
 
 from openai import OpenAI
@@ -108,103 +109,134 @@ def _json_candidates(content: str):
         yield text[start : end + 1]
 
 
+def _strict_index(value: object, count: int) -> int | None:
+    """Return 0-based index ONLY for strict 1-based integers (no bools, floats, or junk)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    idx = value - 1
+    return idx if 0 <= idx < count else None
+
+
+def _strict_score(value: object) -> float | None:
+    """Validate optional score is a finite number in [0, 10] (no bools, strings, NaN, Inf)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0.0 or fval > 10.0:
+        return None
+    return fval
+
+
 def _parse_verdict(
     content: str, count: int
 ) -> tuple[list[int], dict[int, str], list[tuple[int, str]]] | None:
-    """Parse the model's keep/reject verdict into 0-based indices.
+    """Strictly parse the model's keep/reject verdict into 0-based indices.
 
     Returns (kept_in_order, {index: headline_line}, [(rejected_index, why)]), or
-    None if the reply cannot be used at all so the caller can fall back.
+    None when the reply is malformed so callers FAIL CLOSED rather than falling
+    back to date order.
 
-    Tolerates the shapes seen in practice: the documented {"keep": [...],
-    "reject": [...]}, a {"ranking": [...]} ordering with no rejections, the
-    older {"index": N} single pick, a bare ordering array, and a bare number.
-    The body is also found inside a markdown fence or behind a sentence of
-    prose, because a reply that is otherwise complete should not cost the day
-    its editorial judgement.
-
-    An item the model mentions in neither list is kept, in its original
-    position — silently dropping an item the model never judged would be
-    worse than showing it.
+    Strict validation rules:
+    - Requires a JSON object (bare numbers, bare arrays, and prose fail closed).
+    - Accepts documented ``{"keep": [...], "reject": [...]}`` (with optional ``reason``).
+    - Every ``keep`` and ``reject`` index must be a strict integer in ``1..count``
+      (no booleans, floats like 1.9, or non-numeric strings).
+    - If a ``score`` field is supplied on an entry or top-level object, it must be
+      a finite number in ``[0, 10]``.
+    - If top-level ``abstain`` is supplied, it must be a boolean consistent with
+      the keep list (``abstain=True`` requires an empty keep list).
+    - Unjudged items are NEVER silently auto-kept (fail closed).
     """
-    if not isinstance(content, str):
+    if not isinstance(content, str) or not content.strip():
         return None
 
     parsed = None
     for candidate in _json_candidates(content):
         try:
-            parsed = json.loads(candidate)
+            obj = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
             continue
-        break
-
-    if parsed is None:
-        try:
-            return [int(content.strip()) - 1], {}, []
-        except ValueError:
-            return None
-
-    # A bare number parses as valid JSON, so it never reaches the except above.
-    if isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
-        i = int(parsed) - 1
-        return ([i], {}, []) if 0 <= i < count else None
-
-    # A bare ordering array, with no wrapping object, is the keep list. It is
-    # only a verdict if it holds an index, though: a list of strings carries no
-    # judgement, and treating it as one would hide an unusable reply behind
-    # "every item unjudged, so keep them all" — date order wearing a verdict.
-    bare_list = isinstance(parsed, list)
-    if bare_list:
-        parsed = {"keep": parsed}
+        if isinstance(obj, dict):
+            parsed = obj
+            break
 
     if not isinstance(parsed, dict):
         return None
 
-    def indices(raw):
-        """Collect 0-based indices, and any one-line note travelling with them."""
-        out, seen, lines = [], set(), {}
-        for value in raw if isinstance(raw, list) else []:
-            note = ""
-            if isinstance(value, dict):
-                note = str(value.get("line") or "").strip()
-                value = value.get("index")
-            try:
-                i = int(value) - 1
-            except (TypeError, ValueError):
-                continue
-            if 0 <= i < count and i not in seen:
-                seen.add(i)
-                out.append(i)
-                if note:
-                    lines[i] = note
-        return out, lines
-
-    raw_keep = parsed.get("keep")
-    if raw_keep is None:
-        raw_keep = parsed.get("ranking")
-    if raw_keep is None and "index" in parsed:
-        raw_keep = [parsed["index"]]
-    if raw_keep is None:
+    if "score" in parsed and _strict_score(parsed["score"]) is None:
         return None
 
-    kept, notes = indices(raw_keep)
-    if bare_list and not kept:
+    abstain = parsed.get("abstain")
+    if abstain is not None and not isinstance(abstain, bool):
+        return None
+
+    if "keep" not in parsed:
+        return None
+
+    raw_keep = parsed.get("keep")
+    if not isinstance(raw_keep, list):
+        return None
+
+    raw_reject = parsed.get("reject", [])
+    if raw_reject is None:
+        raw_reject = []
+    if not isinstance(raw_reject, list):
+        return None
+
+    kept: list[int] = []
+    seen_kept: set[int] = set()
+    notes: dict[int, str] = {}
+    for entry in raw_keep:
+        note = ""
+        if isinstance(entry, dict):
+            if "index" not in entry:
+                return None
+            if "score" in entry and _strict_score(entry["score"]) is None:
+                return None
+            raw_idx = entry.get("index")
+            raw_line = entry.get("line", "")
+            if raw_line is not None and not isinstance(raw_line, str):
+                return None
+            note = (raw_line or "").strip()
+        else:
+            raw_idx = entry
+
+        idx = _strict_index(raw_idx, count)
+        if idx is None:
+            return None
+        if idx not in seen_kept:
+            seen_kept.add(idx)
+            kept.append(idx)
+            if note:
+                notes[idx] = note
+
+    if abstain is True and kept:
         return None
 
     rejected: list[tuple[int, str]] = []
-    for entry in parsed.get("reject") or []:
-        idx = entry.get("index") if isinstance(entry, dict) else entry
-        why = entry.get("why", "") if isinstance(entry, dict) else ""
-        try:
-            i = int(idx) - 1
-        except (TypeError, ValueError):
-            continue
-        if 0 <= i < count and i not in kept:
-            rejected.append((i, str(why)))
+    seen_rejected: set[int] = set()
+    for entry in raw_reject:
+        if isinstance(entry, dict):
+            if "index" not in entry:
+                return None
+            raw_idx = entry.get("index")
+            raw_why = entry.get("why", "")
+            if raw_why is not None and not isinstance(raw_why, str):
+                return None
+            why = (raw_why or "").strip()
+        else:
+            raw_idx = entry
+            why = ""
 
-    # Unjudged items are kept rather than dropped.
-    judged = set(kept) | {i for i, _ in rejected}
-    kept += [i for i in range(count) if i not in judged]
+        idx = _strict_index(raw_idx, count)
+        if idx is None:
+            return None
+        if idx in seen_kept:
+            return None
+        if idx not in seen_rejected:
+            seen_rejected.add(idx)
+            rejected.append((idx, why))
+
     return kept, notes, rejected
 
 
@@ -343,44 +375,35 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
 
         content, finish_reason = reply_text(response)
         if not content:
-            # An empty reply used to fall through to date order without a word.
-            # It is the shape a reasoning model returns when the token ceiling
-            # ran out during reasoning, which is worth telling apart from a
-            # model that answered badly.
             logger.warning(
-                "Empty ranking reply (finish_reason=%s) — falling back to date order",
+                "Empty ranking reply (finish_reason=%s) — failing closed (abstaining)",
                 finish_reason,
             )
-        if content:
-            verdict = _parse_verdict(content, len(items))
-            if verdict is None:
-                # The fallback below is date order, which looks like a working
-                # digest. Say so out loud: a verdict cut off by max_tokens
-                # ("length") reads exactly like a model that answered badly.
-                logger.warning(
-                    "Unusable ranking verdict (finish_reason=%s, %d chars) — "
-                    "falling back to date order. Reply began: %r",
-                    finish_reason,
-                    len(content),
-                    content[:120],
-                )
-            if verdict is not None:
-                kept, notes, rejected = verdict
-                for i, why in rejected:
-                    logger.info(
-                        "Rejected: %s — %s", items[i].get("title", "")[:70], why or "no reason given"
-                    )
-                logger.info("Model kept %d of %d candidates", len(kept), len(items))
-                # The note rides on the item so the message layer needs no
-                # second call to render a headline that carries the point.
-                return [
-                    {**items[i], "headline_note": notes[i]} if i in notes else items[i]
-                    for i in kept
-                ]
-    except (ValueError, IndexError, TypeError, AttributeError):
-        pass
-    except Exception:
-        logger.error("Failed to rank items with AI")
+            return []
 
-    # Date order is the honest fallback: it is what fetch_all already produced.
-    return list(items)
+        verdict = _parse_verdict(content, len(items))
+        if verdict is None:
+            logger.warning(
+                "Unusable ranking verdict (finish_reason=%s, %d chars) — "
+                "failing closed (abstaining). Reply began: %r",
+                finish_reason,
+                len(content),
+                content[:120],
+            )
+            return []
+
+        kept, notes, rejected = verdict
+        for i, why in rejected:
+            logger.info(
+                "Rejected: %s — %s", items[i].get("title", "")[:70], why or "no reason given"
+            )
+        logger.info("Model kept %d of %d candidates", len(kept), len(items))
+        return [
+            {**items[i], "headline_note": notes[i]} if i in notes else items[i]
+            for i in kept
+        ]
+    except Exception as e:
+        logger.error("Failed to rank items with AI (%s) — failing closed", type(e).__name__)
+
+    # Fail closed: never ship an arbitrary date-ordered item when ranking cannot be established.
+    return []

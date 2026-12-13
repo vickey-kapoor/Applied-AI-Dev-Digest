@@ -107,16 +107,35 @@ class TestClaimToday:
 
 
 class TestReleaseToday:
-    def test_release_deletes_todays_key(self):
-        with patch("src.digest_claim.kv_delete") as delete:
-            digest_claim.release_today()
+    def test_release_deletes_todays_key_when_sending(self):
+        with patch("src.digest_claim.kv_get", return_value={"status": "sending"}):
+            with patch("src.digest_claim.kv_delete") as delete:
+                assert digest_claim.release_today() is True
         assert delete.call_args[0][0].startswith("digest:claim:")
+
+    def test_release_refuses_to_delete_ambiguous_delivery_claim(self):
+        with patch("src.digest_claim.kv_get", return_value={"status": "ambiguous_delivery"}):
+            with patch("src.digest_claim.kv_delete") as delete:
+                assert digest_claim.release_today() is False
+        assert not delete.called
+
+    def test_release_refuses_to_delete_delivered_claim(self):
+        with patch("src.digest_claim.kv_get", return_value={"status": "delivered"}):
+            with patch("src.digest_claim.kv_delete") as delete:
+                assert digest_claim.release_today() is False
+        assert not delete.called
+
+    def test_release_fails_closed_when_status_unreadable(self):
+        with patch("src.digest_claim.kv_get", side_effect=OSError("kv unreachable")):
+            with patch("src.digest_claim.kv_delete") as delete:
+                assert digest_claim.release_today() is False
+        assert not delete.called
 
     def test_release_is_a_no_op_without_kv(self, monkeypatch):
         monkeypatch.delenv("KV_REST_API_URL", raising=False)
         monkeypatch.delenv("KV_REST_API_TOKEN", raising=False)
         with patch("src.digest_claim.kv_delete") as delete:
-            digest_claim.release_today()
+            assert digest_claim.release_today() is False
         assert not delete.called
 
 
@@ -158,8 +177,9 @@ class TestCli:
 
     def test_release_prints_nothing(self, capsys, monkeypatch):
         monkeypatch.setattr("sys.argv", ["digest_claim", "release"])
-        with patch("src.digest_claim.kv_delete"):
-            assert digest_claim.main() == 0
+        with patch("src.digest_claim.kv_get", return_value={"status": "sending"}):
+            with patch("src.digest_claim.kv_delete"):
+                assert digest_claim.main() == 0
         assert capsys.readouterr().out == ""
 
     def test_an_unknown_command_is_a_usage_error(self, monkeypatch):

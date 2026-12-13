@@ -66,6 +66,35 @@ def _kv_request(method, path, body=None):
 
 
 @retry_with_backoff(exceptions=(URLError, OSError))
+def kv_get(key):
+    """Fetch and JSON-decode a key from KV (Redis GET), or return None if absent."""
+    result = _kv_request("POST", "/", ["GET", key])
+    raw = result.get("result")
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+    return raw
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
+def kv_set(key, value, ttl_seconds=None) -> bool:
+    """Set `key` to JSON-encoded `value` (Redis SET), optionally with TTL."""
+    command = ["SET", key, json.dumps(value)]
+    if ttl_seconds is not None:
+        if ttl_seconds < 1:
+            raise ValueError("ttl_seconds must be at least 1")
+        command += ["EX", str(int(ttl_seconds))]
+    result = _kv_request("POST", "/", command)
+    ok = result.get("result") is not None
+    logger.info("KV SET %s → %s", key, "ok" if ok else "failed")
+    return ok
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
 def kv_delete(key):
     """Delete a key from KV (Redis DEL)."""
     result = _kv_request("POST", "/", ["DEL", key])

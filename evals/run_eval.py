@@ -88,15 +88,23 @@ class BudgetTracker:
             completion_tokens / 1_000_000
         ) * _EST_OUTPUT_USD_PER_1M
 
+    @staticmethod
+    def upper_bound_tokens_for_text(text: str, framing_overhead: int = 128) -> int:
+        """Defensible mathematical upper bound on BPE token count: every BPE token encodes
+        at least 1 UTF-8 byte, so len(utf8_bytes) + framing_overhead never underestimates."""
+        byte_len = len((text or "").encode("utf-8"))
+        return byte_len + framing_overhead
+
     @classmethod
     def worst_case_call_usd(
         cls,
-        prompt_chars: int,
+        prompt_bytes: int,
         max_output_tokens: int,
         max_attempts: int = 3,
+        template_overhead_bytes: int = 0,
     ) -> float:
-        # Conservative ~2 chars/token upper bound (well above English ~4 chars/token) + system overhead
-        est_prompt_tokens = max(500, (prompt_chars // 2) + 400)
+        # 1 token per UTF-8 byte upper bound + prompt template & role framing overhead
+        est_prompt_tokens = max(0, int(prompt_bytes)) + max(0, int(template_overhead_bytes)) + 128
         single_attempt_usd = cls.tokens_to_usd(est_prompt_tokens, max_output_tokens)
         return single_attempt_usd * max(1, max_attempts)
 
@@ -119,10 +127,12 @@ class BudgetTracker:
         self.calls_made += 1
         return cost
 
-    def record_failed_attempt(self, fallback_prompt_tokens: int) -> float:
-        """Conservatively charge prompt tokens if an API attempt fails before returning usage."""
-        cost = self.tokens_to_usd(fallback_prompt_tokens, 0)
+    def record_failed_attempt(self, fallback_prompt_tokens: int, fallback_completion_tokens: int) -> float:
+        """Conservatively charge BOTH prompt tokens AND max billable output tokens when an API
+        attempt fails (e.g. mid-stream disconnect or read timeout after server generation)."""
+        cost = self.tokens_to_usd(fallback_prompt_tokens, fallback_completion_tokens)
         self.total_prompt_tokens += fallback_prompt_tokens
+        self.total_completion_tokens += fallback_completion_tokens
         self.actual_spent_usd += cost
         self.calls_made += 1
         return cost
@@ -556,12 +566,18 @@ def estimate_llm_eval_cost(dataset_paths: list[Path]) -> dict[str, Any]:
         for record in data.get("items", []):
             total_items += 1
             item = record.get("item", {})
-            raw_len = len(item.get("title", "")) + len(item.get("raw_summary") or item.get("summary", ""))
+            raw_bytes = len((item.get("title", "") + (item.get("raw_summary") or item.get("summary", ""))).encode("utf-8"))
             worst_case_total_usd += BudgetTracker.worst_case_call_usd(
-                raw_len, OPENAI_MAX_TOKENS_RANKING, max_attempts=_RANKER_MAX_ATTEMPTS
+                raw_bytes,
+                OPENAI_MAX_TOKENS_RANKING,
+                max_attempts=_RANKER_MAX_ATTEMPTS,
+                template_overhead_bytes=2400,
             )
             worst_case_total_usd += BudgetTracker.worst_case_call_usd(
-                raw_len, OPENAI_MAX_TOKENS_BUNDLE, max_attempts=_SUMMARY_MAX_ATTEMPTS
+                raw_bytes,
+                OPENAI_MAX_TOKENS_BUNDLE,
+                max_attempts=_SUMMARY_MAX_ATTEMPTS,
+                template_overhead_bytes=1600,
             )
 
     # Expected typical usage (1 attempt each, ~650 input + ~250 output tokens)
@@ -601,25 +617,28 @@ def _install_usage_accounting_client(base_cls, tracker: BudgetTracker, max_outpu
 
                 def create(self, *args, **kwargs):
                     msgs = kwargs.get("messages") or []
-                    prompt_chars = sum(len(str(m.get("content", ""))) for m in msgs if isinstance(m, dict))
+                    prompt_text = "\n".join(str(m.get("content", "")) for m in msgs if isinstance(m, dict))
+                    prompt_bytes = len(prompt_text.encode("utf-8"))
+                    max_out = int(kwargs.get("max_tokens", self._max_out))
                     single_worst = BudgetTracker.worst_case_call_usd(
-                        prompt_chars, kwargs.get("max_tokens", self._max_out), max_attempts=1
+                        prompt_bytes, max_out, max_attempts=1
                     )
                     if not self._budget.can_afford(single_worst):
                         raise RuntimeError(
                             f"Hard spending cap (${self._budget.max_budget_usd:.4f}) would be exceeded "
                             f"(actual=${self._budget.actual_spent_usd:.4f}, next_worst_case=${single_worst:.4f})"
                         )
-                    fallback_prompt_tokens = max(500, (prompt_chars // 2) + 400)
+                    fallback_prompt_tokens = BudgetTracker.upper_bound_tokens_for_text(prompt_text)
                     try:
                         resp = self._inner.create(*args, **kwargs)
                     except Exception:
-                        self._budget.record_failed_attempt(fallback_prompt_tokens)
+                        # Conservatively charge BOTH upper-bound prompt AND max billable output tokens
+                        self._budget.record_failed_attempt(fallback_prompt_tokens, max_out)
                         raise
                     self._budget.record_response_usage(
                         resp,
                         fallback_prompt_tokens=fallback_prompt_tokens,
-                        fallback_completion_tokens=int(kwargs.get("max_tokens", self._max_out)),
+                        fallback_completion_tokens=max_out,
                     )
                     return resp
 
@@ -666,9 +685,12 @@ def run_llm_evaluation(dataset_paths: list[Path], max_budget_usd: float, confirm
             if not ok:
                 continue
 
-            item_chars = len(item.get("title", "")) + len(item.get("raw_summary") or item.get("summary", ""))
+            item_bytes = len((item.get("title", "") + (item.get("raw_summary") or item.get("summary", ""))).encode("utf-8"))
             rank_reserve = BudgetTracker.worst_case_call_usd(
-                item_chars, OPENAI_MAX_TOKENS_RANKING, max_attempts=_RANKER_MAX_ATTEMPTS
+                item_bytes,
+                OPENAI_MAX_TOKENS_RANKING,
+                max_attempts=_RANKER_MAX_ATTEMPTS,
+                template_overhead_bytes=2400,
             )
             if not tracker.can_afford(rank_reserve):
                 print(
@@ -687,7 +709,10 @@ def run_llm_evaluation(dataset_paths: list[Path], max_budget_usd: float, confirm
             summary_out = None
             if selected:
                 sum_reserve = BudgetTracker.worst_case_call_usd(
-                    item_chars, OPENAI_MAX_TOKENS_BUNDLE, max_attempts=_SUMMARY_MAX_ATTEMPTS
+                    item_bytes,
+                    OPENAI_MAX_TOKENS_BUNDLE,
+                    max_attempts=_SUMMARY_MAX_ATTEMPTS,
+                    template_overhead_bytes=1600,
                 )
                 if not tracker.can_afford(sum_reserve):
                     print(

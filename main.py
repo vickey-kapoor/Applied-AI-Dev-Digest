@@ -46,7 +46,12 @@ from src.news_ranker import rank_research
 from src.news_summarizer import summarize_research_bundle
 from src.pdf_generator import generate_research_pdf
 from src.relevance_filter import canonicalize_url
-from src.telegram_sender import AmbiguousDeliveryError, format_research_message, send_telegram_message
+from src.telegram_sender import (
+    AmbiguousDeliveryError,
+    PreDeliveryError,
+    format_research_message,
+    send_telegram_message,
+)
 from src.topic_config import get_active_keywords, increment_topic_stat, is_paused
 
 logger = get_logger(__name__)
@@ -330,8 +335,18 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
             send_telegram_message(telegram_token, telegram_chat_id, message)
             telegram_sent = True
             delivery_status = "sent"
-        except AmbiguousDeliveryError as e:
-            logger.error("Ambiguous Telegram timeout — NOT retrying automatically: %s", e)
+        except PreDeliveryError as e:
+            logger.error("Definitive pre-delivery Telegram error (safe to release claim): %s", e)
+            delivery_status = "send_failed"
+            # ONLY release pre-send claim on proven pre-delivery failure
+            if is_kv_configured():
+                try:
+                    kv_delete(_delivery_key(today_utc))
+                except Exception as kv_exc:
+                    logger.warning("Could not release KV delivery claim after pre-delivery error: %s", kv_exc)
+        except Exception as e:
+            # AmbiguousDeliveryError OR any unexpected exception: NEVER release the durable claim!
+            logger.error("Ambiguous Telegram delivery outcome — keeping durable claim locked: %s", e)
             delivery_status = "ambiguous_timeout"
             if is_kv_configured():
                 try:
@@ -349,16 +364,7 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
                         ex_seconds=_DELIVERY_STATE_TTL_SECONDS,
                     )
                 except Exception as kv_exc:
-                    logger.critical("Could not record ambiguous_timeout in KV (sending claim still blocks resend): %s", kv_exc)
-        except Exception as e:
-            logger.error("Definitive pre-delivery Telegram error: %s", e)
-            delivery_status = "send_failed"
-            # Safe to release pre-send claim on definitive non-timeout failure so retry can recover
-            if is_kv_configured():
-                try:
-                    kv_delete(_delivery_key(today_utc))
-                except Exception as kv_exc:
-                    logger.warning("Could not release KV delivery claim after send failure: %s", kv_exc)
+                    logger.critical("Could not record ambiguous outcome in KV (sending claim remains active): %s", kv_exc)
 
     # Immediately persist durable 'sent' state to KV before secondary KV updates or local JSON export
     if telegram_sent and top_research:

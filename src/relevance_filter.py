@@ -86,6 +86,33 @@ _ENTITY_VERSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Model/product family + version extractor to strictly forbid merging conflicting versions
+_MODEL_VERSION_FAMILY_RE = re.compile(
+    r"\b(gpt|claude|gemini|gemma|deepseek|llama|mistral|nemotron|qwen|vllm|sglang|ollama|"
+    r"transformers|openai-python|anthropic-sdk-python|playwright-python|unsloth|langchain-core)"
+    r"[\s\-_]+(?:(?:medium|pro|flash|sonnet|opus|haiku|nano|mini|omni|v)\s*)*v?(\d+(?:\.\d+)*)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_model_versions(text: str) -> dict[str, set[str]]:
+    """Extract {family: {version_strings}} so conflicting versions (e.g. GPT-5.4 vs GPT-5.5) never merge."""
+    versions: dict[str, set[str]] = {}
+    for family, ver in _MODEL_VERSION_FAMILY_RE.findall(text or ""):
+        fam = family.lower()
+        versions.setdefault(fam, set()).add(ver.lower())
+    return versions
+
+
+def _has_conflicting_model_versions(title_a: str, title_b: str) -> bool:
+    """Return True if two headlines reference the same model/product family with conflicting versions."""
+    va = _extract_model_versions(title_a)
+    vb = _extract_model_versions(title_b)
+    for fam in set(va) & set(vb):
+        if va[fam] != vb[fam] and not (va[fam] & vb[fam]):
+            return True
+    return False
+
 # Cache compiled keyword regexes for speed
 _KW_REGEX_CACHE: dict[tuple[str, bool], re.Pattern] = {}
 
@@ -345,6 +372,12 @@ def _is_same_event(item_a: dict, item_b: dict, similarity_threshold: float) -> b
     """
     title_a = item_a.get("title", "") or ""
     title_b = item_b.get("title", "") or ""
+
+    # Hard guard: NEVER merge conflicting model/product version identities (e.g. GPT-5.4 vs GPT-5.5)
+    # regardless of how similar the surrounding headline text is.
+    if _has_conflicting_model_versions(title_a, title_b):
+        return False
+
     tokens_a = _title_tokens(title_a)
     tokens_b = _title_tokens(title_b)
 

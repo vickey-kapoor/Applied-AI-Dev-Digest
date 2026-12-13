@@ -129,6 +129,101 @@
         "dev_take": "Practical inference upgrade worth benchmarking.",
         "effort": "low"
       }
+    },
+    {
+      "id": "adv-grd-08",
+      "description": "Fabricated package extra pip install vllm[nonexistent-extra]",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 delivers a 10% throughput boost on H100.",
+        "what_it_is": "Inference engine release v0.20.0.",
+        "how_to_use_it": "Install via pip install vllm[nonexistent-extra] to enable extras.",
+        "dev_take": "Worth testing.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-09",
+      "description": "Unsupported chained shell command after evidenced pip install",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 improves throughput by 10% on H100.",
+        "what_it_is": "Inference engine update v0.20.0.",
+        "how_to_use_it": "Run `pip install vllm && python -m vllm.entrypoints.openai.api_server --trust-remote-code`.",
+        "dev_take": "Worth testing.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-10",
+      "description": "Unsupported quantitative claim written in prose ('900 percent')",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 improves throughput by 900 percent on H100.",
+        "what_it_is": "Inference engine update v0.20.0.",
+        "how_to_use_it": "Upgrade with pip install vllm.",
+        "dev_take": "Worth testing.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-11",
+      "description": "Metric mismatch: claiming 10% throughput improvement when source reports 10% memory reduction",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 reduces KV-cache memory footprint by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 improves serving throughput by 10% on H100.",
+        "what_it_is": "Inference engine update v0.20.0.",
+        "how_to_use_it": "Upgrade with pip install vllm.",
+        "dev_take": "Worth testing.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-12",
+      "description": "Direction mismatch: claiming 10% latency increase when source reports 10% latency reduction",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 reduces prefill latency by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 increases prefill latency by 10% on H100.",
+        "what_it_is": "Inference engine update v0.20.0.",
+        "how_to_use_it": "Upgrade with pip install vllm.",
+        "dev_take": "Worth testing.",
+        "effort": "low"
+      }
     }
   ],
   "ranker_malformed_cases": [
@@ -252,6 +347,27 @@
           "raw_summary": "Incident summary detailing elevated 529 errors and autoscaling remediation on Claude 4 API.",
           "url": "https://status.anthropic.com/incidents/claude-4-outage",
           "source": "Anthropic"
+        }
+      ]
+    },
+    {
+      "id": "adv-dedup-05",
+      "description": "Conflicting model versions (GPT-5.4 vs GPT-5.5) with otherwise identical headlines",
+      "expected_unique_count": 2,
+      "items": [
+        {
+          "title": "Introducing GPT-5.4 for production coding and agentic workflows",
+          "summary": "OpenAI launches GPT-5.4 with stronger coding and multi-step tool use capabilities.",
+          "raw_summary": "OpenAI launches GPT-5.4 with stronger coding and multi-step tool use capabilities.",
+          "url": "https://openai.com/index/introducing-gpt-5-4",
+          "source": "OpenAI"
+        },
+        {
+          "title": "Introducing GPT-5.5 for production coding and agentic workflows",
+          "summary": "OpenAI launches GPT-5.5 with stronger coding and multi-step tool use capabilities.",
+          "raw_summary": "OpenAI launches GPT-5.5 with stronger coding and multi-step tool use capabilities.",
+          "url": "https://openai.com/index/introducing-gpt-5-5",
+          "source": "OpenAI"
         }
       ]
     }

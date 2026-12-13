@@ -49,8 +49,8 @@ _PROSE_TERMINATORS = {
 
 # Quantitative claims, technical specs, and benchmark numbers requiring source evidence
 _QUANT_SPEC_PATTERNS = [
-    ("percent", re.compile(r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*%")),
-    ("multiplier", re.compile(r"\b(\d+(?:\.\d+)?)\s*x\b", re.IGNORECASE)),
+    ("percent", re.compile(r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:%|percent\b|per\s+cent\b|pct\b)", re.IGNORECASE)),
+    ("multiplier", re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:x\b|-?fold\b|\s+times\s+(?:faster|slower|higher|lower|more|less|larger|smaller|cheaper)\b)", re.IGNORECASE)),
     ("currency", re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d+)?\s*[kmb]?)\b", re.IGNORECASE)),
     (
         "tech_spec",
@@ -64,6 +64,46 @@ _QUANT_SPEC_PATTERNS = [
     ("version", re.compile(r"\b(v\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)\b", re.IGNORECASE)),
 ]
 
+# Prose-word quantitative claims (e.g. "nine hundred percent", "tenfold", "triple")
+_PROSE_NUM_WORD_RE = re.compile(
+    r"\b((?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[\s\-]+)+)"
+    r"(percent|per\s+cent|times\s+(?:faster|slower|higher|lower|more|less))\b",
+    re.IGNORECASE,
+)
+_PROSE_MULTIPLIER_RE = re.compile(
+    r"\b(twofold|threefold|fourfold|fivefold|sixfold|sevenfold|eightfold|ninefold|tenfold|"
+    r"double|doubled|triple|tripled|quadruple|quadrupled)\b",
+    re.IGNORECASE,
+)
+
+# Conservative metric & direction buckets to bind numbers to their claimed metric and polarity
+_METRIC_BUCKETS: dict[str, re.Pattern] = {
+    "throughput": re.compile(r"\b(?:throughput|tok/s|tokens?/sec|qps|rps|speedup|faster)\b", re.IGNORECASE),
+    "latency": re.compile(r"\b(?:latency|ttft|prefill|decode|p99|p95|cold\s+start|response\s+time|\d+ms)\b", re.IGNORECASE),
+    "cost": re.compile(r"\b(?:cost|price|pricing|cheaper|spend|savings)\b", re.IGNORECASE),
+    "memory": re.compile(r"\b(?:memory|vram|ram|kv[- ]cache|footprint)\b", re.IGNORECASE),
+    "accuracy_eval": re.compile(r"\b(?:accuracy|ndcg|pass@\d+|swe-bench|beir|benchmark|eval|mmlu|f1)\b", re.IGNORECASE),
+    "error_regression": re.compile(r"\b(?:error|errors|regression|failure|refusal|drift)\b", re.IGNORECASE),
+}
+_DIRECTION_INCREASE_RE = re.compile(
+    r"\b(?:improv\w*|increas\w*|gain\w*|boost\w*|higher|faster|more|speedup|grew|larger|up\s+by|spike)\b",
+    re.IGNORECASE,
+)
+_DIRECTION_DECREASE_RE = re.compile(
+    r"\b(?:reduc\w*|cut\w*|decreas\w*|lower\w*|slower|less|drop\w*|smaller|cheaper|down\s+by|sav\w*)\b",
+    re.IGNORECASE,
+)
+
+# Shell chaining operators and suspicious inline shell commands inside backticks
+_SHELL_CHAIN_RE = re.compile(r"(&&|\|\||;|\|)")
+_BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]+)`")
+_SUSPICIOUS_BACKTICK_CLI_RE = re.compile(
+    r"(?:&&|\|\||;|\||\$\(|\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?|npx)\s+)",
+    re.IGNORECASE,
+)
+
 
 def _normalize_number(num_str: str) -> str:
     """Normalize a numeric literal string (strip commas and redundant trailing .0)."""
@@ -73,8 +113,27 @@ def _normalize_number(num_str: str) -> str:
     return cleaned
 
 
+def _split_sentences(text: str) -> list[str]:
+    """Split text into sentence/line clauses for local metric & direction binding."""
+    if not text:
+        return []
+    text_no_urls = _URL_RE.sub(" ", text)
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\r?\n+", text_no_urls) if s.strip()]
+
+
+def _extract_metrics_and_direction(clause: str) -> tuple[set[str], set[str]]:
+    """Extract canonical metric buckets and direction polarity from a single sentence/clause."""
+    metrics = {name for name, pat in _METRIC_BUCKETS.items() if pat.search(clause)}
+    directions: set[str] = set()
+    if _DIRECTION_INCREASE_RE.search(clause):
+        directions.add("increase")
+    if _DIRECTION_DECREASE_RE.search(clause):
+        directions.add("decrease")
+    return metrics, directions
+
+
 def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
-    """Extract quantitative claims, specs, and versions from text for source-evidence matching."""
+    """Extract quantitative claims (digits, prose percents/multipliers, specs, versions)."""
     claims: list[tuple[str, str]] = []
     if not text:
         return claims
@@ -94,7 +153,6 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
             elif kind == "tech_spec":
                 num = _normalize_number(match.group(1))
                 unit = match.group(2).lower()
-                # Normalize plural/scale synonyms
                 if unit == "million":
                     unit = "m"
                 elif unit == "billion":
@@ -105,6 +163,13 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
             elif kind == "version":
                 claims.append((kind, match.group(1).lower()))
 
+    for match in _PROSE_NUM_WORD_RE.finditer(text_no_urls):
+        phrase = " ".join(match.group(0).lower().split())
+        claims.append(("prose_quant", phrase))
+
+    for match in _PROSE_MULTIPLIER_RE.finditer(text_no_urls):
+        claims.append(("prose_multiplier", match.group(1).lower()))
+
     return claims
 
 
@@ -113,20 +178,17 @@ def _quantitative_claim_supported(kind: str, normalized_claim: str, evidence_cla
     if (kind, normalized_claim) in evidence_claims:
         return True
 
-    # Handle exact equivalent prose phrasings (e.g., "1m" <-> "million-token" / "1,000,000")
     if kind == "tech_spec":
         if normalized_claim == "1m" and ("million" in evidence_norm or "1,000,000" in evidence_norm or "1000000" in evidence_norm):
             return True
         if normalized_claim == "1b" and ("billion" in evidence_norm or "1,000,000,000" in evidence_norm):
             return True
-        # Match bare numeric+unit even if spaced differently in evidence (e.g., "128k" vs "128 k")
         m = re.fullmatch(r"(\d+(?:\.\d+)?)([a-z/]+)", normalized_claim)
         if m:
             num, unit = m.group(1), m.group(2)
             if re.search(rf"\b{re.escape(num)}\s*{re.escape(unit)}s?\b", evidence_norm):
                 return True
     elif kind == "version":
-        # Allow matching "0.20.0" when evidence writes "0.20.0" without leading "v"
         bare = normalized_claim.lstrip("v")
         if re.search(rf"(?<![0-9.]){re.escape(bare)}(?![0-9.])", evidence_norm):
             return True
@@ -134,8 +196,58 @@ def _quantitative_claim_supported(kind: str, normalized_claim: str, evidence_cla
         bare = normalized_claim.lstrip("$")
         if f"${bare}" in evidence_norm:
             return True
+    elif kind in ("prose_quant", "prose_multiplier"):
+        return normalized_claim in evidence_norm
 
     return False
+
+
+def _verify_metric_and_direction_binding(
+    generated_text: str,
+    evidence_text: str,
+) -> list[str]:
+    """Ensure quantitative claims (percent/multiplier) match source metric and direction."""
+    violations: list[str] = []
+    evidence_sentences = _split_sentences(evidence_text)
+    ev_indexed = [
+        (sent, set(_extract_quantitative_claims(sent)), *_extract_metrics_and_direction(sent))
+        for sent in evidence_sentences
+    ]
+
+    for gen_sent in _split_sentences(generated_text):
+        gen_claims = [c for c in _extract_quantitative_claims(gen_sent) if c[0] in ("percent", "multiplier")]
+        if not gen_claims:
+            continue
+        gen_metrics, gen_dirs = _extract_metrics_and_direction(gen_sent)
+        if not gen_metrics and not gen_dirs:
+            continue
+
+        for kind, norm_claim in gen_claims:
+            # Find source sentences containing this exact numeric claim
+            matching_ev = [row for row in ev_indexed if (kind, norm_claim) in row[1]]
+            if not matching_ev:
+                continue  # Already caught by value-existence check
+
+            # Conservative metric check: if generated specifies a metric bucket and evidence specifies
+            # metric bucket(s), at least one matching evidence sentence must share a metric bucket
+            if gen_metrics:
+                ev_with_metrics = [row for row in matching_ev if row[2]]
+                if ev_with_metrics and not any(gen_metrics & row[2] for row in ev_with_metrics):
+                    violations.append(
+                        f"metric_mismatch:{norm_claim}:claimed={sorted(gen_metrics)}:source={sorted(ev_with_metrics[0][2])}"
+                    )
+
+            # Conservative direction check: if generated specifies an unambiguous polarity and evidence
+            # specifies an unambiguous opposite polarity, fail closed
+            if len(gen_dirs) == 1:
+                gen_dir = next(iter(gen_dirs))
+                ev_unambig_dirs = [row[3] for row in matching_ev if len(row[3]) == 1]
+                if ev_unambig_dirs and not any(gen_dir in d for d in ev_unambig_dirs):
+                    violations.append(
+                        f"direction_mismatch:{norm_claim}:claimed={gen_dir}:source={sorted(ev_unambig_dirs[0])}"
+                    )
+
+    return violations
 
 
 def validate_summary_payload(parsed: object, require_effort: bool = False) -> tuple[bool, list[str]]:
@@ -177,27 +289,41 @@ def _extract_urls(text: str) -> list[str]:
 
 
 def _extract_commands(text: str) -> list[str]:
-    """Extract complete package-install and CLI commands including all flags and extra arguments."""
+    """Extract complete package-install, extras, flags, chained, and backticked CLI commands."""
     if not text:
         return []
 
     commands: list[str] = []
+
+    # 1. Inspect every inline backticked code span that looks like a CLI or chained shell command
+    for bt_match in _BACKTICK_CODE_RE.finditer(text):
+        snippet = " ".join(bt_match.group(1).strip().split())
+        if snippet and _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
+            commands.append(snippet)
+
+    # 2. Extract inline/unquoted commands preserving [extras], flags, versions, and shell chains
     for match in _COMMAND_START_RE.finditer(text):
         prefix = " ".join(match.group(0).split())
         rest = text[match.end():]
-        # Stop at shell/quote/clause boundaries (`;`, `&&`, `||`, `|`, backtick, quotes, newline, parens)
-        clause = re.split(r"[\r\n`;|&()\[\]\"']", rest, maxsplit=1)[0]
+        # Preserve brackets `[extra]` and shell chain operators (`&&`, `||`, `;`, `|`)!
+        # Split only at line breaks, quotes, backticks, or closing parens.
+        line_segment = re.split(r"[\r\n`\"'()]", rest, maxsplit=1)[0]
+
+        # If a shell chaining operator follows on the same line, capture the chained segment
+        # conservatively so unsupported chains (e.g. `pip install vllm && curl ... | sh`) fail closed.
+        chain_match = _SHELL_CHAIN_RE.search(line_segment)
+        if chain_match:
+            chained_full = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}"
+            commands.append(chained_full)
+            continue
 
         arg_tokens: list[str] = []
-        for raw_tok in clause.split():
-            # Strip trailing sentence punctuation but preserve punctuation inside flags/versions
-            ended_sentence = raw_tok.endswith((".", ",", ";", ":"))
-            tok = raw_tok.rstrip(".,;:!?)")
+        for raw_tok in line_segment.split():
+            ended_sentence = raw_tok.endswith((".", ",", ":"))
+            tok = raw_tok.rstrip(".,:?)")
             if not tok:
                 break
             tok_lower = tok.lower()
-            # Stop at prose words or URLs that begin a natural-language continuation
-            # (allow URLs immediately following a flag like --extra-index-url or git clone)
             prev_is_flag = bool(arg_tokens and arg_tokens[-1].startswith("-"))
             is_git_clone = prefix.lower() == "git clone"
             if tok_lower in _PROSE_TERMINATORS and not prev_is_flag:
@@ -211,7 +337,15 @@ def _extract_commands(text: str) -> list[str]:
         if arg_tokens:
             commands.append(f"{prefix} {' '.join(arg_tokens)}")
 
-    return commands
+    # Deduplicate preserving order
+    seen: set[str] = set()
+    unique: list[str] = []
+    for cmd in commands:
+        key = cmd.lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(cmd)
+    return unique
 
 
 def verify_summary_grounding(
@@ -277,11 +411,14 @@ def verify_summary_grounding(
         if found_cmd.lower() not in evidence_norm:
             violations.append(f"fabricated_command:{found_cmd}")
 
-    # 3. Verify quantitative claims, technical specs, and version numbers against source evidence
+    # 3. Verify quantitative claims, technical specs, prose percents, and version numbers
     evidence_claims = set(_extract_quantitative_claims(evidence_text))
     for kind, norm_claim in _extract_quantitative_claims(combined_generated):
         if not _quantitative_claim_supported(kind, norm_claim, evidence_claims, evidence_norm):
             violations.append(f"unverified_{kind}:{norm_claim}")
+
+    # 4. Verify numerical claims match their source metric bucket and direction polarity
+    violations.extend(_verify_metric_and_direction_binding(combined_generated, evidence_text))
 
     return len(violations) == 0, violations
 

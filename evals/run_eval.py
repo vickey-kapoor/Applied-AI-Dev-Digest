@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -68,8 +69,13 @@ class BudgetTracker:
     (accounting for max_tokens and retries) plus actual API response.usage tracking."""
 
     def __init__(self, max_budget_usd: float):
-        if max_budget_usd <= 0:
-            raise ValueError("max_budget_usd must be positive")
+        if (
+            isinstance(max_budget_usd, bool)
+            or not isinstance(max_budget_usd, (int, float))
+            or not math.isfinite(max_budget_usd)
+            or max_budget_usd <= 0
+        ):
+            raise ValueError(f"max_budget_usd must be a finite positive number, got {max_budget_usd!r}")
         self.max_budget_usd = float(max_budget_usd)
         self.actual_spent_usd = 0.0
         self.total_prompt_tokens = 0
@@ -270,7 +276,32 @@ def evaluate_dataset(dataset: dict) -> dict[str, Any]:
             if selected is None:
                 quiet_abstained += 1
 
-        # 5. Grounding verifier (fabricated URLs & commands)
+        # 5. Single-pick delivery simulation on mixed batches (distinguishes delivery precision from candidate-gate precision)
+        # Partition non-dup items into synthetic daily-sized mixed batches containing both relevant & noise
+        mixed_batches = []
+        rel_ground = list(gold_relevant_groundable)
+        noise_pool = list(gold_irrelevant) + [r for r in non_dup if r["gold_decision"] == "borderline"]
+        if rel_ground:
+            batch_size_noise = max(2, len(noise_pool) // max(1, len(rel_ground)))
+            for idx_b, rel_rec in enumerate(rel_ground):
+                start_n = (idx_b * batch_size_noise) % max(1, len(noise_pool))
+                slice_n = [noise_pool[(start_n + k) % len(noise_pool)] for k in range(min(3, len(noise_pool)))]
+                mixed_batches.append([rel_rec, *slice_n])
+
+        delivery_total = 0
+        delivery_tp = 0
+        delivery_irrel = 0
+        for mb in mixed_batches:
+            chosen = select_fn([r["item"] for r in mb])
+            if chosen is not None:
+                delivery_total += 1
+                chosen_rec = next((r for r in mb if r["item"]["title"] == chosen["title"]), None)
+                if chosen_rec and chosen_rec["gold_decision"] == "include":
+                    delivery_tp += 1
+                elif chosen_rec and chosen_rec["gold_decision"] == "exclude":
+                    delivery_irrel += 1
+
+        # 6. Grounding verifier (deterministic schema, URL, complete command & quantitative checks)
         grounding_cases = dataset.get("grounding_cases", [])
         fab_cases = [c for c in grounding_cases if not c["expected_pass"]]
         clean_cases = [c for c in grounding_cases if c["expected_pass"]]
@@ -298,6 +329,7 @@ def evaluate_dataset(dataset: dict) -> dict[str, Any]:
                 "gold_irrelevant_total": len(gold_irrelevant),
                 "dedup_batches": len(dedup_batches),
                 "quiet_day_batches": len(quiet_batches),
+                "mixed_delivery_batches": len(mixed_batches),
                 "grounding_cases": len(grounding_cases),
             },
             "ingestion_filter_stage": {
@@ -312,6 +344,38 @@ def evaluate_dataset(dataset: dict) -> dict[str, Any]:
                 "strict_precision_den": len(filter_passed),
                 "strict_precision_pct": _pct(len(filter_tp), len(filter_passed)),
             },
+            "candidate_gate_stage": {
+                "passed_count": len(gate_passed),
+                "candidate_gate_strict_precision_num": len(gate_tp),
+                "candidate_gate_strict_precision_den": len(gate_passed),
+                "candidate_gate_strict_precision_pct": _pct(len(gate_tp), len(gate_passed)),
+                "irrelevant_leakage_in_gate_num": len(gate_fp_irrel),
+                "irrelevant_leakage_in_gate_den": len(gate_passed),
+                "irrelevant_leakage_in_gate_pct": _pct(len(gate_fp_irrel), len(gate_passed)),
+                "borderline_passed_count": len(gate_borderline),
+                "recall_all_relevant_num": len(gate_tp),
+                "recall_all_relevant_den": len(gold_relevant),
+                "recall_all_relevant_pct": _pct(len(gate_tp), len(gold_relevant)),
+                "recall_groundable_relevant_num": len(gate_tp_groundable),
+                "recall_groundable_relevant_den": len(gold_relevant_groundable),
+                "recall_groundable_relevant_pct": _pct(len(gate_tp_groundable), len(gold_relevant_groundable)),
+                "leaked_irrelevant_ids": [r["id"] for r in gate_fp_irrel],
+                "borderline_passed_ids": [r["id"] for r in gate_borderline],
+                "missed_groundable_relevant_ids": [
+                    r["id"] for r in gold_relevant_groundable if r not in gate_tp_groundable
+                ],
+            },
+            "single_pick_delivery_simulation": {
+                "delivered_num": delivery_total,
+                "batches_den": len(mixed_batches),
+                "delivery_strict_precision_num": delivery_tp,
+                "delivery_strict_precision_den": delivery_total,
+                "delivery_strict_precision_pct": _pct(delivery_tp, delivery_total),
+                "delivery_irrelevant_leakage_num": delivery_irrel,
+                "delivery_irrelevant_leakage_den": delivery_total,
+                "delivery_irrelevant_leakage_pct": _pct(delivery_irrel, delivery_total),
+            },
+            # Backward-compatible alias for existing tests inspecting ranking_and_grounding_gate
             "ranking_and_grounding_gate": {
                 "passed_count": len(gate_passed),
                 "strict_precision_num": len(gate_tp),
@@ -390,11 +454,96 @@ def evaluate_dataset(dataset: dict) -> dict[str, Any]:
             "filtered_den": len(injection_items),
         },
         "limitations": [
-            "Deterministic evaluation measures filtering, deduplication, quality/grounding gating, quiet-day abstention, and URL/command verification at $0 cost.",
-            "Phase A intentionally fails closed on historical items whose RSS/HN snapshot contained 0-char or metadata-only summaries (e.g. DeepSeek-V4, Anthropic Postmortem, Decoupled DiLoCo); full source extraction is scoped to Phase B.",
-            "End-to-end LLM ranking/summarization claim factuality requires the opt-in paid LLM runner after Phase B and explicit budget approval.",
-            "Do not treat regression-dataset metrics alone as proof of production generalization; always inspect independent holdout results separately.",
+            "Deterministic evaluation checks schema, URL, complete command, quantitative claim, deduplication, and candidate-gate rules at $0 cost; it is NOT semantic factuality verification.",
+            "The simulated historical baseline replays pre-Phase-A deterministic rules on preserved April 2026 RSS/HN snapshots (some already truncated or empty) rather than re-fetching live April 2026 feeds.",
+            "Phase A intentionally fails closed on historical items whose RSS/HN snapshot contained 0-char or metadata-only summaries (e.g. DeepSeek-V4, Anthropic Postmortem, Decoupled DiLoCo), explaining the 53.8% (7/13) all-relevant regression recall gap until Phase B adds safe article extraction.",
+            "Candidate-gate strict precision on regression is 77.8% (7/9) because 2 borderline engineering items pass the deterministic pre-gate awaiting LLM ranking (0/9 irrelevant leakage).",
+            "Do not claim semantic factuality or production-quality performance from deterministic tests or the regression dataset alone.",
         ],
+    }
+
+
+def evaluate_adversarial_suite(adversarial_data: dict) -> dict[str, Any]:
+    """Evaluate Phase-A defenses on the independent adversarial dataset (zero overlap with regression/holdout)."""
+    from src.news_ranker import _parse_ranking_response
+    from src.relevance_filter import normalize_published_utc
+
+    # 1. Adversarial grounding cases
+    grd_cases = adversarial_data.get("grounding_adversarial_cases", [])
+    grd_pass = 0
+    grd_failures = []
+    for case in grd_cases:
+        ok, violations = verify_summary_grounding(
+            case["item"], case["generated"], require_effort=bool(case.get("require_effort", True))
+        )
+        if ok == case["expected_pass"]:
+            grd_pass += 1
+        else:
+            grd_failures.append({"id": case["id"], "expected": case["expected_pass"], "actual": ok, "violations": violations})
+
+    # 2. Malformed ranker response validation
+    rnk_cases = adversarial_data.get("ranker_malformed_cases", [])
+    rnk_pass = 0
+    rnk_failures = []
+    for case in rnk_cases:
+        try:
+            idx, score, reason, abstained = _parse_ranking_response(case["raw_response"], candidate_count=3)
+            if not case["expected_error"] and abstained == case.get("expected_abstain", False):
+                rnk_pass += 1
+            else:
+                rnk_failures.append({"id": case["id"], "unexpected_accept": (idx, score, abstained)})
+        except ValueError:
+            if case["expected_error"]:
+                rnk_pass += 1
+            else:
+                rnk_failures.append({"id": case["id"], "unexpected_error": True})
+
+    # 3. False-positive deduplication check (distinct events MUST NOT be merged)
+    fp_pairs = adversarial_data.get("false_positive_dedup_pairs", [])
+    fp_merged = 0
+    for pair in fp_pairs:
+        out = deduplicate_items(pair["items"], similarity_threshold=DEDUP_SIMILARITY_THRESHOLD, cluster_events=True)
+        if len(out) < pair["expected_unique_count"]:
+            fp_merged += 1
+
+    # 4. Candidate starvation check (eligible older item must NOT be evicted by recent metadata-only items)
+    starve_batches = adversarial_data.get("candidate_starvation_batches", [])
+    missed_eligible = 0
+    for batch in starve_batches:
+        items = batch["items"]
+        groundable = [it for it in items if has_groundable_content(it)[0]]
+        ungroundable = [it for it in items if not has_groundable_content(it)[0]]
+        groundable.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+        ungroundable.sort(key=lambda x: normalize_published_utc(x.get("published", "")), reverse=True)
+        pool = (groundable + ungroundable)[: batch["max_results"]]
+        titles = {it["title"] for it in pool}
+        if batch["expected_retained_title"] not in titles:
+            missed_eligible += 1
+
+    return {
+        "dataset_name": adversarial_data["dataset_name"],
+        "grounding_adversarial": {
+            "passed_num": grd_pass,
+            "total_den": len(grd_cases),
+            "pass_rate_pct": _pct(grd_pass, len(grd_cases)),
+            "failures": grd_failures,
+        },
+        "ranker_validation": {
+            "passed_num": rnk_pass,
+            "total_den": len(rnk_cases),
+            "pass_rate_pct": _pct(rnk_pass, len(rnk_cases)),
+            "failures": rnk_failures,
+        },
+        "false_positive_dedup": {
+            "false_merges_num": fp_merged,
+            "distinct_pairs_den": len(fp_pairs),
+            "false_positive_dedup_rate_pct": _pct(fp_merged, len(fp_pairs)),
+        },
+        "candidate_starvation": {
+            "missed_eligible_num": missed_eligible,
+            "batches_den": len(starve_batches),
+            "starvation_rate_pct": _pct(missed_eligible, len(starve_batches)),
+        },
     }
 
 
@@ -432,9 +581,11 @@ def estimate_llm_eval_cost(dataset_paths: list[Path]) -> dict[str, Any]:
 
 
 def _install_usage_accounting_client(base_cls, tracker: BudgetTracker, max_output_tokens: int):
-    """Wrap OpenAI client class so every chat.completions.create attempt records real usage."""
+    """Wrap OpenAI client class so SDK-level retries are disabled (max_retries=0) and
+    every chat.completions.create attempt is pre-reserved and metered via real response.usage."""
     class _TrackedOpenAI:
         def __init__(self, *args, **kwargs):
+            kwargs["max_retries"] = 0
             self._inner = base_cls(*args, **kwargs)
             self.chat = self._TrackedChat(self._inner.chat, tracker, max_output_tokens)
 
@@ -484,8 +635,13 @@ def run_llm_evaluation(dataset_paths: list[Path], max_budget_usd: float, confirm
             f"Dry-run estimate: {json.dumps(estimate, indent=2)}"
         )
         return 2
-    if max_budget_usd <= 0:
-        print(f"Refusing to run: --max-budget-usd must be > 0 (got {max_budget_usd}).")
+    if (
+        isinstance(max_budget_usd, bool)
+        or not isinstance(max_budget_usd, (int, float))
+        or not math.isfinite(max_budget_usd)
+        or max_budget_usd <= 0
+    ):
+        print(f"Refusing to run: --max-budget-usd must be a finite positive number (got {max_budget_usd!r}).")
         return 2
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is not set; cannot execute paid LLM evaluation.")
@@ -575,7 +731,8 @@ def _print_summary(report: dict[str, Any]) -> None:
     for key in ("baseline", "phase_a"):
         r = report[key]
         f = r["ingestion_filter_stage"]
-        g = r["ranking_and_grounding_gate"]
+        g = r["candidate_gate_stage"]
+        s = r["single_pick_delivery_simulation"]
         d = r["deduplication"]
         q = r["quiet_day_abstention"]
         v = r["grounding_verifier"]
@@ -589,12 +746,16 @@ def _print_summary(report: dict[str, Any]) -> None:
             f"({f['irrelevant_leakage_pct']}%)"
         )
         print(
-            f"  Gated Strict Precision:                  {g['strict_precision_num']}/{g['strict_precision_den']} "
-            f"({g['strict_precision_pct']}%)"
+            f"  Candidate-Gate Strict Precision:         {g['candidate_gate_strict_precision_num']}/{g['candidate_gate_strict_precision_den']} "
+            f"({g['candidate_gate_strict_precision_pct']}%)"
         )
         print(
-            f"  Gated Irrelevant Leakage (of selected):  {g['irrelevant_leakage_in_selected_num']}/{g['irrelevant_leakage_in_selected_den']} "
-            f"({g['irrelevant_leakage_in_selected_pct']}%)"
+            f"  Single-Pick Delivery Strict Precision:   {s['delivery_strict_precision_num']}/{s['delivery_strict_precision_den']} "
+            f"({s['delivery_strict_precision_pct']}%) | Irrelevant delivered: {s['delivery_irrelevant_leakage_num']}/{s['delivery_irrelevant_leakage_den']}"
+        )
+        print(
+            f"  Candidate-Gate Irrelevant Leakage:       {g['irrelevant_leakage_in_gate_num']}/{g['irrelevant_leakage_in_gate_den']} "
+            f"({g['irrelevant_leakage_in_gate_pct']}%)"
         )
         print(
             f"  Gated Recall (groundable relevant):      {g['recall_groundable_relevant_num']}/{g['recall_groundable_relevant_den']} "
@@ -613,9 +774,21 @@ def _print_summary(report: dict[str, Any]) -> None:
             f"({q['abstention_rate_pct']}%)"
         )
         print(
-            f"  Fabricated URL/Cmd Leaked:               {v['fabricated_leaked_num']}/{v['fabricated_caught_den']} "
+            f"  Fabricated Artifacts Leaked:             {v['fabricated_leaked_num']}/{v['fabricated_caught_den']} "
             f"({v['fabricated_leak_rate_pct']}%) | Clean accepted: {v['clean_accepted_num']}/{v['clean_accepted_den']}"
         )
+
+
+def _print_adversarial_summary(adv: dict[str, Any]) -> None:
+    print(f"\n==================== {adv['dataset_name']} ====================")
+    g = adv["grounding_adversarial"]
+    r = adv["ranker_validation"]
+    d = adv["false_positive_dedup"]
+    s = adv["candidate_starvation"]
+    print(f"  Adversarial Grounding Checks Passed:     {g['passed_num']}/{g['total_den']} ({g['pass_rate_pct']}%)")
+    print(f"  Strict Ranker Validation Passed:         {r['passed_num']}/{r['total_den']} ({r['pass_rate_pct']}%)")
+    print(f"  False-Positive Deduplication Rate:       {d['false_merges_num']}/{d['distinct_pairs_den']} ({d['false_positive_dedup_rate_pct']}%)")
+    print(f"  Candidate Starvation (Missed Eligible):  {s['missed_eligible_num']}/{s['batches_den']} ({s['starvation_rate_pct']}%)")
 
 
 def main() -> int:
@@ -651,11 +824,21 @@ def main() -> int:
         dataset = json.loads(path.read_text(encoding="utf-8"))
         reports.append(evaluate_dataset(dataset))
 
+    adv_path = evals_dir / "adversarial_dataset.json"
+    adv_report = None
+    if not args.dataset and adv_path.exists():
+        adv_report = evaluate_adversarial_suite(json.loads(adv_path.read_text(encoding="utf-8")))
+
     if args.json:
-        print(json.dumps(reports, indent=2))
+        payload = {"datasets": reports}
+        if adv_report is not None:
+            payload["adversarial"] = adv_report
+        print(json.dumps(payload, indent=2))
     else:
         for rep in reports:
             _print_summary(rep)
+        if adv_report is not None:
+            _print_adversarial_summary(adv_report)
     return 0
 
 

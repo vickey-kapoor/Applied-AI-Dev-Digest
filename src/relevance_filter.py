@@ -380,7 +380,7 @@ def _is_same_event(item_a: dict, item_b: dict, similarity_threshold: float) -> b
 
 
 def _merge_duplicate_items(primary: dict, secondary: dict) -> dict:
-    """Merge a duplicate item into the higher-priority primary item, preserving provenance."""
+    """Merge a duplicate item into the higher-priority primary item, preserving accurate provenance."""
     merged = primary.copy()
     related = list(merged.get("related_urls") or [])
     sec_url = secondary.get("url", "")
@@ -393,18 +393,37 @@ def _merge_duplicate_items(primary: dict, secondary: dict) -> dict:
     if related:
         merged["related_urls"] = related
 
+    # Track all merged source attributions explicitly
+    provenance = dict(merged.get("provenance") or {
+        "source": merged.get("source", "Unknown"),
+        "url": merged.get("url", ""),
+        "canonical_url": prim_canon,
+    })
+    merged_sources = list(provenance.get("merged_sources") or [])
+    sec_source = secondary.get("source", "")
+    if sec_source and sec_source != merged.get("source") and sec_source not in merged_sources:
+        merged_sources.append(sec_source)
+    if merged_sources:
+        provenance["merged_sources"] = merged_sources
+
     # Preserve HN engagement signal if secondary came from Hacker News
     if secondary.get("source") == "Hacker News" and secondary.get("score"):
         merged["hn_score"] = max(merged.get("hn_score", 0), secondary.get("score", 0))
 
-    # If primary has empty summary but secondary has real content, carry raw_summary with attribution
+    # If primary has empty summary but secondary has real content, carry excerpt with explicit attribution
     prim_ok, _ = has_groundable_content(merged)
     sec_ok, _ = has_groundable_content(secondary)
     if not prim_ok and sec_ok:
         sec_raw = secondary.get("raw_summary") or secondary.get("summary", "")
         merged["raw_summary"] = sec_raw
         merged["summary"] = sec_raw
+        merged["excerpt_source"] = secondary.get("source", "Unknown")
+        merged["excerpt_url"] = secondary.get("url", "")
+        provenance["excerpt_source"] = secondary.get("source", "Unknown")
+        provenance["excerpt_url"] = secondary.get("url", "")
+        provenance["content_chars"] = len(sec_raw)
 
+    merged["provenance"] = provenance
     return merged
 
 

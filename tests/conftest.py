@@ -76,7 +76,9 @@ def mock_openai_response():
     """Mock OpenAI API response."""
     mock_response = Mock()
     mock_response.choices = [Mock()]
-    mock_response.choices[0].message.content = '{"index": 1, "reason": "New model release"}'
+    mock_response.choices[0].message.content = (
+        '{"index": 1, "score": 8.5, "abstain": false, "reason": "New model release"}'
+    )
     return mock_response
 
 
@@ -85,7 +87,13 @@ def mock_openai_summary_response():
     """Mock OpenAI API response for summarization."""
     mock_response = Mock()
     mock_response.choices = [Mock()]
-    mock_response.choices[0].message.content = '{"why_it_matters": "Cost-effective model release.", "what_it_is": "GPT-4o mini with 128K context.", "how_to_use_it": "pip install openai", "dev_take": "Worth testing."}'
+    mock_response.choices[0].message.content = (
+        '{"why_it_matters": "Cost-effective model release.", '
+        '"what_it_is": "GPT-4o mini with 128K context.", '
+        '"how_to_use_it": "See https://openai.com/blog/gpt-4o-mini for details.", '
+        '"dev_take": "Worth testing.", '
+        '"effort": "low"}'
+    )
     return mock_response
 
 

@@ -1,6 +1,7 @@
-"""Rank Applied AI engineering items with fail-closed quality gates and structured JSON output."""
+"""Rank Applied AI engineering items with fail-closed quality gates and strict JSON validation."""
 
 import json
+import math
 import re
 
 from openai import OpenAI
@@ -38,63 +39,78 @@ def _strip_markdown_fences(content: str) -> str:
     return cleaned.strip()
 
 
-def _parse_ranking_response(content: str, candidate_count: int) -> tuple[int | None, float | None, str, bool]:
-    """Parse structured JSON ranking response cleanly.
+def _parse_ranking_response(content: str, candidate_count: int) -> tuple[int | None, float, str, bool]:
+    """Strictly parse and validate structured JSON ranking output.
+
+    Enforces:
+      - Valid JSON object with required fields: index, score, abstain, reason
+      - abstain: exact bool
+      - score: finite int/float (not bool) in [0.0, 10.0]
+      - reason: non-empty string
+      - index: None iff abstain=True; exact int (not bool/float) in [1, candidate_count] iff abstain=False
+      - score < MIN_LLM_RANK_SCORE forces abstention (cannot bypass quality bar)
 
     Returns:
-        (selected_zero_based_index_or_none, llm_score_or_none, reason, abstained)
+        (selected_zero_based_index_or_none, llm_score, reason, abstained)
 
     Raises:
-        ValueError: When response cannot be parsed or index is out of bounds.
+        ValueError: When response is malformed, missing fields, out of range, or inconsistent.
     """
     cleaned = _strip_markdown_fences(content)
     if not cleaned:
         raise ValueError("Empty ranking response from model")
 
-    # Try structured JSON parse first
     try:
         parsed = json.loads(cleaned)
-    except json.JSONDecodeError:
-        # Try extracting a JSON object if extra prose surrounded it
+    except json.JSONDecodeError as exc:
         obj_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if obj_match:
+        if not obj_match:
+            raise ValueError(f"Unparseable ranking output: {cleaned[:120]!r}") from exc
+        try:
             parsed = json.loads(obj_match.group(0))
-        else:
-            # Backward-compat plain integer only if entire stripped output is an integer
-            if re.fullmatch(r"\d+", cleaned):
-                idx = int(cleaned) - 1
-                if 0 <= idx < candidate_count:
-                    return idx, None, "Legacy integer ranker output", False
-                raise ValueError(f"Plain integer index out of range: {cleaned}")
-            raise ValueError(f"Unparseable ranking output: {cleaned[:120]!r}")
+        except json.JSONDecodeError as inner_exc:
+            raise ValueError(f"Unparseable JSON object in ranking output: {cleaned[:120]!r}") from inner_exc
 
     if not isinstance(parsed, dict):
         raise ValueError(f"Expected JSON object from ranker, got {type(parsed).__name__}")
 
-    abstain = bool(parsed.get("abstain", False))
-    reason = str(parsed.get("reason", "") or "").strip()
-    raw_score = parsed.get("score")
-    score: float | None = None
-    if raw_score is not None:
-        try:
-            score = float(raw_score)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"Invalid score value in ranker response: {raw_score!r}") from exc
+    required_keys = ("index", "score", "abstain", "reason")
+    missing = [k for k in required_keys if k not in parsed]
+    if missing:
+        raise ValueError(f"Missing required ranker response fields: {', '.join(missing)}")
 
-    raw_index = parsed.get("index")
-    if abstain or raw_index is None:
-        return None, score, reason or "Model abstained: no item met Applied AI engineering bar", True
+    abstain = parsed["abstain"]
+    if not isinstance(abstain, bool):
+        raise ValueError(f"Field 'abstain' must be a boolean, got {type(abstain).__name__}: {abstain!r}")
 
-    try:
-        selected_idx = int(raw_index) - 1
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid index value in ranker response: {raw_index!r}") from exc
+    raw_score = parsed["score"]
+    if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
+        raise ValueError(f"Field 'score' must be a finite number, got {type(raw_score).__name__}: {raw_score!r}")
+    score = float(raw_score)
+    if not math.isfinite(score) or not (0.0 <= score <= 10.0):
+        raise ValueError(f"Field 'score' must be finite and within [0, 10], got {raw_score!r}")
 
+    reason = parsed["reason"]
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("Field 'reason' must be a non-empty string")
+    reason = reason.strip()
+
+    raw_index = parsed["index"]
+    if abstain:
+        if raw_index is not None:
+            raise ValueError(f"Inconsistent ranker response: abstain=True requires index=null, got {raw_index!r}")
+        return None, score, reason, True
+
+    # abstain is False: index must be a strict integer (reject None, bool, float like 1.9, or string)
+    if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+        raise ValueError(f"Field 'index' must be an integer when abstain=False, got {type(raw_index).__name__}: {raw_index!r}")
+
+    selected_idx = raw_index - 1
     if not (0 <= selected_idx < candidate_count):
         raise ValueError(f"Selected index {raw_index} out of bounds for {candidate_count} candidates")
 
-    if score is not None and score < MIN_LLM_RANK_SCORE:
-        return None, score, reason or f"Score {score:.1f} below threshold {MIN_LLM_RANK_SCORE:.1f}", True
+    if score < MIN_LLM_RANK_SCORE:
+        return None, score, f"Score {score:.1f} below threshold {MIN_LLM_RANK_SCORE:.1f}: {reason}", True
 
     return selected_idx, score, reason, False
 

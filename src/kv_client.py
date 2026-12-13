@@ -12,6 +12,11 @@ from src.utils.retry import retry_with_backoff
 logger = get_logger(__name__)
 
 
+def is_kv_configured() -> bool:
+    """Return True if KV_REST_API_URL and KV_REST_API_TOKEN are both set."""
+    return bool(os.getenv("KV_REST_API_URL", "").strip() and os.getenv("KV_REST_API_TOKEN", "").strip())
+
+
 def _get_config():
     """Return KV REST API URL and token from environment."""
     url = os.getenv("KV_REST_API_URL", "").strip()
@@ -47,12 +52,46 @@ def _kv_request(method, path, body=None):
 
 
 @retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(URLError, OSError))
-def kv_set(key, value):
-    """Set a JSON-serializable value in KV (Redis SET)."""
+def kv_get(key):
+    """Get a JSON-serialized value from KV (Redis GET). Returns None if missing."""
+    result = _kv_request("POST", "/", ["GET", key])
+    raw = result.get("result")
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return raw
+    return raw
+
+
+@retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(URLError, OSError))
+def kv_set(key, value, ex_seconds: int | None = None):
+    """Set a JSON-serializable value in KV (Redis SET, optional EX TTL)."""
     payload = json.dumps(value)
-    result = _kv_request("POST", "/", ["SET", key, payload])
+    cmd = ["SET", key, payload]
+    if ex_seconds is not None:
+        cmd.extend(["EX", str(int(ex_seconds))])
+    result = _kv_request("POST", "/", cmd)
     logger.info("KV SET %s", key)
     return result.get("result")
+
+
+@retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(URLError, OSError))
+def kv_set_nx(key, value, ex_seconds: int | None = None) -> bool:
+    """Atomically set key ONLY if it does not exist (Redis SET key value NX [EX ttl]).
+
+    Returns True if the key was newly claimed, False if it already existed.
+    """
+    payload = json.dumps(value)
+    cmd = ["SET", key, payload, "NX"]
+    if ex_seconds is not None:
+        cmd.extend(["EX", str(int(ex_seconds))])
+    result = _kv_request("POST", "/", cmd)
+    claimed = result.get("result") == "OK"
+    logger.info("KV SET NX %s -> %s", key, "claimed" if claimed else "already_exists")
+    return claimed
 
 
 @retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(URLError, OSError))

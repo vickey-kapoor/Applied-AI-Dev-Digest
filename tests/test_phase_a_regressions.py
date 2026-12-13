@@ -823,3 +823,400 @@ class TestPRReviewFixRegressions:
         tracker.record_response_usage(mock_resp, fallback_prompt_tokens=900, fallback_completion_tokens=1800)
         assert tracker.can_afford(summary_worst) is False
 
+
+# ---------------------------------------------------------------------------
+# 7. Merge-Blocker Independent Review Regressions (P0 Grounding, P0 Delivery
+#    Idempotency, P1 Strict Ranker, P1 Timeout Isolation, P1 Excerpt Provenance,
+#    P1 Blog Starvation, P1 Non-Finite Budget & SDK max_retries=0, Adversarial Eval)
+# ---------------------------------------------------------------------------
+
+class TestMergeBlockerRegressions:
+    """Reproduce and verify fixes for every merge blocker from independent PR #83 review."""
+
+    def test_grounding_rejects_empty_json_fabricated_percent_and_url_in_effort(self):
+        item = {
+            "title": "vLLM v0.20.0 released",
+            "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+            "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+            "source": "GitHub",
+        }
+
+        # 1. Empty JSON object {} rejected
+        ok_empty, viol_empty = verify_summary_grounding(item, {}, require_effort=True)
+        assert ok_empty is False
+        assert "empty_or_non_dict_payload" in viol_empty
+
+        # 2. Fabricated 900% when source states 10%
+        fab_pct = {
+            "why_it_matters": "vLLM v0.20.0 delivers a 900% throughput improvement on H100.",
+            "what_it_is": "Inference engine update v0.20.0.",
+            "how_to_use_it": "Install via pip install vllm.",
+            "dev_take": "Worth benchmarking.",
+            "effort": "low",
+        }
+        ok_pct, viol_pct = verify_summary_grounding(item, fab_pct, require_effort=True)
+        assert ok_pct is False
+        assert any("unverified_percent:900%" in v for v in viol_pct)
+
+        # 3. Fabricated URL inside effort field rejected by BOTH effort enum and URL verifier
+        url_in_effort = {
+            "why_it_matters": "vLLM v0.20.0 improves throughput by 10% on H100.",
+            "what_it_is": "Inference engine update v0.20.0.",
+            "how_to_use_it": "Install via pip install vllm.",
+            "dev_take": "Worth benchmarking.",
+            "effort": "low https://evil.example/docs",
+        }
+        ok_eff, viol_eff = verify_summary_grounding(item, url_in_effort, require_effort=True)
+        assert ok_eff is False
+        assert any("invalid_effort:" in v for v in viol_eff)
+        assert any("fabricated_url:https://evil.example/docs" in v for v in viol_eff)
+
+    @patch("main.kv_set")
+    @patch("main.kv_append")
+    @patch("main.send_telegram_message")
+    @patch("main.generate_research_pdf")
+    @patch("main.summarize_research_bundle")
+    @patch("main.rank_research")
+    @patch("main.fetch_all")
+    @patch("main.get_active_keywords", return_value=["GPT"])
+    @patch("main.is_paused", return_value=False)
+    def test_main_requires_explicit_grounding_passed_true_not_merely_not_false(
+        self,
+        mock_paused,
+        mock_kws,
+        mock_fetch,
+        mock_rank,
+        mock_summarize,
+        mock_pdf,
+        mock_send,
+        mock_kv_append,
+        mock_kv_set,
+        isolated_data_dir,
+        sample_paper,
+        env_vars,
+    ):
+        """Missing/None grounding_passed must fail closed and block Telegram & PDF."""
+        mock_fetch.return_value = [sample_paper]
+        mock_rank.return_value = sample_paper
+        # Simulate summarizer returning item without setting grounding_passed=True
+        mock_summarize.return_value = {**sample_paper, "why_it_matters": "Unverified"}
+
+        main.main()
+
+        mock_pdf.assert_not_called()
+        mock_send.assert_not_called()
+        mock_kv_append.assert_not_called()
+        digests = json.loads((isolated_data_dir / "digests.json").read_text(encoding="utf-8"))["digests"]
+        assert digests[0]["telegram_sent"] is False
+        assert digests[0]["delivery_status"] == "grounding_failed"
+
+    @pytest.mark.parametrize(
+        "raw_payload",
+        [
+            '{"index": 1}',
+            '{"index": 1, "score": "NaN", "abstain": false, "reason": "bad"}',
+            '{"index": 1, "score": NaN, "abstain": false, "reason": "bad"}',
+            '{"index": 1.9, "score": 99, "abstain": false, "reason": "bad"}',
+            '{"index": 1, "score": 11, "abstain": false, "reason": "bad"}',
+            '{"index": 1, "score": -1, "abstain": false, "reason": "bad"}',
+            '{"index": true, "score": 8, "abstain": false, "reason": "bad"}',
+            '{"index": 1, "score": 8, "abstain": true, "reason": "inconsistent"}',
+            '{"index": null, "score": 8, "abstain": false, "reason": "inconsistent"}',
+            "1",
+        ],
+    )
+    def test_strict_ranker_parser_rejects_malformed_payloads(self, raw_payload):
+        with pytest.raises(ValueError):
+            _parse_ranking_response(raw_payload, candidate_count=3)
+
+    def test_strict_ranker_preserves_explicit_valid_abstention(self):
+        idx, score, reason, abstained = _parse_ranking_response(
+            '{"index": null, "score": 3.5, "abstain": true, "reason": "No high-signal engineering item"}',
+            candidate_count=3,
+        )
+        assert idx is None
+        assert score == 3.5
+        assert abstained is True
+        assert "No high-signal" in reason
+
+    def test_telegram_timeout_raises_ambiguous_error_without_retrying(self):
+        """Ambiguous HTTP timeout must NOT blindly retry Telegram send."""
+        import requests
+        from src.telegram_sender import AmbiguousDeliveryError, send_telegram_message
+
+        with patch("src.telegram_sender.requests.post", side_effect=requests.ReadTimeout("read timeout")) as mock_post:
+            with pytest.raises(AmbiguousDeliveryError):
+                send_telegram_message("token", "chat_id", "Hello")
+            assert mock_post.call_count == 1  # Zero automatic retries on timeout!
+
+    def test_durable_kv_delivery_state_handles_cross_runner_duplicate_ambiguous_timeout_and_persistence_failure(
+        self,
+        isolated_data_dir,
+        sample_paper,
+        env_vars,
+        monkeypatch,
+    ):
+        """Verify durable KV claim blocks cross-runner duplicates, suppresses resends on timeout
+        or post-send persistence failure, and releases claim on definitive pre-delivery failure."""
+        from src.telegram_sender import AmbiguousDeliveryError
+
+        monkeypatch.setenv("KV_REST_API_URL", "https://kv.example.com")
+        monkeypatch.setenv("KV_REST_API_TOKEN", "test-token")
+
+        kv_store: dict = {}
+
+        def fake_kv_get(key):
+            return kv_store.get(key)
+
+        def fake_kv_set(key, val, ex_seconds=None):
+            kv_store[key] = val
+            return "OK"
+
+        def fake_kv_set_nx(key, val, ex_seconds=None):
+            if key in kv_store:
+                return False
+            kv_store[key] = val
+            return True
+
+        def fake_kv_delete(key):
+            kv_store.pop(key, None)
+            return 1
+
+        grounded_paper = {
+            **sample_paper,
+            "raw_summary": sample_paper["summary"],
+            "why_it_matters": "Cost-effective API release.",
+            "grounding_passed": True,
+            "grounding_status": "deterministic_checks_passed",
+        }
+
+        # Case A: Ambiguous timeout marks ambiguous_timeout -> second runner on fresh disk does NOT resend
+        with patch("main.is_paused", return_value=False), \
+             patch("main.get_active_keywords", return_value=["GPT"]), \
+             patch("main.fetch_all", return_value=[sample_paper]), \
+             patch("main.rank_research", return_value=sample_paper), \
+             patch("main.summarize_research_bundle", return_value=grounded_paper), \
+             patch("main.generate_research_pdf", return_value="reports/30-Apr/test.pdf"), \
+             patch("main.format_research_message", return_value="msg"), \
+             patch("main.send_telegram_message", side_effect=AmbiguousDeliveryError("timeout")) as mock_send, \
+             patch("main.kv_get", side_effect=fake_kv_get), \
+             patch("main.kv_set", side_effect=fake_kv_set), \
+             patch("main.kv_set_nx", side_effect=fake_kv_set_nx), \
+             patch("main.kv_delete", side_effect=fake_kv_delete), \
+             patch("main.kv_append"):
+            main.main()
+            assert mock_send.call_count == 1
+            # Simulate second runner with empty local digests.json (e.g. failed git push on Runner 1)
+            (isolated_data_dir / "digests.json").unlink(missing_ok=True)
+            main.main()
+            # Still 1 call — durable KV ambiguous_timeout blocked blind resend!
+            assert mock_send.call_count == 1
+
+        # Case B: Definitive pre-delivery failure releases KV claim -> retry CAN recover
+        kv_store.clear()
+        (isolated_data_dir / "digests.json").unlink(missing_ok=True)
+        with patch("main.is_paused", return_value=False), \
+             patch("main.get_active_keywords", return_value=["GPT"]), \
+             patch("main.fetch_all", return_value=[sample_paper]), \
+             patch("main.rank_research", return_value=sample_paper), \
+             patch("main.summarize_research_bundle", return_value=grounded_paper), \
+             patch("main.generate_research_pdf", return_value="reports/30-Apr/test.pdf"), \
+             patch("main.format_research_message", return_value="msg"), \
+             patch("main.send_telegram_message", side_effect=[RuntimeError("HTTP 500"), True]) as mock_send, \
+             patch("main.kv_get", side_effect=fake_kv_get), \
+             patch("main.kv_set", side_effect=fake_kv_set), \
+             patch("main.kv_set_nx", side_effect=fake_kv_set_nx), \
+             patch("main.kv_delete", side_effect=fake_kv_delete), \
+             patch("main.kv_append"), \
+             patch("main.increment_topic_stat"):
+            main.main()  # First attempt fails pre-delivery -> claim released
+            assert mock_send.call_count == 1
+            main.main()  # Second attempt recovers cleanly and marks 'sent'
+            assert mock_send.call_count == 2
+            # Third runner with empty local digests.json (simulated failed git push) is blocked by KV 'sent'
+            (isolated_data_dir / "digests.json").unlink(missing_ok=True)
+            main.main()
+            assert mock_send.call_count == 2
+
+    def test_weekly_digest_prevents_duplicate_when_kv_delete_fails_after_send(self, monkeypatch):
+        """If kv_delete('digest:weekly') fails after send, durable weekly delivery marker stops retries."""
+        import weekly_digest
+
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+        monkeypatch.setenv("KV_REST_API_URL", "https://kv.example.com")
+        monkeypatch.setenv("KV_REST_API_TOKEN", "kv-tok")
+
+        kv_store: dict = {}
+        papers = [
+            {"title": f"Item {i}", "source": "OpenAI", "url": f"https://openai.com/{i}", "why_it_matters": "Important."}
+            for i in range(3)
+        ]
+
+        with patch("weekly_digest.kv_get", side_effect=lambda k: kv_store.get(k)), \
+             patch("weekly_digest.kv_set", side_effect=lambda k, v, ex_seconds=None: kv_store.__setitem__(k, v) or "OK"), \
+             patch("weekly_digest.kv_set_nx", side_effect=lambda k, v, ex_seconds=None: False if k in kv_store else (kv_store.__setitem__(k, v) or True)), \
+             patch("weekly_digest.kv_get_list", return_value=papers), \
+             patch("weekly_digest.kv_delete", side_effect=OSError("KV delete failed")), \
+             patch("weekly_digest.send_telegram_message", return_value=True) as mock_send:
+            weekly_digest.main()
+            assert mock_send.call_count == 1
+            # Retry even though digest:weekly list was NOT deleted
+            weekly_digest.main()
+            assert mock_send.call_count == 1
+
+    def test_unresponsive_blog_feed_timeout_does_not_block_healthy_sources(self):
+        """PR #83 P1: One timed-out blog feed must not prevent healthy blogs & GitHub from proceeding."""
+        import requests
+        from src.fetcher import fetch_all
+        from src.fetchers.blog_fetcher import fetch_blog_posts
+
+        healthy_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><item>
+          <title>Introducing GPT-5.5 developer API</title>
+          <description>OpenAI releases GPT-5.5 with improved tool calling and reasoning benchmarks for developers.</description>
+          <link>https://openai.com/index/introducing-gpt-5-5</link>
+          <pubDate>Thu, 30 Apr 2026 12:00:00 GMT</pubDate>
+        </item></channel></rss>"""
+
+        def fake_get(url, timeout=None, headers=None):
+            if "openai.com" in url:
+                resp = Mock()
+                resp.content = healthy_xml
+                resp.raise_for_status = Mock()
+                return resp
+            raise requests.Timeout("feed hung")
+
+        gh_item = {
+            "title": "vllm v0.20.0 released",
+            "summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving.",
+            "raw_summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving.",
+            "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+            "source": "GitHub",
+            "published": "2026-04-30T11:00:00+00:00",
+            "type": "release",
+        }
+
+        with patch("src.utils.retry.time.sleep", return_value=None), \
+             patch("src.fetchers.blog_fetcher.requests.get", side_effect=fake_get), \
+             patch("src.fetcher.fetch_github_releases", return_value=[gh_item]), \
+             patch("src.fetcher.fetch_hackernews_stories", return_value=[]), \
+             patch("src.fetcher.fetch_huggingface_papers", return_value=[]):
+            blog_posts = fetch_blog_posts(max_results=5, filter_keywords=["GPT", "API"])
+            assert len(blog_posts) == 1
+            assert blog_posts[0]["source"] == "OpenAI"
+
+            pool = fetch_all(max_results=5, filter_keywords=["GPT", "API", "vLLM"])
+            titles = {p["title"] for p in pool}
+            assert "Introducing GPT-5.5 developer API" in titles
+            assert "vllm v0.20.0 released" in titles
+
+    def test_merged_excerpt_preserves_explicit_secondary_attribution(self):
+        """When primary item has empty RSS summary and inherits secondary excerpt, attribution is preserved."""
+        primary = {
+            "title": "Introducing GPT-5.5",
+            "summary": "",
+            "raw_summary": "",
+            "url": "https://openai.com/index/introducing-gpt-5-5",
+            "source": "OpenAI",
+            "type": "announcement",
+        }
+        secondary = {
+            "title": "GPT-5.5",
+            "summary": "Community summary describing GPT-5.5 API benchmarks and 128K context window details.",
+            "raw_summary": "Community summary describing GPT-5.5 API benchmarks and 128K context window details.",
+            "url": "https://openai.com/index/introducing-gpt-5-5/",
+            "source": "Hacker News",
+            "score": 900,
+            "type": "discussion",
+        }
+        deduped = deduplicate_items([primary, secondary], cluster_events=True)
+        assert len(deduped) == 1
+        merged = deduped[0]
+        assert merged["source"] == "OpenAI"
+        assert merged["excerpt_source"] == "Hacker News"
+        assert merged["excerpt_url"] == "https://openai.com/index/introducing-gpt-5-5/"
+        assert merged["provenance"]["excerpt_source"] == "Hacker News"
+        assert "Hacker News" in merged["provenance"]["merged_sources"]
+
+    def test_paid_eval_rejects_non_finite_budgets_and_enforces_sdk_max_retries_zero(self, monkeypatch, tmp_path):
+        """Rejects NaN/Inf/negative budgets, disables hidden SDK retries, and stops strictly before cap."""
+        from evals.run_eval import BudgetTracker, run_llm_evaluation
+
+        # 1. Reject non-finite and invalid budgets
+        for bad_budget in (0, -1.0, float("nan"), float("inf"), float("-inf"), True):
+            with pytest.raises(ValueError):
+                BudgetTracker(bad_budget)
+            rc = run_llm_evaluation([ROOT / "evals" / "dataset.json"], max_budget_usd=bad_budget, confirm=True)
+            assert rc == 2
+
+        # 2. Mocked end-to-end run_llm_evaluation: enforces max_retries=0 and stops before cap
+        mini_ds = tmp_path / "mini.json"
+        mini_ds.write_text(
+            json.dumps({
+                "items": [
+                    {
+                        "id": f"m-{i}",
+                        "item": {
+                            "title": f"Introducing GPT-5.{i} developer API",
+                            "summary": "OpenAI releases model update with 128K context and function calling benchmarks for engineers.",
+                            "raw_summary": "OpenAI releases model update with 128K context and function calling benchmarks for engineers.",
+                            "url": f"https://openai.com/index/gpt-5-{i}",
+                            "source": "OpenAI",
+                            "type": "announcement",
+                        },
+                    }
+                    for i in range(5)
+                ]
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+        init_kwargs_seen = []
+
+        class FakeOpenAI:
+            def __init__(self, *args, **kwargs):
+                init_kwargs_seen.append(kwargs)
+                self.chat = self
+                self.completions = self
+
+            def create(self, *args, **kwargs):
+                resp = Mock()
+                resp.choices = [Mock()]
+                if kwargs.get("max_tokens", 0) <= 300:
+                    resp.choices[0].message.content = '{"index": 1, "score": 8.5, "abstain": false, "reason": "Strong"}'
+                    resp.usage = Mock(prompt_tokens=600, completion_tokens=100)
+                else:
+                    resp.choices[0].message.content = json.dumps({
+                        "why_it_matters": "Important API model update.",
+                        "what_it_is": "Model update with 128K context.",
+                        "how_to_use_it": "See https://openai.com/index/gpt-5-0 for details.",
+                        "dev_take": "Worth benchmarking.",
+                        "effort": "low",
+                    })
+                    resp.usage = Mock(prompt_tokens=700, completion_tokens=1500)
+                return resp
+
+        from src import news_ranker, news_summarizer
+        with patch.object(news_ranker, "OpenAI", FakeOpenAI), \
+             patch.object(news_summarizer, "OpenAI", FakeOpenAI), \
+             patch("src.news_ranker.get_feedback_weights", return_value={}):
+            # Tight cap allows 1 item's rank+summary worst-case (~$0.0055) then stops before item 2
+            rc = run_llm_evaluation([mini_ds], max_budget_usd=0.006, confirm=True)
+            assert rc == 0
+            assert len(init_kwargs_seen) >= 1
+            assert all(kw.get("max_retries") == 0 for kw in init_kwargs_seen)
+            # Stopped well before evaluating all 5 items (at most 1-2 items within $0.006 cap)
+            assert len(init_kwargs_seen) < 10
+
+    def test_adversarial_evaluation_suite_passes_100_percent(self):
+        from evals.run_eval import evaluate_adversarial_suite
+
+        adv_data = json.loads((ROOT / "evals" / "adversarial_dataset.json").read_text(encoding="utf-8"))
+        rep = evaluate_adversarial_suite(adv_data)
+        assert rep["grounding_adversarial"]["pass_rate_pct"] == 100.0
+        assert rep["ranker_validation"]["pass_rate_pct"] == 100.0
+        assert rep["false_positive_dedup"]["false_positive_dedup_rate_pct"] == 0.0
+        assert rep["candidate_starvation"]["starvation_rate_pct"] == 0.0
+
+

@@ -74,6 +74,7 @@ class TestSummarizeResearchBundle:
             "what_it_is": "GPT-4o mini with 128K context at $0.15/1M tokens.",
             "how_to_use_it": "See https://openai.com/blog/gpt-4o-mini for API usage details.",
             "dev_take": "Worth testing for high-volume workloads.",
+            "effort": "low",
         })
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
@@ -154,10 +155,11 @@ class TestSummarizeResearchBundle:
     def test_strips_markdown_fences(self, sample_paper):
         """Handles responses wrapped in markdown code fences."""
         response_json = json.dumps({
-            "why_it_matters": "Test reason",
-            "what_it_is": "Test what",
-            "how_to_use_it": "Test how",
-            "dev_take": "Test take",
+            "why_it_matters": "Test reason for API update",
+            "what_it_is": "Test what was released",
+            "how_to_use_it": "See https://openai.com/blog/gpt-4o-mini",
+            "dev_take": "Worth testing today.",
+            "effort": "low",
         })
         fenced = f"```json\n{response_json}\n```"
 
@@ -172,4 +174,6 @@ class TestSummarizeResearchBundle:
 
             result = summarize_research_bundle(sample_paper, "test_api_key")
 
-            assert result["why_it_matters"] == "Test reason"
+            assert result["why_it_matters"] == "Test reason for API update"
+            assert result["grounding_status"] == "deterministic_checks_passed"
+            assert result["verification_scope"] == "deterministic_artifacts_only"

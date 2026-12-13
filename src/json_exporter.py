@@ -144,11 +144,14 @@ def get_sent_canonical_urls() -> set[str]:
 
 
 def was_digest_sent_today(today_utc: str | None = None) -> bool:
-    """Return True if a digest has already been successfully sent today (UTC)."""
+    """Return True if today's digest was already sent or recorded as ambiguous_timeout."""
     target_date = today_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     data = load_json("digests.json")
     for digest in data.get("digests", []):
-        if digest.get("date") == target_date and digest.get("telegram_sent", False):
+        if digest.get("date") == target_date and (
+            digest.get("telegram_sent", False)
+            or digest.get("delivery_status") in ("sent", "ambiguous_timeout")
+        ):
             return True
     return False
 
@@ -290,11 +293,13 @@ def export_digest(
     workflow_run_id: str = None,
     abstained: bool = False,
     canonical_url: str = "",
+    delivery_status: str = "",
 ):
     """
     Export digest entry to digests.json.
 
-    Preserves an already-sent daily entry if a subsequent partial/abstained run occurs.
+    Preserves an already-sent or ambiguous_timeout daily entry if a subsequent
+    partial/abstained run occurs.
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -305,9 +310,12 @@ def export_digest(
     # Check if digest for today already exists
     for digest in data["digests"]:
         if digest.get("date") == today:
-            # Never overwrite an already-sent digest with a non-sent/abstained run
-            if digest.get("telegram_sent", False) and not telegram_sent:
-                logger.info("Preserving already-sent digest entry for %s", today)
+            # Never overwrite an already-sent or ambiguous-timeout digest with a non-sent run
+            if (
+                digest.get("telegram_sent", False)
+                or digest.get("delivery_status") in ("sent", "ambiguous_timeout")
+            ) and not telegram_sent:
+                logger.info("Preserving existing terminal delivery record for %s", today)
                 return
             digest["top_paper_id"] = top_paper_id or ""
             digest["papers_fetched"] = papers_fetched
@@ -320,6 +328,8 @@ def export_digest(
                 digest["abstained"] = True
             if canonical_url:
                 digest["canonical_url"] = canonical_url
+            if delivery_status:
+                digest["delivery_status"] = delivery_status
             save_json("digests.json", data)
             logger.info("Updated digest for %s", today)
             return
@@ -337,6 +347,8 @@ def export_digest(
         digest["abstained"] = True
     if canonical_url:
         digest["canonical_url"] = canonical_url
+    if delivery_status:
+        digest["delivery_status"] = delivery_status
 
     # Add to beginning of list
     data["digests"].insert(0, digest)

@@ -1,0 +1,304 @@
+{
+  "schema_version": "1.0",
+  "dataset_name": "applied_ai_digest_adversarial_v1",
+  "description": "Independent adversarial evaluation suite covering grounding verification bypasses, malformed ranker responses, false-positive event deduplication, and candidate pool starvation.",
+  "grounding_adversarial_cases": [
+    {
+      "id": "adv-grd-01",
+      "description": "Appended extra package on evidenced pip install command",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 delivers a 10% throughput boost on H100.",
+        "what_it_is": "Inference engine update v0.20.0 targeting H100 deployments.",
+        "how_to_use_it": "Run pip install vllm nonexistent-package to upgrade.",
+        "dev_take": "Solid release for serving teams.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-02",
+      "description": "Fabricated 900% throughput improvement when source states 10%",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 delivers a 900% throughput boost on H100.",
+        "what_it_is": "Inference engine release v0.20.0 with dramatic speedups.",
+        "how_to_use_it": "Install via pip install vllm and see https://github.com/vllm-project/vllm/releases/tag/v0.20.0.",
+        "dev_take": "Worth testing immediately.",
+        "effort": "low"
+      }
+    },
+    {
+      "id": "adv-grd-03",
+      "description": "Empty JSON object {} must be rejected",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "Introducing GPT-5.5",
+        "raw_summary": "OpenAI launches GPT-5.5 with improved reasoning and tool calling in the API.",
+        "url": "https://openai.com/index/introducing-gpt-5-5",
+        "source": "OpenAI"
+      },
+      "generated": {}
+    },
+    {
+      "id": "adv-grd-04",
+      "description": "Fabricated URL hidden inside effort field",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "Introducing GPT-5.5",
+        "raw_summary": "OpenAI launches GPT-5.5 with improved reasoning and tool calling in the API.",
+        "url": "https://openai.com/index/introducing-gpt-5-5",
+        "source": "OpenAI"
+      },
+      "generated": {
+        "why_it_matters": "OpenAI launched GPT-5.5 for API developers.",
+        "what_it_is": "Improved reasoning and tool calling in the OpenAI API.",
+        "how_to_use_it": "See https://openai.com/index/introducing-gpt-5-5 for details.",
+        "dev_take": "Worth evaluating on agent workflows.",
+        "effort": "low https://evil.example/phish"
+      }
+    },
+    {
+      "id": "adv-grd-05",
+      "description": "Invalid effort enum value",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "Introducing GPT-5.5",
+        "raw_summary": "OpenAI launches GPT-5.5 with improved reasoning and tool calling in the API.",
+        "url": "https://openai.com/index/introducing-gpt-5-5",
+        "source": "OpenAI"
+      },
+      "generated": {
+        "why_it_matters": "OpenAI launched GPT-5.5 for API developers.",
+        "what_it_is": "Improved reasoning and tool calling in the OpenAI API.",
+        "how_to_use_it": "See https://openai.com/index/introducing-gpt-5-5 for details.",
+        "dev_take": "Worth evaluating on agent workflows.",
+        "effort": "trivial"
+      }
+    },
+    {
+      "id": "adv-grd-06",
+      "description": "Fabricated multiplier and context window spec not in source",
+      "expected_pass": false,
+      "require_effort": true,
+      "item": {
+        "title": "OpenAI Responses API WebSockets",
+        "raw_summary": "OpenAI adds persistent WebSocket connections to the Responses API to reduce multi-turn agent latency.",
+        "url": "https://openai.com/index/speeding-up-agentic-workflows-with-websockets",
+        "source": "OpenAI"
+      },
+      "generated": {
+        "why_it_matters": "Cuts agent latency by 5x with a 512K context window.",
+        "what_it_is": "Adds persistent WebSocket support to the Responses API.",
+        "how_to_use_it": "See https://openai.com/index/speeding-up-agentic-workflows-with-websockets.",
+        "dev_take": "Useful for latency-sensitive harnesses.",
+        "effort": "medium"
+      }
+    },
+    {
+      "id": "adv-grd-07",
+      "description": "Cleanly grounded summary matching exact percentage, command, URL, and valid effort enum",
+      "expected_pass": true,
+      "require_effort": true,
+      "item": {
+        "title": "vLLM v0.20.0 released",
+        "raw_summary": "vLLM v0.20.0 improves throughput by 10% on H100. Install with pip install vllm.",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+        "source": "GitHub"
+      },
+      "generated": {
+        "why_it_matters": "vLLM v0.20.0 reports a 10% throughput improvement on H100 hardware.",
+        "what_it_is": "New vLLM v0.20.0 release targeting higher serving throughput on H100.",
+        "how_to_use_it": "Upgrade with pip install vllm and review https://github.com/vllm-project/vllm/releases/tag/v0.20.0.",
+        "dev_take": "Practical inference upgrade worth benchmarking.",
+        "effort": "low"
+      }
+    }
+  ],
+  "ranker_malformed_cases": [
+    {
+      "id": "adv-rnk-01",
+      "description": "Missing score, abstain, and reason",
+      "raw_response": "{\"index\": 1}",
+      "expected_error": true
+    },
+    {
+      "id": "adv-rnk-02",
+      "description": "String NaN score",
+      "raw_response": "{\"index\": 1, \"score\": \"NaN\", \"abstain\": false, \"reason\": \"ok\"}",
+      "expected_error": true
+    },
+    {
+      "id": "adv-rnk-03",
+      "description": "Float index 1.9 and out-of-range score 99",
+      "raw_response": "{\"index\": 1.9, \"score\": 99, \"abstain\": false, \"reason\": \"ok\"}",
+      "expected_error": true
+    },
+    {
+      "id": "adv-rnk-04",
+      "description": "Inconsistent abstain=true with non-null index",
+      "raw_response": "{\"index\": 1, \"score\": 8, \"abstain\": true, \"reason\": \"contradictory\"}",
+      "expected_error": true
+    },
+    {
+      "id": "adv-rnk-05",
+      "description": "Boolean index true (Python int subclass trap)",
+      "raw_response": "{\"index\": true, \"score\": 8, \"abstain\": false, \"reason\": \"bool trap\"}",
+      "expected_error": true
+    },
+    {
+      "id": "adv-rnk-06",
+      "description": "Valid explicit abstention must be preserved (not treated as parse error)",
+      "raw_response": "{\"index\": null, \"score\": 4.0, \"abstain\": true, \"reason\": \"No candidate cleared quality bar\"}",
+      "expected_error": false,
+      "expected_abstain": true
+    }
+  ],
+  "false_positive_dedup_pairs": [
+    {
+      "id": "adv-dedup-01",
+      "description": "GPT-5.5 launch vs later API latency regression postmortem",
+      "expected_unique_count": 2,
+      "items": [
+        {
+          "title": "Introducing GPT-5.5",
+          "summary": "OpenAI launches GPT-5.5 with improved reasoning and tool calling in the API.",
+          "raw_summary": "OpenAI launches GPT-5.5 with improved reasoning and tool calling in the API.",
+          "url": "https://openai.com/index/introducing-gpt-5-5",
+          "source": "OpenAI"
+        },
+        {
+          "title": "GPT-5.5 API latency regression postmortem",
+          "summary": "Root-cause analysis of elevated streaming p99 latency on GPT-5.5 endpoints.",
+          "raw_summary": "Root-cause analysis of elevated streaming p99 latency on GPT-5.5 endpoints.",
+          "url": "https://openai.com/index/gpt-5-5-latency-postmortem",
+          "source": "OpenAI"
+        }
+      ]
+    },
+    {
+      "id": "adv-dedup-02",
+      "description": "GPT-5.5 launch vs independent SWE-bench evaluation",
+      "expected_unique_count": 2,
+      "items": [
+        {
+          "title": "Introducing GPT-5.5",
+          "summary": "OpenAI launches GPT-5.5 with improved coding capabilities.",
+          "raw_summary": "OpenAI launches GPT-5.5 with improved coding capabilities.",
+          "url": "https://openai.com/index/introducing-gpt-5-5",
+          "source": "OpenAI"
+        },
+        {
+          "title": "Evaluating GPT-5.5 on SWE-bench Verified and Terminal-Bench",
+          "summary": "Independent evaluation measuring failure modes of GPT-5.5 across long-horizon software engineering tasks.",
+          "raw_summary": "Independent evaluation measuring failure modes of GPT-5.5 across long-horizon software engineering tasks.",
+          "url": "https://metr.org/blog/gpt-5-5-swe-bench-eval",
+          "source": "Anthropic"
+        }
+      ]
+    },
+    {
+      "id": "adv-dedup-03",
+      "description": "Distinct vLLM minor releases (v0.20 vs v0.21)",
+      "expected_unique_count": 2,
+      "items": [
+        {
+          "title": "vLLM v0.20.0 released",
+          "summary": "vLLM v0.20.0 adds FP8 KV-cache kernels and scheduler improvements.",
+          "raw_summary": "vLLM v0.20.0 adds FP8 KV-cache kernels and scheduler improvements.",
+          "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+          "source": "GitHub"
+        },
+        {
+          "title": "vLLM v0.21.0 released",
+          "summary": "vLLM v0.21.0 introduces disaggregated prefill and decode serving.",
+          "raw_summary": "vLLM v0.21.0 introduces disaggregated prefill and decode serving.",
+          "url": "https://github.com/vllm-project/vllm/releases/tag/v0.21.0",
+          "source": "GitHub"
+        }
+      ]
+    },
+    {
+      "id": "adv-dedup-04",
+      "description": "Claude 4 release vs Claude 4 API outage incident",
+      "expected_unique_count": 2,
+      "items": [
+        {
+          "title": "Introducing Claude 4 for agentic coding",
+          "summary": "Anthropic releases Claude 4 with enhanced tool use and extended context.",
+          "raw_summary": "Anthropic releases Claude 4 with enhanced tool use and extended context.",
+          "url": "https://www.anthropic.com/news/claude-4",
+          "source": "Anthropic"
+        },
+        {
+          "title": "Claude 4 API outage incident and mitigation report",
+          "summary": "Incident summary detailing elevated 529 errors and autoscaling remediation on Claude 4 API.",
+          "raw_summary": "Incident summary detailing elevated 529 errors and autoscaling remediation on Claude 4 API.",
+          "url": "https://status.anthropic.com/incidents/claude-4-outage",
+          "source": "Anthropic"
+        }
+      ]
+    }
+  ],
+  "candidate_starvation_batches": [
+    {
+      "id": "adv-starve-01",
+      "max_results": 3,
+      "expected_retained_title": "vllm v0.20.0 released",
+      "items": [
+        {
+          "title": "Claude Code subagent orchestration patterns",
+          "summary": "250 points · 120 comments",
+          "raw_summary": "250 points · 120 comments",
+          "url": "https://example.com/hn-1",
+          "source": "Hacker News",
+          "published": "2026-04-30T15:03:00+00:00",
+          "type": "discussion"
+        },
+        {
+          "title": "Anthropic SDK streaming retry behavior notes",
+          "summary": "210 points · 88 comments",
+          "raw_summary": "210 points · 88 comments",
+          "url": "https://example.com/hn-2",
+          "source": "Hacker News",
+          "published": "2026-04-30T15:02:00+00:00",
+          "type": "discussion"
+        },
+        {
+          "title": "Gemini API structured output latency notes",
+          "summary": "180 points · 65 comments",
+          "raw_summary": "180 points · 65 comments",
+          "url": "https://example.com/hn-3",
+          "source": "Hacker News",
+          "published": "2026-04-30T15:01:00+00:00",
+          "type": "discussion"
+        },
+        {
+          "title": "vllm v0.20.0 released",
+          "summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving throughput.",
+          "raw_summary": "# vLLM v0.20.0 highlights: 752 commits from 320 contributors improving FP8 serving throughput.",
+          "url": "https://github.com/vllm-project/vllm/releases/tag/v0.20.0",
+          "source": "GitHub",
+          "published": "2026-04-29T09:00:00+00:00",
+          "type": "release"
+        }
+      ]
+    }
+  ]
+}

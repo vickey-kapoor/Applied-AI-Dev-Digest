@@ -10,7 +10,7 @@ import requests
 
 from src.constants import BLOG_FEEDS, FILTER_KEYWORDS, REQUEST_TIMEOUT, USER_AGENT
 from src.logger import get_logger
-from src.relevance_filter import is_excluded, matches_any_keyword, normalize_published_utc
+from src.relevance_filter import has_groundable_content, is_excluded, matches_any_keyword, normalize_published_utc
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
@@ -174,10 +174,11 @@ def fetch_blog_posts(max_results: int = 5, filter_keywords: list[str] | None = N
         posts = _fetch_single_feed(source, url, max_per_source, filter_keywords)
         all_posts.extend(posts)
 
-    # Sort by published date (most recent first)
-    all_posts.sort(
-        key=lambda x: x.get("published", ""),
-        reverse=True,
-    )
+    # Prioritize groundable blog posts before truncating to max_results so empty RSS
+    # summaries cannot displace eligible technical posts prior to ranking.
+    groundable = [p for p in all_posts if has_groundable_content(p)[0]]
+    ungroundable = [p for p in all_posts if not has_groundable_content(p)[0]]
+    groundable.sort(key=lambda x: x.get("published", ""), reverse=True)
+    ungroundable.sort(key=lambda x: x.get("published", ""), reverse=True)
 
-    return all_posts[:max_results]
+    return (groundable + ungroundable)[:max_results]

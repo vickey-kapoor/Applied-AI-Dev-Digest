@@ -27,7 +27,11 @@ _SUMMARY_SYSTEM_PROMPT = (
     "Return a single valid JSON object with no markdown fences."
 )
 
-# Regexes for deterministic post-verification of URLs and complete CLI/package install commands
+# Allowed enum values for structured effort field
+VALID_EFFORT_VALUES = {"low", "medium", "high"}
+REQUIRED_SUMMARY_FIELDS = ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take", "effort")
+
+# Regexes for deterministic post-verification of URLs, complete commands, and quantitative claims
 _URL_RE = re.compile(r"https?://[^\s\)\],;\"'<>`]+", re.IGNORECASE)
 _COMMAND_START_RE = re.compile(
     r"\b(?:(?:pip3?|uv\s+pip|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?)\s+"
@@ -42,6 +46,115 @@ _PROSE_TERMINATORS = {
     "available", "docs", "documentation", "details", "instructions", "start",
     "try", "test", "install", "run", "running", "upgrade", "read", "explore",
 }
+
+# Quantitative claims, technical specs, and benchmark numbers requiring source evidence
+_QUANT_SPEC_PATTERNS = [
+    ("percent", re.compile(r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*%")),
+    ("multiplier", re.compile(r"\b(\d+(?:\.\d+)?)\s*x\b", re.IGNORECASE)),
+    ("currency", re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d+)?\s*[kmb]?)\b", re.IGNORECASE)),
+    (
+        "tech_spec",
+        re.compile(
+            r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+            r"(k|m|b|t|ms|gb|tb|mb|kb|tok/s|tokens?|params?|parameters?|"
+            r"commits?|contributors?|gpus?|tpus?|h100s?|b200s?|million|billion)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("version", re.compile(r"\b(v\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)\b", re.IGNORECASE)),
+]
+
+
+def _normalize_number(num_str: str) -> str:
+    """Normalize a numeric literal string (strip commas and redundant trailing .0)."""
+    cleaned = num_str.replace(",", "").strip().lower()
+    if "." in cleaned:
+        cleaned = cleaned.rstrip("0").rstrip(".")
+    return cleaned
+
+
+def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
+    """Extract quantitative claims, specs, and versions from text for source-evidence matching."""
+    claims: list[tuple[str, str]] = []
+    if not text:
+        return claims
+
+    # Remove URLs first so numeric path segments / dates inside URLs aren't treated as metrics
+    text_no_urls = _URL_RE.sub(" ", text)
+
+    for kind, regex in _QUANT_SPEC_PATTERNS:
+        for match in regex.finditer(text_no_urls):
+            if kind == "percent":
+                claims.append((kind, f"{_normalize_number(match.group(1))}%"))
+            elif kind == "multiplier":
+                claims.append((kind, f"{_normalize_number(match.group(1))}x"))
+            elif kind == "currency":
+                val = re.sub(r"\s+", "", match.group(1)).lower()
+                claims.append((kind, f"${_normalize_number(val)}"))
+            elif kind == "tech_spec":
+                num = _normalize_number(match.group(1))
+                unit = match.group(2).lower()
+                # Normalize plural/scale synonyms
+                if unit == "million":
+                    unit = "m"
+                elif unit == "billion":
+                    unit = "b"
+                elif unit.endswith("s") and unit not in ("ms", "tok/s"):
+                    unit = unit[:-1]
+                claims.append((kind, f"{num}{unit}"))
+            elif kind == "version":
+                claims.append((kind, match.group(1).lower()))
+
+    return claims
+
+
+def _quantitative_claim_supported(kind: str, normalized_claim: str, evidence_claims: set[tuple[str, str]], evidence_norm: str) -> bool:
+    """Check whether a normalized quantitative/spec claim is supported by source evidence."""
+    if (kind, normalized_claim) in evidence_claims:
+        return True
+
+    # Handle exact equivalent prose phrasings (e.g., "1m" <-> "million-token" / "1,000,000")
+    if kind == "tech_spec":
+        if normalized_claim == "1m" and ("million" in evidence_norm or "1,000,000" in evidence_norm or "1000000" in evidence_norm):
+            return True
+        if normalized_claim == "1b" and ("billion" in evidence_norm or "1,000,000,000" in evidence_norm):
+            return True
+        # Match bare numeric+unit even if spaced differently in evidence (e.g., "128k" vs "128 k")
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)([a-z/]+)", normalized_claim)
+        if m:
+            num, unit = m.group(1), m.group(2)
+            if re.search(rf"\b{re.escape(num)}\s*{re.escape(unit)}s?\b", evidence_norm):
+                return True
+    elif kind == "version":
+        # Allow matching "0.20.0" when evidence writes "0.20.0" without leading "v"
+        bare = normalized_claim.lstrip("v")
+        if re.search(rf"(?<![0-9.]){re.escape(bare)}(?![0-9.])", evidence_norm):
+            return True
+    elif kind == "currency":
+        bare = normalized_claim.lstrip("$")
+        if f"${bare}" in evidence_norm:
+            return True
+
+    return False
+
+
+def validate_summary_payload(parsed: object, require_effort: bool = False) -> tuple[bool, list[str]]:
+    """Strictly validate required structured summary fields, types, and effort enum."""
+    errors: list[str] = []
+    if not isinstance(parsed, dict) or not parsed:
+        return False, ["empty_or_non_dict_payload"]
+
+    for field in ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take"):
+        val = parsed.get(field)
+        if not isinstance(val, str) or len(val.strip()) < 5:
+            errors.append(f"invalid_or_missing_field:{field}")
+
+    if "effort" in parsed or require_effort:
+        effort = parsed.get("effort")
+        if not isinstance(effort, str) or effort.strip().lower() not in VALID_EFFORT_VALUES:
+            errors.append(f"invalid_effort:{effort!r}")
+
+    return len(errors) == 0, errors
 
 
 def _prepare_inputs(research: dict) -> tuple[str, str, str]:
@@ -101,13 +214,33 @@ def _extract_commands(text: str) -> list[str]:
     return commands
 
 
-def verify_summary_grounding(item: dict, generated: dict) -> tuple[bool, list[str]]:
-    """Verify every URL and install/CLI command in generated fields against source evidence.
+def verify_summary_grounding(
+    item: dict,
+    generated: dict,
+    require_effort: bool = False,
+) -> tuple[bool, list[str]]:
+    """Run deterministic artifact & schema verification against source evidence.
+
+    Checks:
+      1. Strict payload schema (non-empty required string fields + valid effort enum).
+      2. Every URL across ALL generated fields matches item provenance or source text.
+      3. Every complete CLI/install command across ALL generated fields appears in source text.
+      4. Every quantitative claim, technical spec, or version appears in source evidence.
+
+    Note: Passing deterministic checks confirms schema, URL, command, and quantitative
+    artifact alignment; it is NOT full semantic factuality verification.
 
     Returns:
-        (is_grounded, list_of_violation_strings)
+        (passed_deterministic_checks, list_of_violation_strings)
     """
     violations: list[str] = []
+
+    schema_ok, schema_errors = validate_summary_payload(generated, require_effort=require_effort)
+    if not schema_ok:
+        violations.extend(schema_errors)
+
+    if not isinstance(generated, dict):
+        return False, violations
 
     raw_source = (
         item.get("raw_summary")
@@ -129,19 +262,26 @@ def verify_summary_grounding(item: dict, generated: dict) -> tuple[bool, list[st
         if canon:
             allowed_urls.add(canon)
 
-    fields_to_check = ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take")
-    combined_generated = "\n".join(str(generated.get(k, "") or "") for k in fields_to_check)
+    # Scan ALL string values in generated dict (including effort or unexpected keys!)
+    all_string_values = [v for v in generated.values() if isinstance(v, str)]
+    combined_generated = "\n".join(all_string_values)
 
-    # 1. Verify all URLs in generated output
+    # 1. Verify all URLs across entire generated payload
     for found_url in _extract_urls(combined_generated):
         canon_found = canonicalize_url(found_url)
         if canon_found not in allowed_urls:
             violations.append(f"fabricated_url:{found_url}")
 
-    # 2. Verify all CLI/install commands in generated output
+    # 2. Verify all complete CLI/install commands across entire generated payload
     for found_cmd in _extract_commands(combined_generated):
         if found_cmd.lower() not in evidence_norm:
             violations.append(f"fabricated_command:{found_cmd}")
+
+    # 3. Verify quantitative claims, technical specs, and version numbers against source evidence
+    evidence_claims = set(_extract_quantitative_claims(evidence_text))
+    for kind, norm_claim in _extract_quantitative_claims(combined_generated):
+        if not _quantitative_claim_supported(kind, norm_claim, evidence_claims, evidence_norm):
+            violations.append(f"unverified_{kind}:{norm_claim}")
 
     return len(violations) == 0, violations
 
@@ -253,8 +393,8 @@ Return JSON (no markdown fences):
             base_result["grounding_status"] = "invalid_response_type"
             return base_result
 
-        # Verify zero fabricated URLs or CLI/install commands
-        is_grounded, violations = verify_summary_grounding(base_result, parsed)
+        # Verify schema (including required effort enum), URLs, complete commands, and quantitative claims
+        is_grounded, violations = verify_summary_grounding(base_result, parsed, require_effort=True)
         if not is_grounded:
             logger.error(
                 "Summary failed grounding verification for '%s': %s",
@@ -268,13 +408,14 @@ Return JSON (no markdown fences):
 
         research_with_summaries = base_result.copy()
 
-        # Store structured fields separately from untouched raw_summary
-        for key in ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take", "effort"):
-            if parsed.get(key):
-                research_with_summaries[key] = str(parsed[key]).strip()
+        # Store validated structured fields separately from untouched raw_summary
+        for key in ("why_it_matters", "what_it_is", "how_to_use_it", "dev_take"):
+            research_with_summaries[key] = parsed[key].strip()
+        research_with_summaries["effort"] = parsed["effort"].strip().lower()
 
         research_with_summaries["grounding_passed"] = True
-        research_with_summaries["grounding_status"] = "verified"
+        research_with_summaries["grounding_status"] = "deterministic_checks_passed"
+        research_with_summaries["verification_scope"] = "deterministic_artifacts_only"
         research_with_summaries["grounding_violations"] = []
 
         # Build short summary for backward compat (Telegram, KV, etc.) while keeping raw_summary intact

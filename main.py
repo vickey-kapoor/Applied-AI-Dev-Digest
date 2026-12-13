@@ -1,7 +1,27 @@
-"""Main entry point for Applied AI Dev Digest."""
+"""Main entry point for Applied AI Dev Digest.
+
+Delivery Guarantees & Limitations:
+  - Telegram's Bot API does not support client-supplied idempotency keys, so true
+    end-to-end transactional exactly-once delivery cannot be guaranteed across an
+    arbitrary network partition.
+  - Instead, this pipeline implements **at-most-once duplicate suppression** across
+    separate GitHub Actions runners when Vercel KV is configured:
+      1. Before sending, an atomic Redis `SET NX` claim (`digest:delivery:{YYYY-MM-DD}`)
+         with `status="sending"` is acquired across runners.
+      2. Ambiguous HTTP timeouts (`AmbiguousDeliveryError`) are NOT retried automatically
+         and transition the durable state to `status="ambiguous_timeout"`, blocking blind
+         duplicate resends on subsequent runs.
+      3. Definitive pre-delivery failures release the claim so safe retries can recover.
+      4. Successful sends immediately write `status="sent"` and `digest:sent_url:{sha256}`
+         to KV before local JSON export or git push, preventing duplicates even if
+         `export_digest` or `git push` subsequently fails.
+  - When Vercel KV is unconfigured (local dev/tests), delivery protection falls back
+    to the local exclusive lockfile plus `data/digests.json`.
+"""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import os
 import sys
 import time
@@ -20,18 +40,55 @@ from src.json_exporter import (
     get_sent_top_paper_ids,
     was_digest_sent_today,
 )
-from src.kv_client import kv_append, kv_set
+from src.kv_client import is_kv_configured, kv_append, kv_delete, kv_get, kv_set, kv_set_nx
 from src.logger import get_logger
 from src.news_ranker import rank_research
 from src.news_summarizer import summarize_research_bundle
 from src.pdf_generator import generate_research_pdf
 from src.relevance_filter import canonicalize_url
-from src.telegram_sender import format_research_message, send_telegram_message
+from src.telegram_sender import AmbiguousDeliveryError, format_research_message, send_telegram_message
 from src.topic_config import get_active_keywords, increment_topic_stat, is_paused
 
 logger = get_logger(__name__)
 
 _LOCK_STALE_SECONDS = 900  # 15 minutes (matches GitHub Actions job timeout)
+_DELIVERY_STATE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
+_SENT_URL_TTL_SECONDS = 90 * 24 * 3600  # 90 days
+
+
+def _delivery_key(today_utc: str) -> str:
+    return f"digest:delivery:{today_utc}"
+
+
+def _sent_url_key(canonical_url: str) -> str:
+    digest = hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:24]
+    return f"digest:sent_url:{digest}"
+
+
+def _check_durable_delivery_state(today_utc: str) -> str | None:
+    """Return existing durable KV delivery status for today if KV is configured, else None."""
+    if not is_kv_configured():
+        return None
+    try:
+        record = kv_get(_delivery_key(today_utc))
+        if isinstance(record, dict):
+            return str(record.get("status", "") or "") or None
+        if isinstance(record, str) and record:
+            return record
+    except Exception as exc:
+        logger.warning("Could not read durable delivery state from KV: %s", exc)
+    return None
+
+
+def _is_url_sent_in_kv(canonical_url: str) -> bool:
+    """Check durable KV sent-URL marker across runners (survives failed git push)."""
+    if not canonical_url or not is_kv_configured():
+        return False
+    try:
+        return kv_get(_sent_url_key(canonical_url)) is not None
+    except Exception as exc:
+        logger.warning("Could not check durable sent URL in KV: %s", exc)
+        return False
 
 
 @contextmanager
@@ -114,10 +171,21 @@ def main():
 
 
 def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -> None:
-    """Execute the daily digest pipeline under the exclusive run lock."""
-    # Exactly-once daily delivery guard
-    if was_digest_sent_today():
-        logger.info("Daily digest already sent today (UTC) — skipping duplicate run")
+    """Execute the daily digest pipeline under the exclusive run lock and durable KV guard."""
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    # Cross-runner & local duplicate-delivery guard
+    if was_digest_sent_today(today_utc):
+        logger.info("Daily digest already recorded as sent/ambiguous today (UTC) — skipping")
+        return
+
+    kv_status = _check_durable_delivery_state(today_utc)
+    if kv_status in ("sent", "sending", "ambiguous_timeout"):
+        logger.warning(
+            "Durable KV delivery state for %s is '%s' — skipping to avoid duplicate delivery",
+            today_utc,
+            kv_status,
+        )
         return
 
     # Load active topic keywords
@@ -138,10 +206,18 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
         logger.info("No items found today")
         sys.exit(0)
 
-    # Filter out papers already sent as top pick (by canonical ID, legacy ID, or canonical URL)
+    # Filter out papers already sent as top pick (by local ID/URL or durable KV URL marker)
     sent_ids = get_sent_top_paper_ids()
     sent_urls = get_sent_canonical_urls()
-    new_items = [item for item in research_items if not _is_already_sent(item, sent_ids, sent_urls)]
+    new_items = []
+    for item in research_items:
+        if _is_already_sent(item, sent_ids, sent_urls):
+            continue
+        canon = item.get("canonical_url") or canonicalize_url(item.get("url", ""))
+        if _is_url_sent_in_kv(canon):
+            continue
+        new_items.append(item)
+
     if new_items:
         logger.info("Filtered out %d already-sent items", len(research_items) - len(new_items))
     else:
@@ -150,6 +226,7 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
     top_paper_id = None
     top_research = None
     abstained = False
+    delivery_status = "abstained"
 
     if new_items:
         # Rank and select top item from unsent items only (fails closed when none qualify)
@@ -166,26 +243,29 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
         else:
             logger.info("Selected: %s", top_research.get("title", ""))
 
-            # Generate & verify grounded summaries BEFORE exporting or updating weekly KV
+            # Generate & verify grounded summaries BEFORE exporting or sending
             logger.info("Generating grounded summaries...")
             try:
                 top_research = summarize_research_bundle(top_research, openai_key)
-                if top_research.get("grounding_passed") is False:
+                # Explicit grounding_passed is True required (fail closed on False OR missing/None!)
+                if top_research.get("grounding_passed") is not True:
                     logger.error(
-                        "Failing closed: summary failed grounding verification (%s)",
-                        top_research.get("grounding_status", "unknown"),
+                        "Failing closed: summary did not pass explicit grounding_passed=True (%s)",
+                        top_research.get("grounding_status", "missing_grounding_flag"),
                     )
                     top_research = None
                     abstained = True
+                    delivery_status = "grounding_failed"
                 else:
                     if "why_it_matters" in top_research:
-                        logger.info("Generated verified structured summary")
+                        logger.info("Generated deterministic-checked structured summary")
                     if "detailed_summary" in top_research:
                         logger.info("Generated detailed summary for PDF")
             except Exception as e:
                 logger.error("Summarization failed unexpectedly (failing closed): %s", e)
                 top_research = None
                 abstained = True
+                delivery_status = "summarization_failed"
 
     # Export items to papers.json (now WITH verified summary & ranking metadata when selected)
     try:
@@ -194,7 +274,7 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
     except Exception as e:
         logger.warning("Could not export items to JSON: %s", e)
 
-    # Generate PDF report (only if we have a grounded selected item)
+    # Generate PDF report (only if we have an explicitly grounded selected item)
     pdf_path = None
     if top_research:
         logger.info("Generating PDF report...")
@@ -204,20 +284,114 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
         except Exception as e:
             logger.warning("Could not generate PDF: %s", e)
 
-    # Send Telegram message (only if we have a verified, grounded new item)
+    # Send Telegram message with durable cross-runner write-ahead claim
     telegram_sent = False
+    workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
+    canon_url = (
+        top_research.get("canonical_url") or canonicalize_url(top_research.get("url", ""))
+        if top_research
+        else ""
+    )
+
+    if top_research:
+        kv_claimed = False
+        if is_kv_configured():
+            claim_payload = {
+                "status": "sending",
+                "date": today_utc,
+                "canonical_url": canon_url,
+                "title": top_research.get("title", ""),
+                "workflow_run_id": workflow_run_id,
+                "claimed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            try:
+                kv_claimed = kv_set_nx(_delivery_key(today_utc), claim_payload, ex_seconds=_DELIVERY_STATE_TTL_SECONDS)
+            except Exception as exc:
+                logger.error(
+                    "Could not acquire durable KV delivery claim for %s (failing closed to prevent duplicates): %s",
+                    today_utc,
+                    exc,
+                )
+                delivery_status = "kv_claim_error"
+                top_research = None
+            else:
+                if not kv_claimed:
+                    logger.warning(
+                        "Another runner already claimed delivery for %s — aborting send",
+                        today_utc,
+                    )
+                    delivery_status = "already_claimed"
+                    top_research = None
+
     if top_research:
         logger.info("Sending Telegram message...")
         try:
             message = format_research_message(top_research)
             send_telegram_message(telegram_token, telegram_chat_id, message)
             telegram_sent = True
+            delivery_status = "sent"
+        except AmbiguousDeliveryError as e:
+            logger.error("Ambiguous Telegram timeout — NOT retrying automatically: %s", e)
+            delivery_status = "ambiguous_timeout"
+            if is_kv_configured():
+                try:
+                    kv_set(
+                        _delivery_key(today_utc),
+                        {
+                            "status": "ambiguous_timeout",
+                            "date": today_utc,
+                            "canonical_url": canon_url,
+                            "title": top_research.get("title", ""),
+                            "workflow_run_id": workflow_run_id,
+                            "error": str(e)[:300],
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                        ex_seconds=_DELIVERY_STATE_TTL_SECONDS,
+                    )
+                except Exception as kv_exc:
+                    logger.critical("Could not record ambiguous_timeout in KV (sending claim still blocks resend): %s", kv_exc)
         except Exception as e:
-            logger.error("Error sending Telegram message: %s", e)
+            logger.error("Definitive pre-delivery Telegram error: %s", e)
+            delivery_status = "send_failed"
+            # Safe to release pre-send claim on definitive non-timeout failure so retry can recover
+            if is_kv_configured():
+                try:
+                    kv_delete(_delivery_key(today_utc))
+                except Exception as kv_exc:
+                    logger.warning("Could not release KV delivery claim after send failure: %s", kv_exc)
 
-    # Update KV state (weekly history, last payload, topic stats) ONLY after Telegram send succeeds
+    # Immediately persist durable 'sent' state to KV before secondary KV updates or local JSON export
     if telegram_sent and top_research:
-        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if is_kv_configured():
+            try:
+                kv_set(
+                    _delivery_key(today_utc),
+                    {
+                        "status": "sent",
+                        "date": today_utc,
+                        "top_paper_id": top_paper_id or "",
+                        "canonical_url": canon_url,
+                        "title": top_research.get("title", ""),
+                        "workflow_run_id": workflow_run_id,
+                        "sent_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    ex_seconds=_DELIVERY_STATE_TTL_SECONDS,
+                )
+            except Exception as kv_exc:
+                logger.critical(
+                    "Telegram sent successfully, but failed to update KV delivery state to 'sent' "
+                    "(pre-send 'sending' claim remains active to prevent duplicate resend): %s",
+                    kv_exc,
+                )
+            if canon_url:
+                try:
+                    kv_set(
+                        _sent_url_key(canon_url),
+                        {"date": today_utc, "canonical_url": canon_url, "title": top_research.get("title", "")},
+                        ex_seconds=_SENT_URL_TTL_SECONDS,
+                    )
+                except Exception as kv_exc:
+                    logger.warning("Could not persist durable sent URL marker in KV: %s", kv_exc)
 
         try:
             topic_id = top_research.get("topic_id")
@@ -257,12 +431,6 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
     # Export digest entry to JSON for dashboard
     logger.info("Exporting digest to JSON...")
     try:
-        workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
-        canon_url = (
-            top_research.get("canonical_url") or canonicalize_url(top_research.get("url", ""))
-            if top_research
-            else ""
-        )
         export_digest(
             top_paper_id=top_paper_id,
             papers_fetched=len(research_items),
@@ -271,6 +439,7 @@ def _run_pipeline(openai_key: str, telegram_token: str, telegram_chat_id: str) -
             workflow_run_id=workflow_run_id,
             abstained=abstained,
             canonical_url=canon_url,
+            delivery_status=delivery_status,
         )
         logger.info("Digest exported to data/digests.json")
     except Exception as e:

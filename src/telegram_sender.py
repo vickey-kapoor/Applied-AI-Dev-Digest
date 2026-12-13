@@ -14,6 +14,14 @@ logger = get_logger(__name__)
 MARKDOWN_SPECIAL_CHARS = "\\_*[]()`"
 
 
+class AmbiguousDeliveryError(RuntimeError):
+    """Raised when Telegram request times out after potentially reaching the server.
+
+    Callers MUST NOT blindly retry on this error because the message may have already
+    been delivered.
+    """
+
+
 def _validate_url(url: str) -> str:
     """
     Validate and sanitize URL.
@@ -150,18 +158,30 @@ def format_research_message(research: dict) -> str:
     return "\n".join(lines)
 
 
-@retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(requests.RequestException,))
+@retry_with_backoff(max_retries=2, base_delay=1.0, exceptions=(requests.ConnectionError,))
+def _post_telegram_request(url: str, payload: dict) -> requests.Response:
+    """POST to Telegram Bot API, retrying ONLY pre-connect ConnectionError.
+
+    Timeouts (ReadTimeout / Timeout) are NOT retried automatically because Telegram
+    may have already accepted and delivered the message.
+    """
+    try:
+        resp = requests.post(url, json=payload, timeout=30)
+    except requests.Timeout as exc:
+        raise AmbiguousDeliveryError(
+            f"Telegram request timed out (delivery state ambiguous — do not blindly resend): {exc}"
+        ) from exc
+    resp.raise_for_status()
+    return resp
+
+
 def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
     """
     Send a message via Telegram Bot API.
 
-    Args:
-        bot_token: Telegram bot token from BotFather
-        chat_id: Target chat ID
-        message: Message content (supports Markdown)
-
-    Returns:
-        True if message was sent successfully
+    Delivery guarantee: retries only connection-establishment failures; raises
+    AmbiguousDeliveryError without retrying on HTTP read timeouts so callers can
+    suppress blind duplicate sends.
     """
     message = _truncate_message(message)
     url = TELEGRAM_API_URL.format(token=bot_token)
@@ -172,8 +192,7 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
         "disable_web_page_preview": False,
     }
 
-    resp = requests.post(url, json=payload, timeout=30)
-    resp.raise_for_status()
+    resp = _post_telegram_request(url, payload)
 
     result = resp.json()
     if not result.get("ok"):

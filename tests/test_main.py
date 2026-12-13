@@ -69,6 +69,7 @@ class TestMain:
             **paper,
             "summary": "Short summary",
             "detailed_summary": "Detailed summary",
+            "grounding_passed": True,
         }
 
         mock_fetch_all.return_value = [paper]
@@ -124,7 +125,7 @@ class TestMain:
         mock_fetch_all.return_value = [paper]
         mock_rank_research.return_value = paper
         mock_export_papers.return_value = "paper-1"
-        mock_summarize_research_bundle.return_value = paper
+        mock_summarize_research_bundle.return_value = {**paper, "grounding_passed": True}
         mock_generate_research_pdf.return_value = "reports/13-Mar/test.pdf"
         mock_format_research_message.return_value = "formatted"
         mock_send_telegram_message.side_effect = RuntimeError("send failed")

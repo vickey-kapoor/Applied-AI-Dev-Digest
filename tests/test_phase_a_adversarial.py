@@ -215,3 +215,19 @@ def test_no_telegram_redirect_replay():
 def test_quantity_local_context(source, valid, swapped):
     assert verify_summary_grounding({"text": valid}, {"article_text": source}) == (True, [])
     assert not verify_summary_grounding({"text": swapped}, {"article_text": source})[0]
+
+
+@pytest.mark.parametrize("prefix", ["python serve.py", "pip install"])
+@pytest.mark.parametrize("source,changed", [
+    ('"production config.yaml"', 'production config.yaml'),
+    ('production config.yaml', '"production config.yaml"'),
+    ('"production  config.yaml"', '"production config.yaml"'),
+    ('" production "', '"production"'),
+    ('"" config.yaml', 'config.yaml'),
+    ('--config="production config.yaml"', '--config=production config.yaml'),
+])
+def test_command_argv_boundaries(prefix, source, changed):
+    item = {"article_text": f"Run {prefix} {source}."}
+    assert not verify_summary_grounding({"text": f"Run {prefix} {changed}."}, item)[0]
+    equivalent = source.replace('"', "'")
+    assert verify_summary_grounding({"text": f"Run {prefix} {equivalent}."}, item)[0]

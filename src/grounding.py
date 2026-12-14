@@ -319,158 +319,53 @@ def _tokenize_command_conservative(cmd: str) -> tuple[str, ...] | None:
     return tuple(tokens)
 
 
-def _scan_quoted_aware_args(line_segment: str, prefix: str) -> tuple[list[str], bool]:
-    """Conservatively scan CLI arguments preserving quoted tokens (e.g. `pip install "pkg"`).
+def _inline_command(prefix: str, tail: str) -> tuple[str, ...] | None:
+    """Keep shell argument boundaries, including empty and partially quoted arguments."""
+    if _SHELL_CHAIN_RE.search(tail):
+        return _tokenize_command_conservative(prefix + " " + tail.strip().rstrip(".,:"))
 
-    Returns ``(tokens, unparseable)``. When ``unparseable`` is True (e.g. an unclosed
-    quote after a command prefix), callers fail closed by emitting the raw command text.
-    """
-    is_git_clone = prefix.lower() == "git clone"
-    s = line_segment.lstrip()
-    if not s:
-        return [], False
-
-    tokens: list[str] = []
-    i = 0
-    n = len(s)
-    while i < n:
-        while i < n and s[i].isspace():
-            i += 1
-        if i >= n:
-            break
-
-        ch = s[i]
-        # Quoted argument token (e.g. "invented-package" or 'vllm>=0.20')
-        if ch in ('"', "'"):
-            quote = ch
-            j = i + 1
-            while j < n and s[j] != quote:
-                if s[j] == "\\" and j + 1 < n:
-                    j += 2
-                    continue
-                j += 1
-            if j >= n:
-                # Unclosed quote -> fail closed as unparseable command-like text
-                return tokens, True
-            inner = s[i + 1 : j].strip()
-            i = j + 1
-            ended_sentence = i < n and s[i] in (".", ",", ":")
-            if inner:
-                tokens.append(inner)
-            if ended_sentence:
+    lexer = shlex.shlex(tail, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = shlex.split(prefix)
+        while True:
+            start = lexer.instream.tell()
+            token = lexer.get_token()
+            if token is None:
                 break
-            continue
-
-        # Unquoted token up to whitespace
-        j = i
-        while j < n and not s[j].isspace():
-            j += 1
-        raw_tok = s[i:j]
-        i = j
-
-        # If a quote starts mid-token (e.g. --extra="foo bar"), fail closed if unbalanced
-        if '"' in raw_tok or "'" in raw_tok:
-            try:
-                parsed_piece = shlex.split(raw_tok, posix=True)
-            except ValueError:
-                return tokens, True
-            if parsed_piece:
-                tokens.extend(parsed_piece)
-            continue
-
-        ended_sentence = raw_tok.endswith((".", ",", ":"))
-        tok = raw_tok.rstrip(".,:?)")
-        if not tok:
-            break
-        tok_lower = tok.lower()
-        prev_is_flag = bool(tokens and tokens[-1].startswith("-"))
-        if tok_lower in _PROSE_TERMINATORS and not prev_is_flag:
-            break
-        if re.match(r"^https?://", tok, re.IGNORECASE) and is_git_clone:
-            tokens.append(tok)
-        elif re.match(r"^[A-Za-z0-9_@./:=<>\-\+\[\],~^!]+$", tok):
-            tokens.append(tok)
-        else:
-            break
-        if ended_sentence and tokens:
-            break
-
-    return tokens, False
+            # Inspect original spelling only to distinguish prose punctuation
+            # and connectors from literal quoted argument data.
+            raw = tail[start:lexer.instream.tell()].strip()
+            if raw.lower() in _PROSE_TERMINATORS and not words[-1].startswith("-"):
+                break
+            if raw.endswith((".", ",", ":")):
+                if len(token) > 1 or raw != token:
+                    words.append(token[:-1])
+                break
+            words.append(token)
+    except ValueError:
+        return None
+    return tuple(words)
 
 
-def _extract_commands(text: str) -> list[str]:
-    """Extract complete package-install, extras, flags, quoted, chained, script, and backticked CLI commands."""
-    if not text:
-        return []
+def _extract_commands(text: str) -> list[tuple[str, ...] | None]:
+    """Parse each command once. None denotes an unparseable command-like span."""
+    commands = []
+    for match in _BACKTICK_CODE_RE.finditer(text):
+        snippet = match.group(1).strip()
+        if _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
+            commands.append(_tokenize_command_conservative(snippet))
 
-    commands: list[str] = []
-
-    # 1. Inspect every inline backticked code span that looks like a CLI or chained shell command
-    for bt_match in _BACKTICK_CODE_RE.finditer(text):
-        snippet = " ".join(bt_match.group(1).strip().split())
-        if snippet and _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
-            commands.append(snippet)
-
-    # 2. Extract unquoted & quoted-arg script/interpreter executions preserving
-    # positional arguments, flags, quoted arguments, and shell operators.
-    for smatch in _SCRIPT_EXEC_RE.finditer(text):
-        prefix = " ".join(smatch.group(0).strip().split())
-        rest = text[smatch.end():]
-        enclosing_quote = (
-            text[smatch.start() - 1]
-            if smatch.start() > 0 and text[smatch.start() - 1] in ('"', "'")
-            else None
-        )
-        line_segment = re.split(r"[\r\n`()]", rest, maxsplit=1)[0]
-        if enclosing_quote and enclosing_quote in line_segment:
-            line_segment = line_segment.split(enclosing_quote, 1)[0]
-
-        if _SHELL_CHAIN_RE.search(line_segment):
-            chained = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}".strip()
-            commands.append(chained)
-            continue
-
-        extra_args, unparseable = _scan_quoted_aware_args(line_segment, prefix)
-        if unparseable:
-            # Fail closed on script command-like text whose argument boundaries cannot be parsed
-            commands.append(f"{prefix} {' '.join(line_segment.strip().split())}".strip())
-        elif extra_args:
-            commands.append(f"{prefix} {' '.join(extra_args)}".strip())
-        else:
-            commands.append(prefix)
-
-    # 3. Extract inline/unquoted & quoted-arg CLI commands preserving [extras], flags, versions, and chains
-    for match in _COMMAND_START_RE.finditer(text):
-        prefix = " ".join(match.group(0).split())
-        rest = text[match.end():]
-        # If the command itself began right after an enclosing quote (e.g. "pip install vllm"),
-        # end the candidate segment at the matching closing quote.
-        enclosing_quote = text[match.start() - 1] if match.start() > 0 and text[match.start() - 1] in ('"', "'") else None
-        line_segment = re.split(r"[\r\n`()]", rest, maxsplit=1)[0]
-        if enclosing_quote and enclosing_quote in line_segment:
-            line_segment = line_segment.split(enclosing_quote, 1)[0]
-
-        if _SHELL_CHAIN_RE.search(line_segment):
-            chained_full = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}"
-            commands.append(chained_full)
-            continue
-
-        arg_tokens, unparseable = _scan_quoted_aware_args(line_segment, prefix)
-        if unparseable:
-            # Fail closed on command-like text that cannot be parsed completely
-            commands.append(f"{prefix} {' '.join(line_segment.strip().split())}".strip())
-        elif arg_tokens:
-            commands.append(f"{prefix} {' '.join(arg_tokens)}")
-
-    # Deduplicate preserving order
-    seen: set[str] = set()
-    unique: list[str] = []
-    for cmd in commands:
-        key = cmd
-        if key not in seen:
-            seen.add(key)
-            unique.append(cmd)
-    return unique
+    for pattern in (_SCRIPT_EXEC_RE, _COMMAND_START_RE):
+        for match in pattern.finditer(text):
+            prefix = match.group(0).strip()
+            tail = re.split(r"[\r\n`()]", text[match.end():], maxsplit=1)[0]
+            before = text[match.start() - 1] if match.start() else ""
+            if before in ('"', "'"):
+                tail = tail.split(before, 1)[0]
+            commands.append(_inline_command(prefix, tail))
+    return list(dict.fromkeys(commands))
 
 
 def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
@@ -664,14 +559,10 @@ def verify_summary_grounding(
             violations.append(f"fabricated_url:{found_url}")
 
     # 2. Verify all complete CLI/install/quoted/chained/extra commands via canonical token tuples & strict boundaries
-    evidence_cmds_raw = _extract_commands(evidence_text)
-    evidence_cmd_tuples = {
-        toks for cmd in evidence_cmds_raw if (toks := _tokenize_command_conservative(cmd)) is not None
-    }
-    for found_cmd in _extract_commands(combined_generated):
-        found_tokens = _tokenize_command_conservative(found_cmd)
-        if found_tokens is None or found_tokens not in evidence_cmd_tuples:
-            violations.append(f"fabricated_command:{found_cmd}")
+    evidence_commands = set(_extract_commands(evidence_text))
+    for command in _extract_commands(combined_generated):
+        if command is None or command not in evidence_commands:
+            violations.append(f"fabricated_command:{shlex.join(command) if command else 'unparseable'}")
 
     # 3. Verify quantitative claims, technical specs, prose percents, and version numbers
     violations.extend(unsupported_quantities(

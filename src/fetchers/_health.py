@@ -22,15 +22,19 @@ def record_source_health(
     succeeded: int,
     failed: int,
     error: str = "",
+    details: dict[str, Any] | None = None,
 ) -> None:
-    """Record attempted/succeeded/failed request counts for a collector."""
+    """Record attempted/succeeded/failed request counts and optional sub-stage details."""
+    entry: dict[str, Any] = {
+        "attempted": max(0, int(attempted)),
+        "succeeded": max(0, int(succeeded)),
+        "failed": max(0, int(failed)),
+        "error": (error or "")[:200],
+    }
+    if details:
+        entry["details"] = dict(details)
     with _LOCK:
-        _HEALTH[source_name] = {
-            "attempted": max(0, int(attempted)),
-            "succeeded": max(0, int(succeeded)),
-            "failed": max(0, int(failed)),
-            "error": (error or "")[:200],
-        }
+        _HEALTH[source_name] = entry
 
 
 def snapshot_source_health() -> dict[str, dict[str, Any]]:

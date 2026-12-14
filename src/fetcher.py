@@ -483,6 +483,7 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
         "total_sources": len(fetchers),
         "succeeded_sources": sorted(succeeded_sources),
         "failed_sources": dict(failed_sources),
+        "source_details": per_source_health,
         "all_failed": all_failed,
         "partial_outage": partial_outage,
         "items_raw": len(all_items),

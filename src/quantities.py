@@ -78,10 +78,8 @@ def _suffix(text: str, pos: int) -> tuple[str, str, int]:
     return "", "", pos
 
 
-def quantities(clause: str):
-    """Yield None for ambiguous specs. Never use those as evidence."""
-    text = clause.lower().replace("\u00a0", " ").replace("\u202f", " ")
-    context = frozenset(_CONTEXT.findall(text))
+def _specs(text: str):
+    """Yield complete spans, including optional rates and price denominators."""
     pos = 0
     while number := _NUMBER.search(text, pos):
         pos = number.end()
@@ -98,19 +96,49 @@ def quantities(clause: str):
                 factor, basis, end = _suffix(text, count.end() if count else per.end())
                 divisor = _value(count["number"] if count else "1", factor)
                 if not divisor or not basis or basis == "count":
-                    yield None
+                    yield number.start(), end, None
+                    pos = end
                     continue
                 denominator = divisor, basis
         if not unit:
             continue
         value = _value(number["number"], scale)
         pos = end
-        if _PER.match(text, end) or _MAGNITUDE.match(text, end):
+        if (_PER.match(text, end) or _MAGNITUDE.match(text, end)
+                or re.search(r"\d\s*(?:-|to)\s*$", text[:number.start()])):
+            value = None
+        spec = (value, unit, denominator) if value is not None else None
+        yield number.start(), end, spec
+
+
+_SEPARATOR = re.compile(r"\b(?:with|plus|vs|versus|compared to|and|or)\b|[,;()/]")
+
+
+def quantities(clause: str):
+    """Each qualifier belongs to at most one span. Reject uncertain bindings."""
+    text = clause.lower().replace("\u00a0", " ").replace("\u202f", " ")
+    spans = list(_specs(text))
+    left = 0
+    for index, (start, end, spec) in enumerate(spans):
+        right = len(text)
+        if index + 1 < len(spans):
+            next_start = spans[index + 1][0]
+            separator = _SEPARATOR.search(text, end, next_start)
+            if separator:
+                right = separator.start()
+            elif _CONTEXT.search(text, end, next_start):
+                # A qualifier between two unseparated values could modify either.
+                yield None
+                return
+            else:
+                right = end
+        context = frozenset(_CONTEXT.findall(text, left, right))
+        left = right
+        if spec is None or {"input", "output"} <= context:
             yield None
-        elif value is None or re.search(r"\d\s*(?:-|to)\s*$", text[:number.start()]):
-            yield None
-        else:
-            yield Quantity(value, unit, context, denominator)
+            continue
+        value, unit, denominator = spec
+        yield Quantity(value, unit, context, denominator)
 
 
 def unsupported_quantities(generated: list[str], evidence: list[str]) -> list[str]:

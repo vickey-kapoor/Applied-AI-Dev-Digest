@@ -1,4 +1,5 @@
 """Independent Phase A cases. The three v1 evaluation files stay frozen."""
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from unittest.mock import Mock, patch
@@ -153,6 +154,7 @@ def test_partial_subrequests_do_not_produce_healthy_empty(monkeypatch):
     assert fetcher.fetch_all() == []
     assert fetcher.get_last_fetch_health()["partial_outage"]
 
+
 @pytest.mark.parametrize("method", ["direct", "reader_proxy"])
 def test_extraction_preserves_method(method):
     from src.article_fetcher import attach_article_text
@@ -163,22 +165,32 @@ def test_extraction_preserves_method(method):
     assert item["used_reader_proxy"] == (method == "reader_proxy")
 
 
-def test_malformed_summary_preserves_retry(env_vars):
+@pytest.mark.parametrize("payload", [
+    {}, {"what_shipped": "Release"}, {"release_type": "wrong"}, {"availability": 42}, {"extra": "field"}, [],
+])
+def test_malformed_summary_preserves_retry(env_vars, payload):
     import main
 
-    item = {"title": "Inference", "article_text": "example", "url": "https://lab.example/article"}
+    from src.news_summarizer import SUMMARY_FIELDS
+
+    if payload and "what_shipped" not in payload:
+        payload = {**dict.fromkeys(SUMMARY_FIELDS, "example"), "release_type": "api", **payload}
+    item = {"title": "Inference", "url": "https://lab.example/article",
+            "article_text": "The service now offers a documented API for inference requests."}
     with patch("main.fetch_all", return_value=[item]), \
             patch("main.get_sent_top_paper_ids", return_value=set()), \
             patch("main.get_last_fetch_health", return_value={}), \
             patch("main.rank_news_ranked", return_value=[item]), \
-            patch("main.summarize_release", return_value={
-                "grounding_passed": False, "grounding_status": "invalid_summary_payload",
-            }), patch("main.export_digest") as export, patch("main.send_telegram_message") as send:
+            patch("src.news_summarizer._call_openai", return_value=json.dumps(payload)) as model, \
+            patch("main.export_digest") as export, patch("main.send_telegram_message") as send:
         with pytest.raises(SystemExit) as error:
             main.main()
+        model.assert_called_once()
         assert error.value.code == 1
+        assert export.call_args.kwargs["failure_reason"] == "invalid_summary_payload"
         assert export.call_args.kwargs["delivery_status"] == "failed"
         send.assert_not_called()
+
 
 def test_no_telegram_redirect_replay():
     response = Mock(status_code=307)
@@ -187,3 +199,19 @@ def test_no_telegram_redirect_replay():
         with pytest.raises(telegram_sender.AmbiguousDeliveryError):
             telegram_sender.send_telegram_message("fake", "fake", "test")
         assert post.call_args.kwargs["allow_redirects"] is False
+
+
+@pytest.mark.parametrize("source,valid,swapped", [
+    ("The model supports 128K input tokens with 8K output tokens.",
+     "8K output tokens", "128K output tokens"),
+    ("128K input tokens plus 8K output tokens", "128K input tokens", "8K input tokens"),
+    ("128K input tokens (8K output tokens)", "8K output tokens", "128K output tokens"),
+    ("$1 per million input tokens with $5 per million output tokens",
+     "$1 per 1M input tokens", "$1 per 1M output tokens"),
+    ("Input costs $1 per million tokens with output priced at $3 per million tokens",
+     "Output costs $3 per million tokens", "Input costs $3 per million tokens"),
+    ("$1 for input vs $5 for output", "$1 for input", "$5 for input"),
+])
+def test_quantity_local_context(source, valid, swapped):
+    assert verify_summary_grounding({"text": valid}, {"article_text": source}) == (True, [])
+    assert not verify_summary_grounding({"text": swapped}, {"article_text": source})[0]

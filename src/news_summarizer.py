@@ -19,6 +19,7 @@ from src.constants import (
 from src.grounding import (
     canonicalize_url,
     has_groundable_content,
+    validate_summary_payload,
     verify_summary_grounding,
 )
 from src.logger import get_logger
@@ -227,18 +228,18 @@ Return JSON (no markdown fences):
         content = content.strip()
 
         parsed = json.loads(content)
-        if not isinstance(parsed, dict):
+        # JSON mode can return a valid object that violates the brief schema.
+        # Keep this retryable, separate from a well-formed but unsupported claim.
+        valid, errors = validate_summary_payload(
+            parsed, SUMMARY_FIELDS, enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        if not valid or parsed.keys() != SUMMARY_SCHEMA["properties"].keys():
             base_result["grounding_passed"] = False
             base_result["grounding_status"] = "invalid_summary_payload"
-            base_result["grounding_violations"] = ["non_dict_payload"]
+            base_result["grounding_violations"] = errors or ["unexpected_fields"]
             return base_result
 
-        passed, violations = verify_summary_grounding(
-            parsed,
-            base_result,
-            required_fields=SUMMARY_FIELDS,
-            enum_constraints={"release_type": RELEASE_TYPES},
-        )
+        passed, violations = verify_summary_grounding(parsed, base_result)
         if not passed:
             logger.warning(
                 "Summary failed deterministic grounding for '%s': %s",

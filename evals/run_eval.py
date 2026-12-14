@@ -231,7 +231,11 @@ def evaluate_adversarial_suite(path: Path) -> dict[str, Any]:
         # Validate legacy single-pick malformed shapes are rejected by strict _parse_verdict
         # and explicit abstention shape {"keep": [], "reject": [...], "abstain": true} is preserved
         if case.get("expected_abstain"):
-            verdict = _parse_verdict('{"keep": [], "reject": [{"index": 1, "why": "low"}], "abstain": true}', 2)
+            verdict = _parse_verdict(
+                '{"keep": [], "reject": [{"index": 1, "why": "low"}, {"index": 2, "why": "low"}], '
+                '"abstain": true, "reason": "No candidate cleared quality bar"}',
+                2,
+            )
             matched = verdict is not None and verdict[0] == []
         else:
             verdict = _parse_verdict(raw, 2)

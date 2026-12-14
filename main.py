@@ -6,10 +6,18 @@ import sys
 from dotenv import load_dotenv
 
 from src.constants import DIGEST_MAX_RESULTS
-from src.digest_claim import mark_ambiguous_today, mark_delivered_today
+from src.digest_claim import (
+    ClaimAcquisitionError,
+    acquire_sending_claim,
+    default_owner,
+    mark_ambiguous_today,
+    mark_delivered_today,
+    release_pre_delivery_claim,
+)
 from src.logger import get_logger
+from src.schedule_guard import now_local
 from src.topic_config import get_active_keywords
-from src.fetcher import fetch_all
+from src.fetcher import AllSourcesFailedError, fetch_all, get_last_fetch_health
 from src.news_ranker import (
     get_last_ranking_outcome,
     rank_news_ranked,
@@ -23,12 +31,51 @@ from src.telegram_sender import (
     format_digest_message,
     send_telegram_message,
 )
-from src.json_exporter import export_digest, get_sent_top_paper_ids, _paper_id_for_item
+from src.json_exporter import (
+    _paper_id_for_item,
+    export_digest,
+    get_sent_top_paper_ids,
+    has_delivered_or_ambiguous_on_date,
+)
 
 logger = get_logger(__name__)
 
 # Maximum ranked candidates attempted for grounded summarization before abstaining
 MAX_GROUNDING_ATTEMPTS = 2
+
+
+def _emit_failure_diagnostics(
+    *,
+    delivery_status: str,
+    failure_reason: str,
+    fetch_health: dict | None = None,
+    claim_status: str = "",
+) -> None:
+    """Emit structured, secret-free failure diagnostics to logs and GITHUB_STEP_SUMMARY."""
+    failed_sources = (fetch_health or {}).get("failed_sources") or {}
+    summary_line = (
+        f"delivery_status={delivery_status} "
+        f"failure_reason={failure_reason} "
+        f"claim_status={claim_status or 'n/a'} "
+        f"failed_sources={','.join(sorted(failed_sources)) or 'none'}"
+    )
+    logger.error("PIPELINE_DIAGNOSTIC | %s", summary_line)
+    if os.getenv("GITHUB_ACTIONS", "").lower() == "true":
+        print(f"::error::{summary_line}", flush=True)
+
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        try:
+            with open(summary_path, "a", encoding="utf-8") as fh:
+                fh.write("\n### Applied AI Dev Digest Failure Diagnostics\n")
+                fh.write(f"- **Delivery status:** `{delivery_status}`\n")
+                fh.write(f"- **Failure reason:** `{failure_reason}`\n")
+                if claim_status:
+                    fh.write(f"- **Claim state:** `{claim_status}`\n")
+                if failed_sources:
+                    fh.write(f"- **Failed sources:** `{', '.join(sorted(failed_sources))}`\n")
+        except OSError as exc:
+            logger.warning("Could not write GITHUB_STEP_SUMMARY: %s", exc)
 
 
 def main():
@@ -51,25 +98,47 @@ def main():
         logger.error("Missing required environment variables: %s", ", ".join(missing))
         sys.exit(1)
 
+    workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
+    claim_owner = default_owner()
+    today_local = now_local().date().isoformat()
+
+    # Enforce max one topic per day even on direct/manual execution without workflow guard
+    if has_delivered_or_ambiguous_on_date(today_local):
+        logger.info(
+            "Digest already delivered or quarantined as ambiguous on %s — refusing duplicate run",
+            today_local,
+        )
+        sys.exit(0)
+
     active_keywords = get_active_keywords()
     logger.info("Active topic keywords: %d", len(active_keywords))
 
     logger.info("Fetching AI lab development items...")
     items = []
     fetch_error: str | None = None
+    fetch_health: dict | None = None
     try:
         items = fetch_all(max_results=DIGEST_MAX_RESULTS, filter_keywords=active_keywords)
+        fetch_health = get_last_fetch_health()
         logger.info("Found %d items from all sources", len(items))
+    except AllSourcesFailedError as e:
+        fetch_health = e.health
+        fetch_error = f"fetch_failed:AllSourcesFailedError"
+        logger.error("Operational outage — all sources failed: %s", e)
     except Exception as e:
+        fetch_health = get_last_fetch_health()
         fetch_error = f"fetch_failed:{type(e).__name__}"
         logger.error("Operational error fetching items (%s): %s", type(e).__name__, e)
-
-    workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
 
     # Distinguish operational fetch failure from legitimate empty-source quiet day
     if not items:
         if fetch_error:
-            logger.error("Pipeline failed operationally during fetch (%s) — failing run for retry", fetch_error)
+            _emit_failure_diagnostics(
+                delivery_status="failed",
+                failure_reason=fetch_error,
+                fetch_health=fetch_health,
+                claim_status="not_acquired",
+            )
             try:
                 export_digest(
                     top_paper_id=None,
@@ -135,7 +204,6 @@ def main():
                     logger.info("Ranker intentionally abstained on %d candidates — abstaining silently", len(new_items))
                     skip_reason = "nothing today met the engineering bar"
         except Exception as e:
-            # Fail closed: NEVER fall back to arbitrary first-item date order on ranker error.
             operational_failure = f"ranking_failed:{type(e).__name__}"
             logger.error("Error ranking items (%s) — failing closed and failing run for retry", type(e).__name__)
             ranked_candidates = []
@@ -190,10 +258,11 @@ def main():
                 skip_reason = "grounding_verification_failed"
                 logger.info("All attempted candidates failed grounding — abstaining silently")
 
-    # Send single-topic Telegram message ONLY when grounding_passed is explicitly True
+    # Send single-topic Telegram message ONLY when grounding_passed is True AND durable claim acquired
     telegram_sent = False
     delivery_status = "failed" if operational_failure else "skipped"
     send_error: Exception | None = None
+    claim_status_diag = "not_acquired"
 
     if top_item is not None:
         if top_item.get("grounding_passed") is not True:
@@ -202,36 +271,74 @@ def main():
             top_paper_id = None
             skip_reason = "grounding_not_verified"
         else:
-            logger.info("Sending single-topic Telegram message...")
+            # Acquire durable atomic `sending` claim RIGHT BEFORE Telegram transmission.
+            # Never permit delivery if acquiring the claim fails or another run owns today's lock.
             try:
-                message = format_digest_message(top_item)
-                send_telegram_message(telegram_token, telegram_chat_id, message)
-                telegram_sent = True
-                delivery_status = "delivered"
-                try:
-                    mark_delivered_today(top_paper_id or "")
-                except Exception as exc:
-                    logger.warning("Could not update KV claim status to delivered: %s", exc)
-            except AmbiguousDeliveryError as e:
-                send_error = e
-                delivery_status = "ambiguous_delivery"
-                logger.error("Ambiguous Telegram delivery outcome — locking claim: %s", e)
-                try:
-                    mark_ambiguous_today(str(e))
-                except Exception as exc:
-                    logger.error("Could not mark KV claim ambiguous: %s", exc)
-            except PreDeliveryError as e:
-                send_error = e
+                claimed, claim_owner = acquire_sending_claim(owner=claim_owner)
+            except ClaimAcquisitionError as e:
+                operational_failure = f"claim_acquisition_failed:{type(e).__name__}"
                 delivery_status = "failed"
-                logger.error("Definitive pre-delivery Telegram failure (safe to retry): %s", e)
-            except Exception as e:
-                send_error = e
-                delivery_status = "ambiguous_delivery"
-                logger.error("Unexpected error during Telegram delivery — keeping claim locked: %s", e)
+                claim_status_diag = "acquisition_failed"
+                logger.error("Refusing delivery — durable claim acquisition failed: %s", e)
+                claimed = False
+            else:
+                if not claimed:
+                    logger.warning("Today's delivery claim is already held — refusing duplicate send")
+                    top_item = None
+                    top_paper_id = None
+                    skip_reason = "already_claimed_today"
+                    delivery_status = "skipped"
+                    claim_status_diag = "held_by_other"
+
+            if claimed and top_item is not None:
+                claim_status_diag = "sending"
+                logger.info("Sending single-topic Telegram message...")
                 try:
-                    mark_ambiguous_today(str(e))
-                except Exception as exc:
-                    logger.error("Could not mark KV claim ambiguous: %s", exc)
+                    message = format_digest_message(top_item)
+                    send_telegram_message(telegram_token, telegram_chat_id, message)
+                    telegram_sent = True
+                    delivery_status = "delivered"
+                    claim_status_diag = "delivered"
+                    try:
+                        mark_delivered_today(top_paper_id or "", owner=claim_owner)
+                    except Exception as exc:
+                        # Claim remains locked in `sending` in Redis — never released.
+                        logger.warning("Could not transition KV claim to delivered: %s", exc)
+                except PreDeliveryError as e:
+                    send_error = e
+                    delivery_status = "failed"
+                    logger.error("Definitive pre-delivery Telegram failure (non-delivery proven): %s", e)
+                    released = False
+                    try:
+                        released = release_pre_delivery_claim(str(e), owner=claim_owner)
+                    except Exception as exc:
+                        logger.error("Could not release pre-delivery claim: %s", exc)
+                    claim_status_diag = "released_pre_delivery" if released else "locked_release_failed"
+                except AmbiguousDeliveryError as e:
+                    send_error = e
+                    delivery_status = "ambiguous_delivery"
+                    claim_status_diag = "ambiguous_delivery_locked"
+                    logger.error("Ambiguous Telegram delivery outcome — keeping claim locked: %s", e)
+                    try:
+                        mark_ambiguous_today(str(e), owner=claim_owner)
+                    except Exception as exc:
+                        # Claim is ALREADY locked in `sending` in Redis and cannot be released.
+                        logger.error(
+                            "Could not persist ambiguous_delivery status (%s) — claim stays locked in sending",
+                            exc,
+                        )
+                except Exception as e:
+                    send_error = e
+                    delivery_status = "ambiguous_delivery"
+                    claim_status_diag = "ambiguous_delivery_locked"
+                    logger.error("Unexpected error during Telegram delivery — keeping claim locked: %s", e)
+                    try:
+                        mark_ambiguous_today(str(e), owner=claim_owner)
+                    except Exception as exc:
+                        logger.error(
+                            "Could not persist ambiguous_delivery status (%s) — claim stays locked in sending",
+                            exc,
+                        )
 
     logger.info("Exporting digest record to JSON...")
     try:
@@ -249,18 +356,28 @@ def main():
         logger.warning("Could not export digest to JSON: %s", e)
 
     if operational_failure is not None:
-        logger.error("Operational pipeline failure (%s) — exiting non-zero for retry", operational_failure)
+        _emit_failure_diagnostics(
+            delivery_status=delivery_status,
+            failure_reason=operational_failure,
+            fetch_health=fetch_health,
+            claim_status=claim_status_diag,
+        )
         sys.exit(1)
 
     if top_item is not None and not telegram_sent:
-        if isinstance(send_error, PreDeliveryError):
-            logger.error("Pre-delivery failure — failing run so workflow can release claim and retry")
-        else:
-            logger.error("Ambiguous delivery failure — failing run with claim locked (no auto-retry)")
+        _emit_failure_diagnostics(
+            delivery_status=delivery_status,
+            failure_reason=str(send_error) if send_error else "telegram_send_failed",
+            fetch_health=fetch_health,
+            claim_status=claim_status_diag,
+        )
         sys.exit(1)
 
     if top_item is None:
-        logger.info("Quiet/abstained day recorded internally (%s); zero Telegram message sent", skip_reason or "no topic")
+        logger.info(
+            "Quiet/abstained day recorded internally (%s); zero Telegram message sent",
+            skip_reason or "no topic",
+        )
 
 
 if __name__ == "__main__":

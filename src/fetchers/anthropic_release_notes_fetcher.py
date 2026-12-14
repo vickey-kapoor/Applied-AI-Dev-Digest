@@ -46,6 +46,7 @@ from src.constants import (
     REQUEST_TIMEOUT,
     USER_AGENT,
 )
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
@@ -307,9 +308,12 @@ def fetch_anthropic_release_notes(
     """Return recent Anthropic platform release notes, newest first."""
     try:
         markup, base_url = _get_release_notes()
-    except Exception:
+    except Exception as exc:
         logger.warning("Could not fetch the Anthropic release notes")
+        record_source_health("Anthropic Release Notes", attempted=1, succeeded=0, failed=1, error=str(exc))
         return []
+
+    record_source_health("Anthropic Release Notes", attempted=1, succeeded=1, failed=0)
 
     items = parse_release_notes(markup, base_url)
     if not items:

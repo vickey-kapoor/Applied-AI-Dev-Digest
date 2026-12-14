@@ -12,6 +12,7 @@ from src.constants import (
     REQUEST_TIMEOUT,
     USER_AGENT,
 )
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 
 logger = get_logger(__name__)
@@ -66,13 +67,17 @@ def fetch_hackernews_stories(filter_keywords: list[str] | None = None) -> list[d
     """
     if not filter_keywords:
         logger.info("No active topic keywords — skipping Hacker News")
+        record_source_health("Hacker News", attempted=0, succeeded=0, failed=0)
         return []
 
     try:
         story_ids = _fetch_json(f"{HN_API_BASE}/topstories.json")
-    except Exception:
+    except Exception as exc:
         logger.error("Could not fetch HN top stories")
+        record_source_health("Hacker News", attempted=1, succeeded=0, failed=1, error=str(exc))
         return []
+
+    record_source_health("Hacker News", attempted=1, succeeded=1, failed=0)
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     matches = []

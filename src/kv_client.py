@@ -65,19 +65,74 @@ def _kv_request(method, path, body=None):
         return json.loads(resp.read().decode())
 
 
+_LUA_COMPARE_AND_SET = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
+else
+  return nil
+end
+"""
+
+_LUA_COMPARE_AND_DELETE = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+else
+  return 0
+end
+"""
+
+
 @retry_with_backoff(exceptions=(URLError, OSError))
-def kv_get(key):
-    """Fetch and JSON-decode a key from KV (Redis GET), or return None if absent."""
+def kv_get_raw(key) -> str | None:
+    """Fetch the exact raw string stored at `key` (Redis GET), or None if absent."""
     result = _kv_request("POST", "/", ["GET", key])
     raw = result.get("result")
     if raw is None:
         return None
     if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return raw
-    return raw
+        return raw
+    return json.dumps(raw)
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
+def kv_get(key):
+    """Fetch and JSON-decode a key from KV (Redis GET), or return None if absent."""
+    raw = kv_get_raw(key)
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
+def kv_eval(script: str, keys: list[str], args: list[str]):
+    """Execute a Redis Lua script atomically via REST EVAL."""
+    command = ["EVAL", script, str(len(keys)), *keys, *args]
+    result = _kv_request("POST", "/", command)
+    return result.get("result")
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
+def kv_compare_and_set(key: str, expected_raw: str, value, ttl_seconds: int) -> bool:
+    """Atomically replace `key` with JSON-encoded `value` (and TTL) ONLY if current raw value matches."""
+    if ttl_seconds < 1:
+        raise ValueError("ttl_seconds must be at least 1")
+    new_raw = json.dumps(value)
+    res = kv_eval(_LUA_COMPARE_AND_SET, [key], [expected_raw, new_raw, str(int(ttl_seconds))])
+    updated = res is not None
+    logger.info("KV CAS SET %s → %s", key, "updated" if updated else "conflict")
+    return updated
+
+
+@retry_with_backoff(exceptions=(URLError, OSError))
+def kv_compare_and_delete(key: str, expected_raw: str) -> bool:
+    """Atomically delete `key` ONLY if current raw value matches `expected_raw`."""
+    res = kv_eval(_LUA_COMPARE_AND_DELETE, [key], [expected_raw])
+    deleted = res == 1
+    logger.info("KV CAS DEL %s → %s", key, "deleted" if deleted else "conflict")
+    return deleted
 
 
 @retry_with_backoff(exceptions=(URLError, OSError))

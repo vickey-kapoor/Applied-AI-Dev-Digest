@@ -254,6 +254,20 @@ def _parse_verdict(
             seen_rejected.add(idx)
             rejected.append((idx, why))
 
+    # An empty keep list is a valid explicit abstention ONLY when every candidate was
+    # explicitly rejected OR explicit `abstain: true` with a non-empty `reason` was given.
+    # An incomplete verdict (e.g. `{"keep": [], "reject": []}` on 5 items) must fail closed
+    # as an operational/parse error rather than being mistaken for a quiet day.
+    if not kept and count > 0:
+        reason_str = parsed.get("reason")
+        explicit_abstain = (
+            abstain is True
+            and isinstance(reason_str, str)
+            and bool(reason_str.strip())
+        )
+        if len(seen_rejected) < count and not explicit_abstain:
+            return None
+
     return kept, notes, rejected
 
 

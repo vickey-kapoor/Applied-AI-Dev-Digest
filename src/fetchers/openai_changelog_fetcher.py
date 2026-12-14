@@ -51,6 +51,7 @@ from src.constants import (
     REQUEST_TIMEOUT,
     USER_AGENT,
 )
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
@@ -331,9 +332,12 @@ def fetch_openai_changelog(max_results: int = OPENAI_CHANGELOG_MAX_ITEMS) -> lis
     """Return recent OpenAI platform changelog entries, newest first."""
     try:
         markup, base_url = _get_changelog()
-    except Exception:
+    except Exception as exc:
         logger.warning("Could not fetch the OpenAI changelog")
+        record_source_health("OpenAI Changelog", attempted=1, succeeded=0, failed=1, error=str(exc))
         return []
+
+    record_source_health("OpenAI Changelog", attempted=1, succeeded=1, failed=0)
 
     items = parse_changelog(markup, base_url)
     if not items:

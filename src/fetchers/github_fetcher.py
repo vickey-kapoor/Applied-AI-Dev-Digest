@@ -7,9 +7,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from src.constants import GITHUB_REPOS, REQUEST_TIMEOUT, USER_AGENT
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 
 logger = get_logger(__name__)
+_LAST_RELEASE_FETCH_OK = True
 
 GITHUB_API_BASE = "https://api.github.com/repos"
 
@@ -27,12 +29,15 @@ PRERELEASE_TAG = re.compile(
 
 def _fetch_latest_release(repo: str, headers: dict) -> dict | None:
     """Fetch the latest release for a single repo. Returns None on failure or skip."""
+    global _LAST_RELEASE_FETCH_OK
+    _LAST_RELEASE_FETCH_OK = True
     url = f"{GITHUB_API_BASE}/{repo}/releases/latest"
     try:
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
             data = json.loads(resp.read())
     except Exception:
+        _LAST_RELEASE_FETCH_OK = False
         logger.warning("Could not fetch release for %s", repo)
         return None
 
@@ -113,12 +118,30 @@ def fetch_github_releases() -> list[dict]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
+    global _LAST_RELEASE_FETCH_OK
     releases = []
+    attempted = 0
+    succeeded = 0
+    failed = 0
     for repo in GITHUB_REPOS:
+        attempted += 1
+        _LAST_RELEASE_FETCH_OK = True
         result = _fetch_latest_release(repo, headers)
+        if _LAST_RELEASE_FETCH_OK:
+            succeeded += 1
+        else:
+            failed += 1
         if result:
             releases.append(result)
             logger.info("Found release: %s", result["title"])
+
+    record_source_health(
+        "GitHub",
+        attempted=attempted,
+        succeeded=succeeded,
+        failed=failed,
+        error="all_github_repos_failed" if attempted and succeeded == 0 else "",
+    )
 
     releases.sort(key=lambda x: x.get("published", ""), reverse=True)
     return releases

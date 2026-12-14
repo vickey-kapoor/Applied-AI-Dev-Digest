@@ -31,13 +31,29 @@ _TRACKING_PARAMS = frozenset({
 _URL_RE = re.compile(r"https?://[^\s\)\],;\"'<>`]+", re.IGNORECASE)
 _COMMAND_START_RE = re.compile(
     r"\b(?:(?:pip3?|uv\s+pip|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?)\s+"
-    r"(?:install|add|uninstall)|docker\s+pull|git\s+clone)\b",
+    r"(?:install|add|uninstall|run|exec)|"
+    r"docker\s+(?:pull|run|build|compose)|"
+    r"git\s+(?:clone|checkout|pull|fetch)|"
+    r"ollama\s+(?:run|pull|serve)|"
+    r"(?:vllm|sglang)\s+(?:serve|bench)|"
+    r"huggingface-cli\s+[a-z0-9_-]+|"
+    r"npx|pytest|uvicorn|curl|wget)\b",
+    re.IGNORECASE,
+)
+# Unquoted script/interpreter invocations (e.g. `python invented_script.py`, `python3 -m pkg`, `bash setup.sh`, `./run.sh`)
+# Deliberately requires a script filename, -m/-c flag, or ./ path so prose like "Python 3.11" is not matched.
+_SCRIPT_EXEC_RE = re.compile(
+    r"(?:"
+    r"\b(?:python3?|bash|sh|node)\s+(?:-[mc]\s+\S+|(?:\./|/)?[\w./-]+\.(?:py|sh|js|mjs|ts|cjs))\b|"
+    r"(?<![A-Za-z0-9_./])(\./[A-Za-z0-9_./-]+\.(?:sh|py|js|rb|pl|bin|out)|"
+    r"\./[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)"
+    r")",
     re.IGNORECASE,
 )
 _BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]{3,200})`")
 _SHELL_CHAIN_RE = re.compile(r"(?:&&|\|\||;|\|)")
 _SUSPICIOUS_BACKTICK_CLI_RE = re.compile(
-    r"(?:\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?)\b|"
+    r"(?:\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?|pytest|uvicorn|node|npx|ollama|vllm|sglang)\b|"
     r"(?:&&|\|\||;|\|))",
     re.IGNORECASE,
 )
@@ -85,6 +101,66 @@ _PROSE_NUM_WORD_RE = re.compile(
 _PROSE_MULTIPLIER_RE = re.compile(
     r"\b(twofold|threefold|fourfold|fivefold|sixfold|sevenfold|eightfold|ninefold|tenfold|"
     r"double|doubled|triple|tripled|quadruple|quadrupled)\b",
+    re.IGNORECASE,
+)
+
+# Benchmark names for unitless & percentage benchmark score extraction and binding
+_BENCHMARK_NAME_PAT = (
+    r"swe-bench(?:\s+(?:verified|lite|full))?|"
+    r"mmlu(?:-pro)?|"
+    r"gpqa(?:\s+diamond)?|"
+    r"humaneval\+?|"
+    r"mbpp\+?|"
+    r"gsm8k|"
+    r"math(?:-500)?|"
+    r"aime(?:\s+20\d{2})?|"
+    r"livecodebench|"
+    r"osworld|"
+    r"webarena|"
+    r"terminal-bench|"
+    r"tau-bench|"
+    r"gaia|"
+    r"bfcl|"
+    r"big-bench(?:\s+hard)?|"
+    r"bbh|"
+    r"arc(?:-agi(?:-2)?|-c|-e)|"
+    r"hellaswag|"
+    r"winogrande|"
+    r"truthfulqa|"
+    r"ifeval|"
+    r"mt-bench|"
+    r"arena-hard|"
+    r"chatbot\s+arena|"
+    r"lmarena|"
+    r"beir|"
+    r"mteb|"
+    r"bleu|"
+    r"rouge(?:-[12l])?|"
+    r"ndcg(?:@\d+)?|"
+    r"pass@\d+|"
+    r"f1(?:\s+score)?|"
+    r"elo|"
+    r"perplexity|"
+    r"wer|"
+    r"cer|"
+    r"fid|"
+    r"auroc"
+)
+_BENCHMARK_NAME_RE = re.compile(rf"\b({_BENCHMARK_NAME_PAT})\b", re.IGNORECASE)
+_SCORE_BEFORE_BENCH_RE = re.compile(
+    rf"\b(?:scores?|scored|scoring|achiev\w*|reach\w*|hit\w*|obtains?|gets?|got|of|at)?\s*"
+    rf"(\d+(?:\.\d+)?)\s*(?:%|percent\b|points?\b|pts?\b)?\s+"
+    rf"(?:on|in|for|across)\s+(?:the\s+)?({_BENCHMARK_NAME_PAT})\b",
+    re.IGNORECASE,
+)
+_BENCH_BEFORE_SCORE_RE = re.compile(
+    rf"\b({_BENCHMARK_NAME_PAT})\b(?:\s+(?:score|benchmark|eval(?:uation)?|result|rating|accuracy))?"
+    rf"(?:\s*(?:[:=]|—|-)\s*|\s+(?:of|at|is|was|reached|achieved|scored|scores|hits?|to)\s+|\s+)"
+    rf"(\d+(?:\.\d+)?)(?:\s*(?:%|percent\b|points?\b|pts?\b))?",
+    re.IGNORECASE,
+)
+_GENERIC_SCORE_PHRASE_RE = re.compile(
+    r"\b(?:scores?|scored|scoring|score\s+of|rating\s+of|elo\s+of)\s+(\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
 
@@ -251,7 +327,34 @@ def _extract_commands(text: str) -> list[str]:
         if snippet and _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
             commands.append(snippet)
 
-    # 2. Extract inline/unquoted commands preserving [extras], flags, versions, and shell chains
+    # 2. Extract unquoted script/interpreter executions (e.g. `python invented_script.py`, `bash setup.sh`, `./run.sh`)
+    for smatch in _SCRIPT_EXEC_RE.finditer(text):
+        prefix = " ".join(smatch.group(0).strip().split())
+        rest = text[smatch.end():]
+        line_segment = re.split(r"[\r\n`\"'()]", rest, maxsplit=1)[0]
+        if _SHELL_CHAIN_RE.search(line_segment):
+            chained = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}".strip()
+            commands.append(chained)
+            continue
+        extra_args: list[str] = []
+        for raw_tok in line_segment.split():
+            ended_sentence = raw_tok.endswith((".", ",", ":"))
+            tok = raw_tok.rstrip(".,:?)")
+            if not tok:
+                break
+            prev_is_flag = bool(extra_args and extra_args[-1].startswith("-"))
+            if tok.lower() in _PROSE_TERMINATORS and not prev_is_flag:
+                break
+            if tok.startswith("-") or prev_is_flag:
+                extra_args.append(tok)
+            else:
+                break
+            if ended_sentence:
+                break
+        full_script_cmd = f"{prefix} {' '.join(extra_args)}".strip()
+        commands.append(full_script_cmd)
+
+    # 3. Extract inline/unquoted CLI commands preserving [extras], flags, versions, and shell chains
     for match in _COMMAND_START_RE.finditer(text):
         prefix = " ".join(match.group(0).split())
         rest = text[match.end():]
@@ -335,6 +438,21 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
     for match in _PROSE_MULTIPLIER_RE.finditer(text_no_urls):
         claims.append(("prose_multiplier", match.group(1).lower()))
 
+    # Unitless & percentage benchmark scores (e.g. "scores 92.5 on MMLU", "MMLU: 92.5", "SWE-bench Verified 64.2")
+    for match in _SCORE_BEFORE_BENCH_RE.finditer(text_no_urls):
+        num = _normalize_number(match.group(1))
+        bench = " ".join(match.group(2).lower().split())
+        claims.append(("benchmark_score", f"{bench}:{num}"))
+
+    for match in _BENCH_BEFORE_SCORE_RE.finditer(text_no_urls):
+        bench = " ".join(match.group(1).lower().split())
+        num = _normalize_number(match.group(2))
+        claims.append(("benchmark_score", f"{bench}:{num}"))
+
+    for match in _GENERIC_SCORE_PHRASE_RE.finditer(text_no_urls):
+        num = _normalize_number(match.group(1))
+        claims.append(("score_value", num))
+
     return claims
 
 
@@ -372,6 +490,20 @@ def _quantitative_claim_supported(
             return True
     elif kind in ("prose_quant", "prose_multiplier"):
         return normalized_claim in evidence_norm
+    elif kind == "benchmark_score":
+        # Bind benchmark name and exact normalized numeric score to the SAME source sentence.
+        bench, _, num = normalized_claim.partition(":")
+        if not bench or not num:
+            return False
+        num_re = re.compile(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])")
+        bench_re = re.compile(rf"\b{re.escape(bench)}\b", re.IGNORECASE)
+        for sent in _split_sentences(evidence_norm):
+            if bench_re.search(sent) and num_re.search(sent):
+                return True
+        return False
+    elif kind == "score_value":
+        num_re = re.compile(rf"(?<![0-9.]){re.escape(normalized_claim)}(?![0-9.])")
+        return bool(num_re.search(evidence_norm))
 
     return False
 

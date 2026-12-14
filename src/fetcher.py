@@ -19,6 +19,7 @@ from src.constants import (
     OPENAI_CHANGELOG_SOURCE,
     THREAD_POOL_WORKERS,
 )
+from src.fetchers._health import reset_source_health, snapshot_source_health
 from src.fetchers.anthropic_fetcher import fetch_anthropic_posts
 from src.fetchers.anthropic_release_notes_fetcher import fetch_anthropic_release_notes
 from src.fetchers.blog_fetcher import fetch_blog_posts
@@ -31,6 +32,34 @@ from src.logger import get_logger
 from src.topic_config import best_topic_id, get_active_topics
 
 logger = get_logger(__name__)
+
+# Structured health summary of the most recent fetch_all() call
+_LAST_FETCH_HEALTH: dict = {
+    "total_sources": 0,
+    "succeeded_sources": [],
+    "failed_sources": {},
+    "all_failed": False,
+    "partial_outage": False,
+    "items_raw": 0,
+}
+
+
+class AllSourcesFailedError(RuntimeError):
+    """Raised when every configured source collector fails operationally."""
+
+    def __init__(self, health: dict):
+        self.health = dict(health)
+        failed = ", ".join(sorted(health.get("failed_sources", {}).keys()))
+        super().__init__(f"All {health.get('total_sources', 0)} source collectors failed: {failed}")
+
+
+def get_last_fetch_health() -> dict:
+    """Return structured source health diagnostics from the most recent fetch_all() run."""
+    return {
+        **_LAST_FETCH_HEALTH,
+        "succeeded_sources": list(_LAST_FETCH_HEALTH.get("succeeded_sources", [])),
+        "failed_sources": dict(_LAST_FETCH_HEALTH.get("failed_sources", {})),
+    }
 
 # Blog candidates pulled before ranking — kept above DIGEST_MAX_RESULTS so a
 # dozen lab feeds each get a real shot at the daily pick.
@@ -403,6 +432,9 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
     Returns:
         Combined, deduplicated, keyword-filtered, and sorted list of items
     """
+    global _LAST_FETCH_HEALTH
+    reset_source_health()
+
     fetchers = [
         ("Blogs", lambda: fetch_blog_posts(max_results=BLOG_MAX_RESULTS, max_age_hours=DIGEST_MAX_AGE_HOURS)),
         ("GitHub", fetch_github_releases),
@@ -414,6 +446,8 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
     ]
 
     all_items: list[dict] = []
+    succeeded_sources: list[str] = []
+    failed_sources: dict[str, str] = {}
 
     with ThreadPoolExecutor(max_workers=THREAD_POOL_WORKERS) as executor:
         future_to_source = {
@@ -427,8 +461,42 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
                 results = future.result()
                 logger.info("Fetched %d items from %s", len(results), source)
                 all_items.extend(results)
-            except Exception:
-                logger.error("Failed to fetch from %s", source)
+            except Exception as exc:
+                failed_sources[source] = f"{type(exc).__name__}: {exc}"
+                logger.error("Failed to fetch from %s: %s", source, exc)
+
+    # Reconcile internal collector health (catches fetchers that swallowed all HTTP/feed errors)
+    per_source_health = snapshot_source_health()
+    for name, _ in fetchers:
+        if name in failed_sources:
+            continue
+        info = per_source_health.get(name)
+        if info and info.get("attempted", 0) > 0 and info.get("succeeded", 0) == 0:
+            failed_sources[name] = info.get("error") or "all_requests_failed"
+            logger.error("Collector %s failed all %d request(s)", name, info["attempted"])
+        else:
+            succeeded_sources.append(name)
+
+    all_failed = len(failed_sources) == len(fetchers)
+    partial_outage = bool(failed_sources) and not all_failed
+    _LAST_FETCH_HEALTH = {
+        "total_sources": len(fetchers),
+        "succeeded_sources": sorted(succeeded_sources),
+        "failed_sources": dict(failed_sources),
+        "all_failed": all_failed,
+        "partial_outage": partial_outage,
+        "items_raw": len(all_items),
+    }
+
+    if all_failed:
+        raise AllSourcesFailedError(_LAST_FETCH_HEALTH)
+    if partial_outage:
+        logger.warning(
+            "Partial source outage: %d/%d collectors failed (%s)",
+            len(failed_sources),
+            len(fetchers),
+            ", ".join(sorted(failed_sources)),
+        )
 
     # Drop anything too old to be "today's" development. Applied centrally so
     # every source gets the same treatment, not just the blogs that lack a

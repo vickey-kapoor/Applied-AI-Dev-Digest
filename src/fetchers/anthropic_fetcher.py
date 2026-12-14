@@ -37,6 +37,7 @@ from src.constants import (
     REQUEST_TIMEOUT,
     USER_AGENT,
 )
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
@@ -194,11 +195,25 @@ def fetch_anthropic_posts(max_items: int = ANTHROPIC_MAX_ITEMS) -> list[dict]:
         engineering post should not cost the news post too.
     """
     items: list[dict] = []
+    attempted = 0
+    succeeded = 0
+    failed = 0
 
     for url, (source, prefix) in ANTHROPIC_LISTINGS.items():
+        attempted += 1
         try:
             items.extend(_fetch_listing(url, source, prefix, max_items))
+            succeeded += 1
         except Exception:
+            failed += 1
             logger.error("Failed to fetch the %s listing from %s", source, url)
+
+    record_source_health(
+        "Anthropic",
+        attempted=attempted,
+        succeeded=succeeded,
+        failed=failed,
+        error="all_anthropic_listings_failed" if attempted and succeeded == 0 else "",
+    )
 
     return items

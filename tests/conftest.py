@@ -7,6 +7,17 @@ from unittest.mock import Mock, patch
 
 
 @pytest.fixture(autouse=True)
+def isolated_same_day_digest_check():
+    """Keep tests hermetic from whatever live date sits in data/digests.json.
+
+    Tests exercising the same-day duplicate guard patch
+    `main.has_delivered_or_ambiguous_on_date` explicitly inside the test.
+    """
+    with patch("main.has_delivered_or_ambiguous_on_date", return_value=False):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def no_outbound_article_fetches():
     """Keep the suite hermetic now that ranking opens every candidate's link.
 

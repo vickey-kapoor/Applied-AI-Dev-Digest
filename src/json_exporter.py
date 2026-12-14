@@ -126,6 +126,18 @@ def get_sent_top_paper_ids() -> set[str]:
     }
 
 
+def has_delivered_or_ambiguous_on_date(date_iso: str) -> bool:
+    """Return True if `date_iso` already recorded a delivered or ambiguous Telegram attempt."""
+    data = load_json("digests.json")
+    for entry in data.get("digests", []):
+        if entry.get("date") == date_iso:
+            if entry.get("telegram_sent") is True:
+                return True
+            if entry.get("delivery_status") in ("delivered", "ambiguous_delivery"):
+                return True
+    return False
+
+
 def export_digest(
     top_paper_id: str,
     papers_fetched: int,

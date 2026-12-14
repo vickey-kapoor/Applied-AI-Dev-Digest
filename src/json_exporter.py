@@ -14,8 +14,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+# Keep a reference to the real datetime class for fromisoformat() when tests freeze `datetime.now`.
+_REAL_DATETIME = datetime
+
 from src.constants import DIGEST_CAP_DAYS
 from src.logger import get_logger
+from src.schedule_guard import DIGEST_TIMEZONE
 
 logger = get_logger(__name__)
 
@@ -126,11 +130,40 @@ def get_sent_top_paper_ids() -> set[str]:
     }
 
 
+def _local_date_for_dt(dt: datetime) -> str:
+    """Convert a datetime (aware, or naive treated as UTC) to America/Chicago ISO date."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(DIGEST_TIMEZONE).date().isoformat()
+
+
+def _entry_local_date(entry: dict) -> str:
+    """Resolve the America/Chicago local delivery date of a digest record.
+
+    Preserves compatibility with legacy UTC-dated records by deriving the local
+    date from ``run_at`` when ``local_date`` is absent.
+    """
+    local_date = entry.get("local_date")
+    if isinstance(local_date, str) and local_date.strip():
+        return local_date.strip()
+
+    run_at = entry.get("run_at")
+    if isinstance(run_at, str) and run_at.strip():
+        try:
+            parsed = _REAL_DATETIME.fromisoformat(run_at.strip().replace("Z", "+00:00"))
+            return _local_date_for_dt(parsed)
+        except (ValueError, TypeError):
+            pass
+
+    return (entry.get("date") or "").strip()
+
+
 def has_delivered_or_ambiguous_on_date(date_iso: str) -> bool:
-    """Return True if `date_iso` already recorded a delivered or ambiguous Telegram attempt."""
+    """Return True if `date_iso` (America/Chicago local date) already recorded a
+    delivered or ambiguous Telegram attempt, correctly interpreting legacy UTC records."""
     data = load_json("digests.json")
     for entry in data.get("digests", []):
-        if entry.get("date") == date_iso:
+        if _entry_local_date(entry) == date_iso:
             if entry.get("telegram_sent") is True:
                 return True
             if entry.get("delivery_status") in ("delivered", "ambiguous_delivery"):
@@ -148,29 +181,28 @@ def export_digest(
     failure_reason: str | None = None,
 ):
     """
-    Export digest entry to digests.json.
+    Export digest entry to digests.json keyed by consistent America/Chicago local date.
 
-    Args:
-        top_paper_id: ID of the top-ranked paper
-        papers_fetched: Number of papers fetched
-        telegram_sent: Whether Telegram message was sent
-        workflow_run_id: GitHub Actions run ID (optional)
-        delivery_status: Optional explicit outcome (delivered, skipped, failed, ambiguous_delivery)
-        abstention_reason: Optional internal reason recorded when abstaining silently
-        failure_reason: Optional internal reason recorded on operational failure
+    Preserves UTC ``run_at`` for exact audit chronology while using ``DIGEST_TIMEZONE``
+    for ``date`` and ``local_date`` so scheduler, Redis claims, ledger, and same-day
+    duplicate checks agree across UTC midnight crossings and DST transitions.
     """
     data = load_json("digests.json")
     if "digests" not in data:
         data["digests"] = []
 
     now = datetime.now(timezone.utc)
-    today = now.strftime("%Y-%m-%d")
-    run_at = now.isoformat().replace("+00:00", "Z")
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local_today = _local_date_for_dt(now)
+    run_at = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
-    # Check if digest for today already exists
+    # Match existing entry for the same local delivery day (including legacy UTC records)
     for digest in data["digests"]:
-        if digest.get("date") == today:
+        if _entry_local_date(digest) == local_today:
             previous_run_at = digest.get("run_at")
+            digest["date"] = local_today
+            digest["local_date"] = local_today
             digest["top_paper_id"] = top_paper_id
             digest["papers_fetched"] = papers_fetched
             digest["telegram_sent"] = telegram_sent
@@ -184,19 +216,20 @@ def export_digest(
             if previous_run_at:
                 digest["previous_run_at"] = previous_run_at
                 logger.warning(
-                    "Second run for %s (previous at %s) — scheduler drift crossed a date boundary",
-                    today,
+                    "Second run for local date %s (previous at %s)",
+                    local_today,
                     previous_run_at,
                 )
             if workflow_run_id:
                 digest["workflow_run_id"] = workflow_run_id
             save_json("digests.json", data)
-            logger.info("Updated digest for %s", today)
+            logger.info("Updated digest for %s", local_today)
             return
 
     # Create new entry
     digest = {
-        "date": today,
+        "date": local_today,
+        "local_date": local_today,
         "run_at": run_at,
         "top_paper_id": top_paper_id or "",
         "papers_fetched": papers_fetched,
@@ -217,4 +250,4 @@ def export_digest(
     data["digests"] = data["digests"][:DIGEST_CAP_DAYS]
 
     save_json("digests.json", data)
-    logger.info("Exported digest for %s", today)
+    logger.info("Exported digest for %s", local_today)

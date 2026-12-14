@@ -12,6 +12,7 @@ and fail closed whenever required evidence is missing or contradicted.
 from __future__ import annotations
 
 import re
+import shlex
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 # Tracking parameters stripped during URL canonicalization
@@ -44,7 +45,7 @@ _COMMAND_START_RE = re.compile(
 # Deliberately requires a script filename, -m/-c flag, or ./ path so prose like "Python 3.11" is not matched.
 _SCRIPT_EXEC_RE = re.compile(
     r"(?:"
-    r"\b(?:python3?|bash|sh|node)\s+(?:-[mc]\s+\S+|(?:\./|/)?[\w./-]+\.(?:py|sh|js|mjs|ts|cjs))\b|"
+    r"\b(?:python3?|bash|sh|node)\s+(?:-[mc]\s+(?:[\"'][^\"']+[\"']|\S+)|[\"']?(?:\./|/)?[\w./-]+\.(?:py|sh|js|mjs|ts|cjs)[\"']?)|"
     r"(?<![A-Za-z0-9_./])(\./[A-Za-z0-9_./-]+\.(?:sh|py|js|rb|pl|bin|out)|"
     r"\./[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)"
     r")",
@@ -314,8 +315,98 @@ def _extract_urls(text: str) -> list[str]:
     return urls
 
 
+def _tokenize_command_conservative(cmd: str) -> tuple[str, ...] | None:
+    """Parse a command string into canonical lowercase tokens via shlex, or None if unparseable."""
+    try:
+        tokens = shlex.split(cmd, posix=True)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    return tuple(t.lower() for t in tokens)
+
+
+def _scan_quoted_aware_args(line_segment: str, prefix: str) -> tuple[list[str], bool]:
+    """Conservatively scan CLI arguments preserving quoted tokens (e.g. `pip install "pkg"`).
+
+    Returns ``(tokens, unparseable)``. When ``unparseable`` is True (e.g. an unclosed
+    quote after a command prefix), callers fail closed by emitting the raw command text.
+    """
+    is_git_clone = prefix.lower() == "git clone"
+    s = line_segment.lstrip()
+    if not s:
+        return [], False
+
+    tokens: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        while i < n and s[i].isspace():
+            i += 1
+        if i >= n:
+            break
+
+        ch = s[i]
+        # Quoted argument token (e.g. "invented-package" or 'vllm>=0.20')
+        if ch in ('"', "'"):
+            quote = ch
+            j = i + 1
+            while j < n and s[j] != quote:
+                if s[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                j += 1
+            if j >= n:
+                # Unclosed quote -> fail closed as unparseable command-like text
+                return tokens, True
+            inner = s[i + 1 : j].strip()
+            i = j + 1
+            ended_sentence = i < n and s[i] in (".", ",", ":")
+            if inner:
+                tokens.append(inner)
+            if ended_sentence:
+                break
+            continue
+
+        # Unquoted token up to whitespace
+        j = i
+        while j < n and not s[j].isspace():
+            j += 1
+        raw_tok = s[i:j]
+        i = j
+
+        # If a quote starts mid-token (e.g. --extra="foo bar"), fail closed if unbalanced
+        if '"' in raw_tok or "'" in raw_tok:
+            try:
+                parsed_piece = shlex.split(raw_tok, posix=True)
+            except ValueError:
+                return tokens, True
+            if parsed_piece:
+                tokens.extend(parsed_piece)
+            continue
+
+        ended_sentence = raw_tok.endswith((".", ",", ":"))
+        tok = raw_tok.rstrip(".,:?)")
+        if not tok:
+            break
+        tok_lower = tok.lower()
+        prev_is_flag = bool(tokens and tokens[-1].startswith("-"))
+        if tok_lower in _PROSE_TERMINATORS and not prev_is_flag:
+            break
+        if re.match(r"^https?://", tok, re.IGNORECASE) and is_git_clone:
+            tokens.append(tok)
+        elif re.match(r"^[A-Za-z0-9_@./:=<>\-\+\[\],~^!]+$", tok):
+            tokens.append(tok)
+        else:
+            break
+        if ended_sentence and tokens:
+            break
+
+    return tokens, False
+
+
 def _extract_commands(text: str) -> list[str]:
-    """Extract complete package-install, extras, flags, chained, and backticked CLI commands."""
+    """Extract complete package-install, extras, flags, quoted, chained, script, and backticked CLI commands."""
     if not text:
         return []
 
@@ -327,66 +418,50 @@ def _extract_commands(text: str) -> list[str]:
         if snippet and _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
             commands.append(snippet)
 
-    # 2. Extract unquoted script/interpreter executions (e.g. `python invented_script.py`, `bash setup.sh`, `./run.sh`)
+    # 2. Extract unquoted & quoted-arg script/interpreter executions
     for smatch in _SCRIPT_EXEC_RE.finditer(text):
         prefix = " ".join(smatch.group(0).strip().split())
         rest = text[smatch.end():]
-        line_segment = re.split(r"[\r\n`\"'()]", rest, maxsplit=1)[0]
+        line_segment = re.split(r"[\r\n`()]", rest, maxsplit=1)[0]
         if _SHELL_CHAIN_RE.search(line_segment):
             chained = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}".strip()
             commands.append(chained)
             continue
-        extra_args: list[str] = []
-        for raw_tok in line_segment.split():
-            ended_sentence = raw_tok.endswith((".", ",", ":"))
-            tok = raw_tok.rstrip(".,:?)")
-            if not tok:
-                break
-            prev_is_flag = bool(extra_args and extra_args[-1].startswith("-"))
-            if tok.lower() in _PROSE_TERMINATORS and not prev_is_flag:
-                break
-            if tok.startswith("-") or prev_is_flag:
-                extra_args.append(tok)
-            else:
-                break
-            if ended_sentence:
-                break
-        full_script_cmd = f"{prefix} {' '.join(extra_args)}".strip()
-        commands.append(full_script_cmd)
+        extra_args, unparseable = _scan_quoted_aware_args(line_segment, prefix)
+        if unparseable:
+            commands.append(f"{prefix} {line_segment.strip()}".strip())
+        else:
+            # Keep only flag args following a script filename unless quoted
+            flag_args: list[str] = []
+            for tok in extra_args:
+                prev_flag = bool(flag_args and flag_args[-1].startswith("-"))
+                if tok.startswith("-") or prev_flag:
+                    flag_args.append(tok)
+                else:
+                    break
+            commands.append(f"{prefix} {' '.join(flag_args)}".strip())
 
-    # 3. Extract inline/unquoted CLI commands preserving [extras], flags, versions, and shell chains
+    # 3. Extract inline/unquoted & quoted-arg CLI commands preserving [extras], flags, versions, and chains
     for match in _COMMAND_START_RE.finditer(text):
         prefix = " ".join(match.group(0).split())
         rest = text[match.end():]
-        # Preserve brackets `[extra]` and shell chain operators (`&&`, `||`, `;`, `|`)
-        line_segment = re.split(r"[\r\n`\"'()]", rest, maxsplit=1)[0]
+        # If the command itself began right after an enclosing quote (e.g. "pip install vllm"),
+        # end the candidate segment at the matching closing quote.
+        enclosing_quote = text[match.start() - 1] if match.start() > 0 and text[match.start() - 1] in ('"', "'") else None
+        line_segment = re.split(r"[\r\n`()]", rest, maxsplit=1)[0]
+        if enclosing_quote and enclosing_quote in line_segment:
+            line_segment = line_segment.split(enclosing_quote, 1)[0]
 
         if _SHELL_CHAIN_RE.search(line_segment):
             chained_full = f"{prefix} {' '.join(line_segment.strip().rstrip('.,:').split())}"
             commands.append(chained_full)
             continue
 
-        arg_tokens: list[str] = []
-        for raw_tok in line_segment.split():
-            ended_sentence = raw_tok.endswith((".", ",", ":"))
-            tok = raw_tok.rstrip(".,:?)")
-            if not tok:
-                break
-            tok_lower = tok.lower()
-            prev_is_flag = bool(arg_tokens and arg_tokens[-1].startswith("-"))
-            is_git_clone = prefix.lower() == "git clone"
-            if tok_lower in _PROSE_TERMINATORS and not prev_is_flag:
-                break
-            if re.match(r"^https?://", tok, re.IGNORECASE) and is_git_clone:
-                arg_tokens.append(tok)
-            elif re.match(r"^[A-Za-z0-9_@./:=<>\-\+\[\],~^!]+$", tok):
-                arg_tokens.append(tok)
-            else:
-                break
-            if ended_sentence and arg_tokens:
-                break
-
-        if arg_tokens:
+        arg_tokens, unparseable = _scan_quoted_aware_args(line_segment, prefix)
+        if unparseable:
+            # Fail closed on command-like text that cannot be parsed completely
+            commands.append(f"{prefix} {' '.join(line_segment.strip().split())}".strip())
+        elif arg_tokens:
             commands.append(f"{prefix} {' '.join(arg_tokens)}")
 
     # Deduplicate preserving order
@@ -655,14 +730,21 @@ def verify_summary_grounding(
         if canon_found not in allowed_urls:
             violations.append(f"fabricated_url:{found_url}")
 
-    # 2. Verify all complete CLI/install/chained/extra commands with strict token boundaries
-    evidence_commands = {cmd.lower() for cmd in _extract_commands(evidence_text)}
+    # 2. Verify all complete CLI/install/quoted/chained/extra commands via canonical token tuples & strict boundaries
+    evidence_cmds_raw = _extract_commands(evidence_text)
+    evidence_commands = {cmd.lower() for cmd in evidence_cmds_raw}
+    evidence_cmd_tuples = {
+        toks for cmd in evidence_cmds_raw if (toks := _tokenize_command_conservative(cmd)) is not None
+    }
     for found_cmd in _extract_commands(combined_generated):
         cmd_lower = found_cmd.lower()
         if cmd_lower in evidence_commands:
             continue
-        # Fallback for exact token-bounded match in source text (never prefix-matching
-        # e.g. `pip install torch` inside `pip install torchao`).
+        found_tokens = _tokenize_command_conservative(found_cmd)
+        if found_tokens is not None and found_tokens in evidence_cmd_tuples:
+            continue
+        # Conservative fallback: exact token-bounded literal match in source text
+        # (never prefix-matching e.g. `pip install torch` inside `pip install torchao`).
         cmd_boundary_re = re.compile(
             rf"(?<![A-Za-z0-9_@./:=<>\-\+\[\],~^!]){re.escape(cmd_lower)}(?![A-Za-z0-9_@./:=<>\-\+\[\],~^!])"
         )

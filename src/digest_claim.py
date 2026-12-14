@@ -70,14 +70,20 @@ def default_owner() -> str:
 
 
 def is_claim_required() -> bool:
-    """Whether a durable Redis claim is mandatory before Telegram transmission."""
+    """Durable Redis claims are REQUIRED for every real production send (including direct runs).
+
+    Only explicit test/local opt-out ``ALLOW_UNCLAIMED_LOCAL_SEND=true`` (when KV is
+    not configured and not running in GitHub Actions) permits bypassing durable claims.
+    """
     if kv_configured():
-        return True
-    if os.getenv("REQUIRE_DURABLE_CLAIM", "").strip().lower() in ("1", "true", "yes"):
         return True
     if os.getenv("GITHUB_ACTIONS", "").strip().lower() == "true":
         return True
-    return False
+    if os.getenv("REQUIRE_DURABLE_CLAIM", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.getenv("ALLOW_UNCLAIMED_LOCAL_SEND", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    return True
 
 
 def _parse_claim_raw(raw: str | None) -> dict | None:

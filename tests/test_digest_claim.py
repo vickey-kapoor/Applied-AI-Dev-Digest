@@ -96,13 +96,14 @@ class TestClaimToday:
         with patch("src.digest_claim.kv_set_if_absent", return_value=False):
             assert digest_claim.claim_today(force=True) is False
 
-    def test_an_unconfigured_kv_does_not_block_a_local_run(self, monkeypatch):
+    def test_an_unconfigured_kv_fails_closed_by_default_even_locally(self, monkeypatch):
         monkeypatch.delenv("KV_REST_API_URL", raising=False)
         monkeypatch.delenv("KV_REST_API_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
         monkeypatch.delenv("REQUIRE_DURABLE_CLAIM", raising=False)
+        monkeypatch.delenv("ALLOW_UNCLAIMED_LOCAL_SEND", raising=False)
         with patch("src.digest_claim.kv_set_if_absent") as nx:
-            assert digest_claim.claim_today() is True
+            assert digest_claim.claim_today() is False
         assert not nx.called
 
 

@@ -487,3 +487,344 @@ class TestP1OperationalFailureClassification:
         diag_text = summary_file.read_text(encoding="utf-8")
         assert "AllSourcesFailedError" in diag_text
         assert "Blogs" in diag_text
+
+
+class TestFinalTargetedBlockers:
+    """Regressions for the four final PR #84 targeted blockers & Codex comments."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"ok": None},
+            {"ok": 0},
+            {"ok": 1},
+            {"ok": "true"},
+            {"ok": "false"},
+            {"ok": False, "error_code": 502, "description": "Bad Gateway"},
+        ],
+    )
+    def test_malformed_or_non_boolean_telegram_ok_preserves_claim_and_blocks_retry(
+        self, payload, env_vars, monkeypatch
+    ):
+        """HTTP 200 with {}, {ok: null}, non-bool ok, or 5xx error_code must raise
+        AmbiguousDeliveryError, preserve the durable claim, and block subsequent retries."""
+        monkeypatch.setenv("KV_REST_API_URL", "https://kv.example.com")
+        monkeypatch.setenv("KV_REST_API_TOKEN", "tok")
+        monkeypatch.setenv("DIGEST_CLAIM_OWNER", "run-tg-1")
+        monkeypatch.delenv("ALLOW_UNCLAIMED_LOCAL_SEND", raising=False)
+
+        redis_sim = _FakeAtomicRedis()
+        item = _sample_item()
+        grounded = {**item, **_grounded_brief(), "grounding_passed": True}
+
+        mock_resp = Mock(status_code=200)
+        mock_resp.raise_for_status = Mock()
+        mock_resp.json.return_value = payload
+
+        p1, p2, p3, p4 = _patch_fake_redis(redis_sim)
+        with p1, p2, p3, p4, \
+                patch("src.telegram_sender.requests.post", return_value=mock_resp) as mock_post, \
+                patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.rank_news_ranked", return_value=[item]), \
+                patch("main.summarize_release", return_value=grounded), \
+                patch("main.export_digest") as mock_exp:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            assert mock_post.call_count == 1
+            assert mock_exp.call_args.kwargs["delivery_status"] == "ambiguous_delivery"
+            assert len(redis_sim.store) == 1
+            stored = json.loads(next(iter(redis_sim.store.values())))
+            assert stored["status"] == "ambiguous_delivery"
+
+            # Subsequent run MUST NOT resend
+            monkeypatch.setenv("DIGEST_CLAIM_OWNER", "run-tg-2")
+            mock_post.reset_mock()
+            main.main()
+            mock_post.assert_not_called()
+
+    def test_explicit_telegram_ok_false_4xx_releases_claim_and_allows_retry_lifecycle(
+        self, env_vars, monkeypatch
+    ):
+        """Full lifecycle: HTTP 200 {ok: false, error_code: 400} -> PreDeliveryError ->
+        claim CAS-released -> subsequent retry succeeds and locks delivered."""
+        monkeypatch.setenv("KV_REST_API_URL", "https://kv.example.com")
+        monkeypatch.setenv("KV_REST_API_TOKEN", "tok")
+        monkeypatch.setenv("DIGEST_CLAIM_OWNER", "run-life-1")
+        monkeypatch.delenv("ALLOW_UNCLAIMED_LOCAL_SEND", raising=False)
+
+        redis_sim = _FakeAtomicRedis()
+        item = _sample_item()
+        grounded = {**item, **_grounded_brief(), "grounding_passed": True}
+
+        resp_reject = Mock(status_code=200)
+        resp_reject.raise_for_status = Mock()
+        resp_reject.json.return_value = {"ok": False, "error_code": 400, "description": "Bad Request"}
+
+        resp_ok = Mock(status_code=200)
+        resp_ok.raise_for_status = Mock()
+        resp_ok.json.return_value = {"ok": True, "result": {"message_id": 42}}
+
+        p1, p2, p3, p4 = _patch_fake_redis(redis_sim)
+        with p1, p2, p3, p4, \
+                patch("src.telegram_sender.requests.post", side_effect=[resp_reject, resp_ok]) as mock_post, \
+                patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.rank_news_ranked", return_value=[item]), \
+                patch("main.summarize_release", return_value=grounded), \
+                patch("main.export_digest"):
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            assert redis_sim.store == {}
+
+            monkeypatch.setenv("DIGEST_CLAIM_OWNER", "run-life-2")
+            main.main()
+            assert mock_post.call_count == 2
+            stored = json.loads(next(iter(redis_sim.store.values())))
+            assert stored["status"] == "delivered"
+            assert stored["owner"] == "run-life-2"
+
+    def test_direct_production_execution_without_kv_refuses_delivery(self, env_vars, monkeypatch):
+        """Even direct `python main.py` outside GitHub Actions requires durable claims."""
+        monkeypatch.delenv("KV_REST_API_URL", raising=False)
+        monkeypatch.delenv("KV_REST_API_TOKEN", raising=False)
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        monkeypatch.delenv("REQUIRE_DURABLE_CLAIM", raising=False)
+        monkeypatch.delenv("ALLOW_UNCLAIMED_LOCAL_SEND", raising=False)
+
+        item = _sample_item()
+        grounded = {**item, **_grounded_brief(), "grounding_passed": True}
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.rank_news_ranked", return_value=[item]), \
+                patch("main.summarize_release", return_value=grounded), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert "claim_acquisition_failed" in mock_exp.call_args.kwargs["failure_reason"]
+
+    def test_local_delivery_date_consistency_across_utc_midnight_local_midnight_legacy_and_dst(
+        self, tmp_path, monkeypatch
+    ):
+        """Delayed evening runs, UTC midnight crossings, local midnight crossings,
+        legacy UTC records, and DST transitions must all agree on America/Chicago local dates."""
+        from datetime import datetime, timezone
+        from src import json_exporter
+
+        monkeypatch.setattr(json_exporter, "DATA_DIR", str(tmp_path))
+
+        # 1. Legacy UTC-dated record sent at 8:30 PM CST on 2026-12-13 (2026-12-14T02:30:00Z)
+        legacy = {
+            "digests": [
+                {
+                    "date": "2026-12-14",
+                    "run_at": "2026-12-14T02:30:00Z",
+                    "top_paper_id": "legacy-p1",
+                    "papers_fetched": 5,
+                    "telegram_sent": True,
+                }
+            ]
+        }
+        (tmp_path / "digests.json").write_text(json.dumps(legacy), encoding="utf-8")
+        assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-13") is True
+        assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-14") is False
+
+        # 2. Delayed evening export at 2026-12-14T03:30:00Z (9:30 PM CST on 2026-12-13)
+        #    updates 2026-12-13 instead of polluting 2026-12-14
+        class _EveningUTC:
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 14, 3, 30, 0, tzinfo=timezone.utc)
+
+        monkeypatch.setattr(json_exporter, "datetime", _EveningUTC)
+        json_exporter.export_digest(top_paper_id="p-eve", papers_fetched=4, telegram_sent=True)
+        saved = json.loads((tmp_path / "digests.json").read_text(encoding="utf-8"))
+        assert len(saved["digests"]) == 1
+        assert saved["digests"][0]["date"] == "2026-12-13"
+        assert saved["digests"][0]["local_date"] == "2026-12-13"
+        assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-13") is True
+        assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-14") is False
+
+        # 3. Local midnight crossing: 2026-12-14 00:05 CST (2026-12-14T06:05:00Z) creates 2026-12-14
+        class _LocalMidnightUTC:
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 14, 6, 5, 0, tzinfo=timezone.utc)
+
+        monkeypatch.setattr(json_exporter, "datetime", _LocalMidnightUTC)
+        json_exporter.export_digest(top_paper_id="p-next", papers_fetched=6, telegram_sent=True)
+        assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-14") is True
+
+        # 4. DST spring-forward (2026-03-08 CDT UTC-5) and fall-back (2026-11-01 CST UTC-6)
+        assert json_exporter._local_date_for_dt(datetime(2026, 3, 9, 4, 30, tzinfo=timezone.utc)) == "2026-03-08"
+        assert json_exporter._local_date_for_dt(datetime(2026, 3, 9, 5, 5, tzinfo=timezone.utc)) == "2026-03-09"
+        assert json_exporter._local_date_for_dt(datetime(2026, 11, 2, 5, 30, tzinfo=timezone.utc)) == "2026-11-01"
+        assert json_exporter._local_date_for_dt(datetime(2026, 11, 2, 6, 5, tzinfo=timezone.utc)) == "2026-11-02"
+
+    def test_quoted_and_unparseable_commands_are_rejected_while_evidenced_quoted_pass(self):
+        """pip install "invented-package" must be rejected when source only has `pip install torch`."""
+        item = {
+            "title": "PyTorch release",
+            "raw_summary": "PyTorch adds faster kernels for H100 inference. Install via pip install torch.",
+            "url": "https://pytorch.org/blog/release",
+            "source": "PyTorch",
+        }
+        for bad_avail in (
+            'Run pip install "invented-package" to upgrade.',
+            "Run pip install 'invented-package' to upgrade.",
+            'Run pip install "unclosed-quote to upgrade.',
+            'Run python "invented_script.py" to test.',
+        ):
+            ok, violations = verify_summary_grounding(
+                _grounded_brief(
+                    what_shipped="PyTorch kernel update released.",
+                    capabilities="Adds faster kernels for H100 inference.",
+                    availability=bad_avail,
+                ),
+                item,
+                required_fields=SUMMARY_FIELDS,
+                enum_constraints={"release_type": RELEASE_TYPES},
+            )
+            assert ok is False, f"Expected rejection for: {bad_avail}"
+            assert any("fabricated_command" in v for v in violations)
+
+        # Evidenced quoted command passes cleanly
+        quoted_item = {
+            "title": "PyTorch release",
+            "raw_summary": 'PyTorch adds faster kernels. Install via pip install "torch>=2.5".',
+            "url": "https://pytorch.org/blog/release",
+            "source": "PyTorch",
+        }
+        ok_good, v_good = verify_summary_grounding(
+            _grounded_brief(
+                what_shipped="PyTorch kernel update released.",
+                capabilities="Adds faster kernels.",
+                availability='Install via pip install "torch>=2.5" from https://pytorch.org/blog/release.',
+            ),
+            quoted_item,
+            required_fields=SUMMARY_FIELDS,
+            enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        assert ok_good is True
+        assert v_good == []
+
+    @pytest.mark.parametrize(
+        "outcomes",
+        [
+            [
+                {"grounding_passed": False, "grounding_status": "failed_grounding"},
+                {"grounding_passed": False, "grounding_status": "summary_generation_failed:APITimeoutError"},
+            ],
+            [
+                {"grounding_passed": False, "grounding_status": "summary_generation_failed:APITimeoutError"},
+                {"grounding_passed": False, "grounding_status": "failed_grounding"},
+            ],
+        ],
+    )
+    def test_mixed_grounding_and_operational_summary_failures_preserve_retry_both_orders(
+        self, outcomes, env_vars
+    ):
+        """If one candidate fails grounding and the other hits an API timeout (in either order),
+        main.py must mark delivery_status='failed' and exit 1 to preserve retry eligibility."""
+        c1 = {**_sample_item(), "title": "Cand 1", "url": "https://lab.example/1"}
+        c2 = {**_sample_item(), "title": "Cand 2", "url": "https://lab.example/2"}
+
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[c1, c2]), \
+                patch("main.get_last_fetch_health", return_value={"failed_sources": {}, "partial_outage": False}), \
+                patch("main.rank_news_ranked", return_value=[c1, c2]), \
+                patch("main.summarize_release", side_effect=[{**c1, **outcomes[0]}, {**c2, **outcomes[1]}]), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+
+    def test_operational_error_on_first_candidate_still_allows_successful_fallback_to_second(
+        self, env_vars
+    ):
+        c1 = {**_sample_item(), "title": "Cand 1", "url": "https://lab.example/1"}
+        c2 = {**_sample_item(), "title": "Cand 2", "url": "https://lab.example/2"}
+
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[c1, c2]), \
+                patch("main.get_last_fetch_health", return_value={"failed_sources": {}, "partial_outage": False}), \
+                patch("main.rank_news_ranked", return_value=[c1, c2]), \
+                patch(
+                    "main.summarize_release",
+                    side_effect=[
+                        {**c1, "grounding_passed": False, "grounding_status": "summary_generation_failed:APITimeoutError"},
+                        {**c2, **_grounded_brief(), "grounding_passed": True},
+                    ],
+                ), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            main.main()
+            mock_send.assert_called_once()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "delivered"
+
+    def test_partial_source_outage_with_no_eligible_content_preserves_retry_while_genuine_quiet_day_abstains(
+        self, env_vars
+    ):
+        # 1. Partial source outage + 0 items -> operational failure (exit 1)
+        partial_health = {"failed_sources": {"Blogs": "timeout"}, "partial_outage": True}
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[]), \
+                patch("main.get_last_fetch_health", return_value=partial_health), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+            assert "partial_source_outage" in mock_exp.call_args.kwargs["failure_reason"]
+
+        # 2. Partial source outage + ranker rejects remaining healthy items -> operational failure (exit 1)
+        item = _sample_item()
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.get_last_fetch_health", return_value=partial_health), \
+                patch("main.rank_news_ranked", return_value=[]), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+
+        # 3. Genuine quiet day (zero failed sources, ranker abstains) -> intentional skipped (exit 0)
+        healthy = {"failed_sources": {}, "partial_outage": False}
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.get_last_fetch_health", return_value=healthy), \
+                patch("main.rank_news_ranked", return_value=[]), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            main.main()
+            mock_send.assert_not_called()
+            assert mock_exp.call_args.kwargs["delivery_status"] == "skipped"

@@ -10,12 +10,13 @@ from unittest.mock import Mock, patch
 def isolated_same_day_digest_check(monkeypatch):
     """Keep tests hermetic from live data/digests.json and CI's GITHUB_ACTIONS env var.
 
-    Tests exercising the same-day duplicate guard or mandatory-claim enforcement
-    set `GITHUB_ACTIONS`/`REQUIRE_DURABLE_CLAIM` or patch
-    `main.has_delivered_or_ambiguous_on_date` explicitly inside the test.
+    Legacy unit tests that mock Telegram/main without configuring a fake Redis
+    rely on ALLOW_UNCLAIMED_LOCAL_SEND=true; tests exercising mandatory durable
+    claims unset ALLOW_UNCLAIMED_LOCAL_SEND or set KV/GITHUB_ACTIONS explicitly.
     """
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("REQUIRE_DURABLE_CLAIM", raising=False)
+    monkeypatch.setenv("ALLOW_UNCLAIMED_LOCAL_SEND", "true")
     with patch("main.has_delivered_or_ambiguous_on_date", return_value=False):
         yield
 

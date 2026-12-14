@@ -319,10 +319,21 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
             f"Telegram returned non-object JSON payload ({type(result).__name__}); delivery outcome ambiguous"
         )
 
-    if not result.get("ok"):
-        raise PreDeliveryError(f"Telegram API error: {result}")
+    if "ok" not in result or not isinstance(result["ok"], bool):
+        raise AmbiguousDeliveryError(
+            f"Telegram returned missing or non-boolean 'ok' field ({result.get('ok')!r}); delivery outcome ambiguous"
+        )
 
-    return result
+    if result["ok"] is True:
+        return result
+
+    # Explicit boolean ok=False: treat 5xx error_code as ambiguous; non-5xx is definitive rejection.
+    error_code = result.get("error_code")
+    if isinstance(error_code, int) and not isinstance(error_code, bool) and error_code >= 500:
+        raise AmbiguousDeliveryError(
+            f"Telegram API returned 5xx error_code {error_code}; delivery outcome ambiguous"
+        )
+    raise PreDeliveryError(f"Telegram API error: {result}")
 
 
 def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:

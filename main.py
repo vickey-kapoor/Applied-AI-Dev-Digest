@@ -130,12 +130,15 @@ def main():
         fetch_error = f"fetch_failed:{type(e).__name__}"
         logger.error("Operational error fetching items (%s): %s", type(e).__name__, e)
 
-    # Distinguish operational fetch failure from legitimate empty-source quiet day
+    # Distinguish operational fetch failure (total OR partial outage yielding 0 items)
+    # from a genuine empty-source quiet day (all sources healthy, 0 items).
     if not items:
-        if fetch_error:
+        partial_failed_sources = (fetch_health or {}).get("failed_sources") or {}
+        if fetch_error or partial_failed_sources:
+            reason = fetch_error or f"partial_source_outage:{','.join(sorted(partial_failed_sources))}"
             _emit_failure_diagnostics(
                 delivery_status="failed",
-                failure_reason=fetch_error,
+                failure_reason=reason,
                 fetch_health=fetch_health,
                 claim_status="not_acquired",
             )
@@ -146,7 +149,7 @@ def main():
                     telegram_sent=False,
                     workflow_run_id=workflow_run_id,
                     delivery_status="failed",
-                    failure_reason=fetch_error,
+                    failure_reason=reason,
                 )
             except Exception as e:
                 logger.warning("Could not record fetch failure in data/digests.json: %s", e)
@@ -247,16 +250,31 @@ def main():
             )
 
         if top_item is None:
-            if attempted > 0 and operational_summary_errors == attempted:
+            # Preserve retry eligibility whenever ANY candidate remained unassessed due to
+            # an operational failure (even if another candidate failed deterministic grounding).
+            if operational_summary_errors > 0:
                 operational_failure = last_summary_error or "summary_generation_failed"
                 logger.error(
-                    "All %d summarization attempt(s) failed operationally (%s) — failing run for retry",
+                    "%d of %d summarization attempt(s) failed operationally (%s) with no qualifying candidate — failing run for retry",
+                    operational_summary_errors,
                     attempted,
                     operational_failure,
                 )
             else:
                 skip_reason = "grounding_verification_failed"
                 logger.info("All attempted candidates failed grounding — abstaining silently")
+
+    # If no candidate qualified AND some sources failed operationally (partial source outage),
+    # preserve retry eligibility rather than prematurely marking the day skipped.
+    if top_item is None and operational_failure is None:
+        partial_failed_sources = (fetch_health or {}).get("failed_sources") or {}
+        if partial_failed_sources:
+            operational_failure = f"partial_source_outage:{','.join(sorted(partial_failed_sources))}"
+            skip_reason = ""
+            logger.error(
+                "No candidate qualified during partial source outage (%s) — preserving retry eligibility",
+                ", ".join(sorted(partial_failed_sources)),
+            )
 
     # Send single-topic Telegram message ONLY when grounding_passed is True AND durable claim acquired
     telegram_sent = False

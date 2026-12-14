@@ -243,6 +243,28 @@ class TestP0MaxOneTopicPerDayAndForceConstraints:
             mock_send.assert_not_called()
             assert "claim_acquisition_failed" in mock_exp.call_args.kwargs["failure_reason"]
 
+    def test_github_actions_missing_kv_credentials_refuses_delivery(self, env_vars, monkeypatch):
+        """In GitHub Actions (GITHUB_ACTIONS=true), missing KV credentials must fail closed."""
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.delenv("KV_REST_API_URL", raising=False)
+        monkeypatch.delenv("KV_REST_API_TOKEN", raising=False)
+        item = _sample_item()
+        grounded = {**item, **_grounded_brief(), "grounding_passed": True}
+
+        with patch("main.has_delivered_or_ambiguous_on_date", return_value=False), \
+                patch("main.get_sent_top_paper_ids", return_value=set()), \
+                patch("main.get_active_keywords", return_value=["vllm"]), \
+                patch("main.fetch_all", return_value=[item]), \
+                patch("main.rank_news_ranked", return_value=[item]), \
+                patch("main.summarize_release", return_value=grounded), \
+                patch("main.export_digest") as mock_exp, \
+                patch("main.send_telegram_message") as mock_send:
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+            assert exc.value.code == 1
+            mock_send.assert_not_called()
+            assert "claim_acquisition_failed" in mock_exp.call_args.kwargs["failure_reason"]
+
     def test_direct_execution_refuses_resend_when_today_already_delivered_in_digests(
         self, env_vars, monkeypatch
     ):

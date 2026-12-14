@@ -7,12 +7,15 @@ from unittest.mock import Mock, patch
 
 
 @pytest.fixture(autouse=True)
-def isolated_same_day_digest_check():
-    """Keep tests hermetic from whatever live date sits in data/digests.json.
+def isolated_same_day_digest_check(monkeypatch):
+    """Keep tests hermetic from live data/digests.json and CI's GITHUB_ACTIONS env var.
 
-    Tests exercising the same-day duplicate guard patch
+    Tests exercising the same-day duplicate guard or mandatory-claim enforcement
+    set `GITHUB_ACTIONS`/`REQUIRE_DURABLE_CLAIM` or patch
     `main.has_delivered_or_ambiguous_on_date` explicitly inside the test.
     """
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("REQUIRE_DURABLE_CLAIM", raising=False)
     with patch("main.has_delivered_or_ambiguous_on_date", return_value=False):
         yield
 

@@ -368,7 +368,7 @@ def _quantitative_claim_supported(
             return True
     elif kind == "currency":
         bare = normalized_claim.lstrip("$")
-        if f"${bare}" in evidence_norm:
+        if re.search(rf"\${re.escape(bare)}(?![0-9.,kmb])", evidence_norm, re.IGNORECASE):
             return True
     elif kind in ("prose_quant", "prose_multiplier"):
         return normalized_claim in evidence_norm
@@ -404,16 +404,24 @@ def _verify_metric_and_direction_binding(
             if not matching_ev:
                 continue  # Already caught by value-existence check
 
+            # Bind metric and direction to the SAME source sentence/claim so e.g.
+            # "Latency decreases by 10%. Throughput increases by 10%." cannot verify
+            # "Latency increases by 10%".
+            scoped_ev = matching_ev
             if gen_metrics:
                 ev_with_metrics = [row for row in matching_ev if row[2]]
-                if ev_with_metrics and not any(gen_metrics & row[2] for row in ev_with_metrics):
-                    violations.append(
-                        f"metric_mismatch:{norm_claim}:claimed={sorted(gen_metrics)}:source={sorted(ev_with_metrics[0][2])}"
-                    )
+                if ev_with_metrics:
+                    metric_matched = [row for row in ev_with_metrics if gen_metrics & row[2]]
+                    if not metric_matched:
+                        violations.append(
+                            f"metric_mismatch:{norm_claim}:claimed={sorted(gen_metrics)}:source={sorted(ev_with_metrics[0][2])}"
+                        )
+                        continue
+                    scoped_ev = metric_matched
 
             if len(gen_dirs) == 1:
                 gen_dir = next(iter(gen_dirs))
-                ev_unambig_dirs = [row[3] for row in matching_ev if len(row[3]) == 1]
+                ev_unambig_dirs = [row[3] for row in scoped_ev if len(row[3]) == 1]
                 if ev_unambig_dirs and not any(gen_dir in d for d in ev_unambig_dirs):
                     violations.append(
                         f"direction_mismatch:{norm_claim}:claimed={gen_dir}:source={sorted(ev_unambig_dirs[0])}"
@@ -515,9 +523,18 @@ def verify_summary_grounding(
         if canon_found not in allowed_urls:
             violations.append(f"fabricated_url:{found_url}")
 
-    # 2. Verify all complete CLI/install/chained/extra commands across entire generated payload
+    # 2. Verify all complete CLI/install/chained/extra commands with strict token boundaries
+    evidence_commands = {cmd.lower() for cmd in _extract_commands(evidence_text)}
     for found_cmd in _extract_commands(combined_generated):
-        if found_cmd.lower() not in evidence_norm:
+        cmd_lower = found_cmd.lower()
+        if cmd_lower in evidence_commands:
+            continue
+        # Fallback for exact token-bounded match in source text (never prefix-matching
+        # e.g. `pip install torch` inside `pip install torchao`).
+        cmd_boundary_re = re.compile(
+            rf"(?<![A-Za-z0-9_@./:=<>\-\+\[\],~^!]){re.escape(cmd_lower)}(?![A-Za-z0-9_@./:=<>\-\+\[\],~^!])"
+        )
+        if not cmd_boundary_re.search(evidence_norm):
             violations.append(f"fabricated_command:{found_cmd}")
 
     # 3. Verify quantitative claims, technical specs, prose percents, and version numbers

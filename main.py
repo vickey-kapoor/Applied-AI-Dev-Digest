@@ -10,7 +10,11 @@ from src.digest_claim import mark_ambiguous_today, mark_delivered_today
 from src.logger import get_logger
 from src.topic_config import get_active_keywords
 from src.fetcher import fetch_all
-from src.news_ranker import rank_news_ranked
+from src.news_ranker import (
+    get_last_ranking_outcome,
+    rank_news_ranked,
+    reset_last_ranking_outcome,
+)
 from src.article_fetcher import attach_article_text, fetch_article_text
 from src.news_summarizer import summarize_release
 from src.telegram_sender import (
@@ -52,16 +56,33 @@ def main():
 
     logger.info("Fetching AI lab development items...")
     items = []
+    fetch_error: str | None = None
     try:
         items = fetch_all(max_results=DIGEST_MAX_RESULTS, filter_keywords=active_keywords)
         logger.info("Found %d items from all sources", len(items))
     except Exception as e:
-        logger.error("Error fetching items: %s", e)
+        fetch_error = f"fetch_failed:{type(e).__name__}"
+        logger.error("Operational error fetching items (%s): %s", type(e).__name__, e)
 
     workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
 
-    # Silent abstention when no items were fetched
+    # Distinguish operational fetch failure from legitimate empty-source quiet day
     if not items:
+        if fetch_error:
+            logger.error("Pipeline failed operationally during fetch (%s) — failing run for retry", fetch_error)
+            try:
+                export_digest(
+                    top_paper_id=None,
+                    papers_fetched=0,
+                    telegram_sent=False,
+                    workflow_run_id=workflow_run_id,
+                    delivery_status="failed",
+                    failure_reason=fetch_error,
+                )
+            except Exception as e:
+                logger.warning("Could not record fetch failure in data/digests.json: %s", e)
+            sys.exit(1)
+
         logger.info("No items found today — abstaining silently")
         try:
             export_digest(
@@ -80,6 +101,7 @@ def main():
     # Filter out papers already sent as top pick
     sent_ids = get_sent_top_paper_ids()
     skip_reason = ""
+    operational_failure: str | None = None
     new_items = [item for item in items if _paper_id_for_item(item) not in sent_ids]
     if new_items:
         logger.info("Filtered out %d already-sent items", len(items) - len(new_items))
@@ -98,21 +120,34 @@ def main():
         except Exception as e:
             logger.warning("Could not attach article text to candidates: %s", e)
 
+        reset_last_ranking_outcome()
         try:
             ranked_candidates = rank_news_ranked(new_items, openai_key)
+            outcome_status, outcome_detail = get_last_ranking_outcome()
             if not ranked_candidates:
-                logger.info("Ranker selected 0 of %d candidates — abstaining silently", len(new_items))
-                skip_reason = "nothing today met the engineering bar"
+                if outcome_status == "operational_error":
+                    operational_failure = f"ranking_{outcome_detail}"
+                    logger.error(
+                        "Ranker operational failure (%s) — failing closed and failing run for retry",
+                        outcome_detail,
+                    )
+                else:
+                    logger.info("Ranker intentionally abstained on %d candidates — abstaining silently", len(new_items))
+                    skip_reason = "nothing today met the engineering bar"
         except Exception as e:
             # Fail closed: NEVER fall back to arbitrary first-item date order on ranker error.
-            logger.error("Error ranking items (%s) — failing closed and abstaining", type(e).__name__)
+            operational_failure = f"ranking_failed:{type(e).__name__}"
+            logger.error("Error ranking items (%s) — failing closed and failing run for retry", type(e).__name__)
             ranked_candidates = []
-            skip_reason = f"ranking_failed:{type(e).__name__}"
 
     # Attempt grounded summarization on up to MAX_GROUNDING_ATTEMPTS ranked candidates
     if ranked_candidates:
         logger.info("Generating grounded summary (max %d attempt(s))...", MAX_GROUNDING_ATTEMPTS)
+        attempted = 0
+        operational_summary_errors = 0
+        last_summary_error = ""
         for idx, candidate in enumerate(ranked_candidates[:MAX_GROUNDING_ATTEMPTS], start=1):
+            attempted += 1
             work_item = candidate
             try:
                 if not (work_item.get("article_text") or "").strip():
@@ -121,6 +156,8 @@ def main():
                         work_item = {**work_item, "article_text": article}
                 summarized = summarize_release(work_item, openai_key)
             except Exception as e:
+                operational_summary_errors += 1
+                last_summary_error = f"summary_exception:{type(e).__name__}"
                 logger.warning("Candidate #%d summarization raised %s", idx, type(e).__name__)
                 continue
 
@@ -130,20 +167,32 @@ def main():
                 logger.info("Selected & verified topic: %s", top_item.get("title", ""))
                 break
 
+            g_status = str(summarized.get("grounding_status") or "missing_grounding_passed")
+            if g_status.startswith("summary_generation_failed:"):
+                operational_summary_errors += 1
+                last_summary_error = g_status
             logger.warning(
                 "Candidate #%d '%s' failed grounding gate (%s)",
                 idx,
                 candidate.get("title", ""),
-                summarized.get("grounding_status", "missing_grounding_passed"),
+                g_status,
             )
 
         if top_item is None:
-            skip_reason = "grounding_verification_failed"
-            logger.info("All attempted candidates failed grounding — abstaining silently")
+            if attempted > 0 and operational_summary_errors == attempted:
+                operational_failure = last_summary_error or "summary_generation_failed"
+                logger.error(
+                    "All %d summarization attempt(s) failed operationally (%s) — failing run for retry",
+                    attempted,
+                    operational_failure,
+                )
+            else:
+                skip_reason = "grounding_verification_failed"
+                logger.info("All attempted candidates failed grounding — abstaining silently")
 
     # Send single-topic Telegram message ONLY when grounding_passed is explicitly True
     telegram_sent = False
-    delivery_status = "skipped"
+    delivery_status = "failed" if operational_failure else "skipped"
     send_error: Exception | None = None
 
     if top_item is not None:
@@ -193,10 +242,15 @@ def main():
             workflow_run_id=workflow_run_id,
             delivery_status=delivery_status,
             abstention_reason=skip_reason or None,
+            failure_reason=operational_failure or (str(send_error) if send_error else None),
         )
         logger.info("Digest exported to data/digests.json")
     except Exception as e:
         logger.warning("Could not export digest to JSON: %s", e)
+
+    if operational_failure is not None:
+        logger.error("Operational pipeline failure (%s) — exiting non-zero for retry", operational_failure)
+        sys.exit(1)
 
     if top_item is not None and not telegram_sent:
         if isinstance(send_error, PreDeliveryError):

@@ -24,6 +24,23 @@ from src.utils.retry import retry_with_backoff
 logger = get_logger(__name__)
 _sanitize_text = sanitize_prompt_text
 
+# Distinguishes intentional abstention ("abstained") from operational/parse failure ("operational_error")
+_LAST_RANKING_OUTCOME: tuple[str, str] = ("none", "")
+
+
+def reset_last_ranking_outcome() -> None:
+    """Reset recorded ranking outcome before invoking rank_news_ranked."""
+    global _LAST_RANKING_OUTCOME
+    _LAST_RANKING_OUTCOME = ("none", "")
+
+
+def get_last_ranking_outcome() -> tuple[str, str]:
+    """Return (status, detail) from the most recent rank_news_ranked call.
+
+    Status is one of: ``selected``, ``abstained``, ``operational_error``, or ``none``.
+    """
+    return _LAST_RANKING_OUTCOME
+
 
 # The verdict's shape, enforced by the API rather than hoped for.
 #
@@ -298,6 +315,9 @@ def rank_news_ranked(items: list[dict], api_key: str) -> list[dict]:
         nothing. Falls back to the input order if the model call or its reply
         cannot be used at all.
     """
+    global _LAST_RANKING_OUTCOME
+    _LAST_RANKING_OUTCOME = ("none", "")
+
     if not items:
         raise ValueError("No items to rank")
 
@@ -376,20 +396,22 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
         content, finish_reason = reply_text(response)
         if not content:
             logger.warning(
-                "Empty ranking reply (finish_reason=%s) — failing closed (abstaining)",
+                "Empty ranking reply (finish_reason=%s) — failing closed (operational error)",
                 finish_reason,
             )
+            _LAST_RANKING_OUTCOME = ("operational_error", f"empty_reply:{finish_reason}")
             return []
 
         verdict = _parse_verdict(content, len(items))
         if verdict is None:
             logger.warning(
                 "Unusable ranking verdict (finish_reason=%s, %d chars) — "
-                "failing closed (abstaining). Reply began: %r",
+                "failing closed (operational error). Reply began: %r",
                 finish_reason,
                 len(content),
                 content[:120],
             )
+            _LAST_RANKING_OUTCOME = ("operational_error", f"malformed_verdict:{finish_reason}")
             return []
 
         kept, notes, rejected = verdict
@@ -398,12 +420,17 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
                 "Rejected: %s — %s", items[i].get("title", "")[:70], why or "no reason given"
             )
         logger.info("Model kept %d of %d candidates", len(kept), len(items))
+        if kept:
+            _LAST_RANKING_OUTCOME = ("selected", f"kept={len(kept)}")
+        else:
+            _LAST_RANKING_OUTCOME = ("abstained", "model_rejected_all_candidates")
         return [
             {**items[i], "headline_note": notes[i]} if i in notes else items[i]
             for i in kept
         ]
     except Exception as e:
         logger.error("Failed to rank items with AI (%s) — failing closed", type(e).__name__)
+        _LAST_RANKING_OUTCOME = ("operational_error", f"exception:{type(e).__name__}")
 
     # Fail closed: never ship an arbitrary date-ordered item when ranking cannot be established.
     return []

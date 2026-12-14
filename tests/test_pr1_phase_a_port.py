@@ -354,3 +354,137 @@ class TestReaderProxyAndBudgetAndAdversarialEval:
         assert res["false_positive_merges"] == 0
         assert res["starvation_cases_total"] >= 1
         assert res["starvation_failures"] == 0
+
+
+class TestCodexFindingsAndOperationalVsAbstention:
+    """Regressions for PR #84 Codex P2 findings + intentional abstention vs operational failure."""
+
+    def test_binds_metric_and_direction_to_same_source_sentence(self):
+        """Codex 4906945742: Latency decreases 10% + Throughput increases 10% must reject Latency increases 10%."""
+        item = {
+            "title": "Inference runtime update",
+            "raw_summary": "Latency decreases by 10%. Throughput increases by 10% on H100 nodes.",
+            "url": "https://lab.example/runtime",
+            "source": "Lab",
+        }
+        ok, violations = verify_summary_grounding(
+            _valid_brief(
+                what_shipped="Inference runtime update released.",
+                capabilities="Latency increases by 10% on H100 nodes.",
+                availability="See https://lab.example/runtime for details.",
+            ),
+            item,
+            required_fields=SUMMARY_FIELDS,
+            enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        assert ok is False
+        assert any("direction_mismatch" in v for v in violations)
+
+    def test_currency_rejects_numeric_prefix_match(self):
+        """Codex 4906945746: Source $10 must NOT verify generated $1."""
+        item = {
+            "title": "API pricing update",
+            "raw_summary": "The model costs $10 per request for enterprise batch workloads.",
+            "url": "https://lab.example/pricing",
+            "source": "Lab",
+        }
+        ok, violations = verify_summary_grounding(
+            _valid_brief(
+                what_shipped="API pricing update released.",
+                capabilities="The model costs $1 per request for batch workloads.",
+                availability="See https://lab.example/pricing for details.",
+            ),
+            item,
+            required_fields=SUMMARY_FIELDS,
+            enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        assert ok is False
+        assert any("unverified_currency" in v for v in violations)
+
+    def test_command_rejects_package_name_prefix_match(self):
+        """Codex 4906945752: Source `pip install torchao` must NOT verify `pip install torch`."""
+        item = {
+            "title": "TorchAO quantization library release",
+            "raw_summary": "TorchAO adds FP8 quantization kernels for PyTorch models. Install via pip install torchao.",
+            "url": "https://github.com/pytorch/ao/releases/tag/v0.10.0",
+            "source": "GitHub",
+        }
+        ok, violations = verify_summary_grounding(
+            _valid_brief(
+                what_shipped="TorchAO quantization release.",
+                capabilities="Adds FP8 quantization kernels for PyTorch models.",
+                availability="Install via pip install torch from https://github.com/pytorch/ao/releases/tag/v0.10.0.",
+            ),
+            item,
+            required_fields=SUMMARY_FIELDS,
+            enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        assert ok is False
+        assert any("fabricated_command" in v for v in violations)
+
+    @patch("main.export_digest")
+    @patch("main.send_telegram_message")
+    @patch("main.fetch_all", side_effect=RuntimeError("network down"))
+    @patch("main.get_active_keywords", return_value=["vllm"])
+    def test_fetch_exception_is_operational_failure_not_quiet_day(
+        self, _kw, _fetch, mock_send, mock_exp, env_vars
+    ):
+        with pytest.raises(SystemExit) as exc:
+            main.main()
+        assert exc.value.code == 1
+        mock_send.assert_not_called()
+        assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+        assert "fetch_failed" in mock_exp.call_args.kwargs["failure_reason"]
+
+    @patch("main.export_digest")
+    @patch("main.send_telegram_message")
+    @patch("src.news_ranker._call_openai_ranking", side_effect=RuntimeError("openai 503"))
+    @patch("main.fetch_all")
+    @patch("main.get_sent_top_paper_ids", return_value=set())
+    @patch("main.get_active_keywords", return_value=["vllm"])
+    def test_ranker_api_outage_is_operational_failure_not_abstention(
+        self, _kw, _sent, mock_fetch, _rank_call, mock_send, mock_exp, env_vars
+    ):
+        mock_fetch.return_value = [_vllm_source_item()]
+        with pytest.raises(SystemExit) as exc:
+            main.main()
+        assert exc.value.code == 1
+        mock_send.assert_not_called()
+        assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+        assert "ranking_" in mock_exp.call_args.kwargs["failure_reason"]
+
+    @patch("main.export_digest")
+    @patch("main.send_telegram_message")
+    @patch("main.summarize_release")
+    @patch("main.rank_news_ranked")
+    @patch("main.fetch_all")
+    @patch("main.get_sent_top_paper_ids", return_value=set())
+    @patch("main.get_active_keywords", return_value=["vllm"])
+    def test_summarizer_api_outage_exits_nonzero_while_grounding_rejection_abstains(
+        self, _kw, _sent, mock_fetch, mock_rank, mock_sum, mock_send, mock_exp, env_vars
+    ):
+        item = _vllm_source_item()
+        mock_fetch.return_value = [item]
+        mock_rank.return_value = [item]
+        mock_sum.return_value = {
+            **item,
+            "grounding_passed": False,
+            "grounding_status": "summary_generation_failed:APITimeoutError",
+        }
+        with pytest.raises(SystemExit) as exc:
+            main.main()
+        assert exc.value.code == 1
+        mock_send.assert_not_called()
+        assert mock_exp.call_args.kwargs["delivery_status"] == "failed"
+
+        # Now verify deterministic grounding rejection exits 0 (intentional abstention)
+        mock_exp.reset_mock()
+        mock_sum.return_value = {
+            **item,
+            "grounding_passed": False,
+            "grounding_status": "failed_grounding",
+        }
+        main.main()
+        mock_send.assert_not_called()
+        assert mock_exp.call_args.kwargs["delivery_status"] == "skipped"
+        assert mock_exp.call_args.kwargs["abstention_reason"] == "grounding_verification_failed"

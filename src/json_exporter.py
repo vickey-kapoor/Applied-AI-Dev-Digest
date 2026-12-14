@@ -133,6 +133,7 @@ def export_digest(
     workflow_run_id: str = None,
     delivery_status: str | None = None,
     abstention_reason: str | None = None,
+    failure_reason: str | None = None,
 ):
     """
     Export digest entry to digests.json.
@@ -144,6 +145,7 @@ def export_digest(
         workflow_run_id: GitHub Actions run ID (optional)
         delivery_status: Optional explicit outcome (delivered, skipped, failed, ambiguous_delivery)
         abstention_reason: Optional internal reason recorded when abstaining silently
+        failure_reason: Optional internal reason recorded on operational failure
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -165,6 +167,8 @@ def export_digest(
                 digest["delivery_status"] = delivery_status
             if abstention_reason is not None:
                 digest["abstention_reason"] = abstention_reason
+            if failure_reason is not None:
+                digest["failure_reason"] = failure_reason
             if previous_run_at:
                 digest["previous_run_at"] = previous_run_at
                 logger.warning(
@@ -191,6 +195,8 @@ def export_digest(
         digest["delivery_status"] = delivery_status
     if abstention_reason is not None:
         digest["abstention_reason"] = abstention_reason
+    if failure_reason is not None:
+        digest["failure_reason"] = failure_reason
 
     # Add to beginning of list
     data["digests"].insert(0, digest)

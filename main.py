@@ -23,7 +23,7 @@ from src.news_ranker import (
     rank_news_ranked,
     reset_last_ranking_outcome,
 )
-from src.article_fetcher import attach_article_text, fetch_article_text
+from src.article_fetcher import attach_article_text, fetch_article_with_provenance
 from src.news_summarizer import summarize_release
 from src.telegram_sender import (
     AmbiguousDeliveryError,
@@ -222,9 +222,12 @@ def main():
             work_item = candidate
             try:
                 if not (work_item.get("article_text") or "").strip():
-                    article = fetch_article_text(work_item.get("url", ""))
+                    article, method = fetch_article_with_provenance(work_item.get("url", ""))
                     if article:
-                        work_item = {**work_item, "article_text": article}
+                        work_item = {
+                            **work_item, "article_text": article,
+                            "article_fetch_method": method, "used_reader_proxy": method == "reader_proxy",
+                        }
                 summarized = summarize_release(work_item, openai_key)
             except Exception as e:
                 operational_summary_errors += 1
@@ -239,7 +242,7 @@ def main():
                 break
 
             g_status = str(summarized.get("grounding_status") or "missing_grounding_passed")
-            if g_status.startswith("summary_generation_failed:"):
+            if g_status.startswith("summary_generation_failed:") or g_status == "invalid_summary_payload":
                 operational_summary_errors += 1
                 last_summary_error = g_status
             logger.warning(

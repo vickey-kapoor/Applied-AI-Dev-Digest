@@ -355,17 +355,20 @@ def attach_article_text(items: list[dict], max_workers: int = ARTICLE_FETCH_WORK
 
     enriched = list(items)
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pending)))) as pool:
-        futures = {pool.submit(fetch_article_text, items[i]["url"]): i for i in pending}
+        futures = {pool.submit(fetch_article_with_provenance, items[i]["url"]): i for i in pending}
         for future in as_completed(futures):
             index = futures[future]
             try:
-                text = future.result()
+                text, method = future.result()
             except Exception:
                 # fetch_article_text swallows its own failures; this guards
                 # only against the pool itself going wrong.
                 continue
             if text:
-                enriched[index] = {**enriched[index], "article_text": text}
+                enriched[index] = {
+                    **enriched[index], "article_text": text,
+                    "article_fetch_method": method, "used_reader_proxy": method == "reader_proxy",
+                }
 
     attached = sum(1 for item in enriched if (item.get("article_text") or "").strip())
     logger.info("Article text available for %d of %d candidates", attached, len(items))

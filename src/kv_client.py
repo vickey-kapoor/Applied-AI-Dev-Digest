@@ -1,10 +1,4 @@
-"""Minimal Vercel KV (Redis) client using urllib and REST API.
-
-Three calls, all of them for the daily send claim in src/digest_claim.py, which
-is the one thing KV still holds: it is what stops two overlapping runs sending
-the same digest twice. The set/get/list calls that lived here served the Vercel
-dashboard's topic config, feedback log and history list, and went with it.
-"""
+"""Redis REST operations for the daily delivery claim."""
 
 import json
 import os
@@ -16,6 +10,15 @@ from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
+
+
+def _set_ack(result) -> bool:
+    """Only Redis OK confirms a write. Null is an NX/CAS conflict."""
+    if result is None:
+        return False
+    if result != "OK":
+        raise ValueError("Unexpected Redis SET response")
+    return True
 
 
 def _get_config():
@@ -36,12 +39,7 @@ def _get_config():
 
 
 def kv_configured() -> bool:
-    """Whether KV credentials are present.
-
-    A local run with no credentials is normal: the claim is only needed where
-    two runs can overlap, which is GitHub Actions. Callers check this first so
-    a missing credential stays silent instead of warning per key.
-    """
+    """Both credentials are required before any real delivery."""
     return bool(
         os.getenv("KV_REST_API_URL", "").strip()
         and os.getenv("KV_REST_API_TOKEN", "").strip()
@@ -62,7 +60,10 @@ def _kv_request(method, path, body=None):
     req.add_header("Content-Type", "application/json")
 
     with urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode())
+        reply = json.loads(resp.read().decode())
+        if not isinstance(reply, dict) or "error" in reply or "result" not in reply:
+            raise ValueError("Redis request failed or returned an invalid reply")
+        return reply
 
 
 _LUA_COMPARE_AND_SET = """
@@ -121,7 +122,7 @@ def kv_compare_and_set(key: str, expected_raw: str, value, ttl_seconds: int) -> 
         raise ValueError("ttl_seconds must be at least 1")
     new_raw = json.dumps(value)
     res = kv_eval(_LUA_COMPARE_AND_SET, [key], [expected_raw, new_raw, str(int(ttl_seconds))])
-    updated = res is not None
+    updated = _set_ack(res)
     logger.info("KV CAS SET %s → %s", key, "updated" if updated else "conflict")
     return updated
 
@@ -174,6 +175,6 @@ def kv_set_if_absent(key, value, ttl_seconds=None) -> bool:
         command += ["EX", str(int(ttl_seconds))]
 
     result = _kv_request("POST", "/", command)
-    acquired = result.get("result") is not None
+    acquired = _set_ack(result["result"])
     logger.info("KV SET %s NX → %s", key, "acquired" if acquired else "already set")
     return acquired

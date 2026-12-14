@@ -266,26 +266,26 @@ def format_quiet_day_message(reason: str) -> str:
 def _post_telegram_once(url: str, payload: dict) -> dict:
     """POST to Telegram Bot API, retrying ONLY proven pre-connect failures."""
     try:
-        resp = requests.post(url, json=payload, timeout=(10, 30))
+        resp = requests.post(url, json=payload, allow_redirects=False, timeout=(10, 30))
     except requests.ReadTimeout as exc:
         raise AmbiguousDeliveryError(
-            f"Telegram read timeout after request may have been accepted: {exc}"
+            f"Telegram read timeout after request may have been accepted: {type(exc).__name__}"
         ) from exc
     except requests.ConnectionError as exc:
         if _is_definitive_connect_establishment_error(exc):
             raise _SafeConnectRetryError(
-                f"Telegram pre-connect failure (safe to retry): {exc}"
+                f"Telegram pre-connect failure (safe to retry): {type(exc).__name__}"
             ) from exc
         raise AmbiguousDeliveryError(
-            f"Telegram connection error with ambiguous delivery outcome: {exc}"
+            f"Telegram connection error with ambiguous delivery outcome: {type(exc).__name__}"
         ) from exc
     except requests.RequestException as exc:
         if _is_definitive_connect_establishment_error(exc):
             raise _SafeConnectRetryError(
-                f"Telegram pre-connect failure (safe to retry): {exc}"
+                f"Telegram pre-connect failure (safe to retry): {type(exc).__name__}"
             ) from exc
         raise AmbiguousDeliveryError(
-            f"Telegram transport error with ambiguous delivery outcome: {exc}"
+            f"Telegram transport error with ambiguous delivery outcome: {type(exc).__name__}"
         ) from exc
 
     status_code = getattr(resp, "status_code", 200)
@@ -294,7 +294,7 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
             raise PreDeliveryError(
                 f"Telegram rejected request with HTTP {status_code}"
             )
-        if status_code >= 500:
+        if not 200 <= status_code < 300:
             raise AmbiguousDeliveryError(
                 f"Telegram gateway/server error HTTP {status_code}; delivery outcome ambiguous"
             )
@@ -305,13 +305,13 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
         code = getattr(getattr(exc, "response", None), "status_code", None)
         if isinstance(code, int) and 400 <= code < 500:
             raise PreDeliveryError(f"Telegram rejected request with HTTP {code}") from exc
-        raise AmbiguousDeliveryError(f"Telegram HTTP error: {exc}") from exc
+        raise AmbiguousDeliveryError(f"Telegram HTTP error: {type(exc).__name__}") from exc
 
     try:
         result = resp.json()
     except Exception as exc:
         raise AmbiguousDeliveryError(
-            f"Telegram returned malformed JSON response; delivery outcome ambiguous: {exc}"
+            f"Telegram returned malformed JSON response; delivery outcome ambiguous: {type(exc).__name__}"
         ) from exc
 
     if not isinstance(result, dict):
@@ -321,19 +321,21 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
 
     if "ok" not in result or not isinstance(result["ok"], bool):
         raise AmbiguousDeliveryError(
-            f"Telegram returned missing or non-boolean 'ok' field ({result.get('ok')!r}); delivery outcome ambiguous"
+            f"Telegram returned missing or non-boolean 'ok' field ({type(result.get('ok')).__name__}); delivery outcome ambiguous"
         )
 
     if result["ok"] is True:
+        if "error_code" in result:
+            raise AmbiguousDeliveryError("Conflicting Telegram success and error fields")
         return result
 
-    # Explicit boolean ok=False: treat 5xx error_code as ambiguous; non-5xx is definitive rejection.
+    # Release only on an explicit client rejection.
     error_code = result.get("error_code")
-    if isinstance(error_code, int) and not isinstance(error_code, bool) and error_code >= 500:
+    if type(error_code) is not int or not 400 <= error_code < 500:
         raise AmbiguousDeliveryError(
-            f"Telegram API returned 5xx error_code {error_code}; delivery outcome ambiguous"
+            "Telegram rejection lacks a definitive 4xx error code"
         )
-    raise PreDeliveryError(f"Telegram API error: {result}")
+    raise PreDeliveryError(f"Telegram API rejected request ({error_code})")
 
 
 def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
@@ -343,7 +345,7 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
     Delivery safety guarantees:
     - Retries automatically ONLY on proven connection-establishment failures
       (ConnectTimeout, ConnectionRefusedError, DNS resolution failure).
-    - Explicit HTTP 4xx or Telegram ``{"ok": false}`` raises ``PreDeliveryError``
+    - Explicit HTTP 4xx or a Telegram rejection with a 4xx code raises ``PreDeliveryError``
       (safe to release a durable pre-send claim).
     - Read timeouts, connection resets/disconnects, HTTP 5xx, and malformed JSON
       responses raise ``AmbiguousDeliveryError`` WITHOUT automatic retry so

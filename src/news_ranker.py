@@ -107,19 +107,18 @@ _FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
 
 def _json_candidates(content: str):
-    """Yield the plausible JSON bodies in a reply, most literal first.
-
-    The reply is asked to be a bare JSON object and usually is. When it is
-    not, it is wrapped in a markdown fence or preceded by a sentence, and the
-    object itself is still intact — worth one more look before giving up,
-    because giving up means sending date order.
-    """
+    """Accept a single JSON verdict, optionally fenced or introduced by prose."""
     text = content.strip()
     yield text
 
-    fenced = _FENCE.search(text)
+    if text.startswith(("{", "[")):
+        return
+    fenced = _FENCE.fullmatch(text)
     if fenced:
         yield fenced.group(1).strip()
+        return
+    if "```" in text:
+        return
 
     start, end = text.find("{"), text.rfind("}")
     if 0 <= start < end:
@@ -142,6 +141,13 @@ def _strict_score(value: object) -> float | None:
     if not math.isfinite(fval) or fval < 0.0 or fval > 10.0:
         return None
     return fval
+
+
+def _unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate verdict field")
+    return obj
 
 
 def _parse_verdict(
@@ -170,12 +176,11 @@ def _parse_verdict(
     parsed = None
     for candidate in _json_candidates(content):
         try:
-            obj = json.loads(candidate)
-        except (json.JSONDecodeError, TypeError):
+            obj = json.loads(candidate, object_pairs_hook=_unique_fields)
+        except (ValueError, TypeError):
             continue
-        if isinstance(obj, dict):
-            parsed = obj
-            break
+        parsed = obj
+        break
 
     if not isinstance(parsed, dict):
         return None
@@ -184,7 +189,7 @@ def _parse_verdict(
         return None
 
     abstain = parsed.get("abstain")
-    if abstain is not None and not isinstance(abstain, bool):
+    if "abstain" in parsed and not isinstance(abstain, bool):
         return None
 
     if "keep" not in parsed:
@@ -195,8 +200,6 @@ def _parse_verdict(
         return None
 
     raw_reject = parsed.get("reject", [])
-    if raw_reject is None:
-        raw_reject = []
     if not isinstance(raw_reject, list):
         return None
 
@@ -221,11 +224,12 @@ def _parse_verdict(
         idx = _strict_index(raw_idx, count)
         if idx is None:
             return None
-        if idx not in seen_kept:
-            seen_kept.add(idx)
-            kept.append(idx)
-            if note:
-                notes[idx] = note
+        if idx in seen_kept:
+            return None
+        seen_kept.add(idx)
+        kept.append(idx)
+        if note:
+            notes[idx] = note
 
     if abstain is True and kept:
         return None
@@ -248,11 +252,10 @@ def _parse_verdict(
         idx = _strict_index(raw_idx, count)
         if idx is None:
             return None
-        if idx in seen_kept:
+        if idx in seen_kept or idx in seen_rejected:
             return None
-        if idx not in seen_rejected:
-            seen_rejected.add(idx)
-            rejected.append((idx, why))
+        seen_rejected.add(idx)
+        rejected.append((idx, why))
 
     # An empty keep list is a valid explicit abstention ONLY when every candidate was
     # explicitly rejected OR explicit `abstain: true` with a non-empty `reason` was given.
@@ -326,8 +329,8 @@ def rank_news_ranked(items: list[dict], api_key: str) -> list[dict]:
     Returns:
         The items worth sending, most useful first. Empty if the model rejected
         all of them — a short digest beats a padded one, and the caller sends
-        nothing. Falls back to the input order if the model call or its reply
-        cannot be used at all.
+        nothing. Operational failures also return an empty list and set
+        get_last_ranking_outcome() to report the failure for retry.
     """
     global _LAST_RANKING_OUTCOME
     _LAST_RANKING_OUTCOME = ("none", "")
@@ -342,7 +345,7 @@ def rank_news_ranked(items: list[dict], api_key: str) -> list[dict]:
     # needed most, not when it can be skipped. The pool reached exactly one
     # item on 10 of the 90 days in data/digests.json. One extra model call on
     # those days buys the same editorial judgement every other day gets, and a
-    # rejection is a quiet-day notice, which main.py already handles.
+    # rejection is a silent abstention, which main.py already handles.
 
     client = OpenAI(api_key=api_key)
 

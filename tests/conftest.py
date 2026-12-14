@@ -7,16 +7,8 @@ from unittest.mock import Mock, patch
 
 
 @pytest.fixture(autouse=True)
-def isolated_same_day_digest_check(monkeypatch):
-    """Keep tests hermetic from live data/digests.json and CI's GITHUB_ACTIONS env var.
-
-    Legacy unit tests that mock Telegram/main without configuring a fake Redis
-    rely on ALLOW_UNCLAIMED_LOCAL_SEND=true; tests exercising mandatory durable
-    claims unset ALLOW_UNCLAIMED_LOCAL_SEND or set KV/GITHUB_ACTIONS explicitly.
-    """
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    monkeypatch.delenv("REQUIRE_DURABLE_CLAIM", raising=False)
-    monkeypatch.setenv("ALLOW_UNCLAIMED_LOCAL_SEND", "true")
+def isolated_same_day_digest_check():
+    """Isolate the checkout's live digest history."""
     with patch("main.has_delivered_or_ambiguous_on_date", return_value=False):
         yield
 
@@ -206,3 +198,28 @@ def env_vars(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test_bot_token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
     monkeypatch.setenv("OPENAI_API_KEY", "test_openai_key")
+    # Exercise the production claim path with an isolated, in-memory KV transport.
+    monkeypatch.setenv("KV_REST_API_URL", "https://kv.invalid")
+    monkeypatch.setenv("KV_REST_API_TOKEN", "fake")
+    store = {}
+
+    def fake_request(method, path, command):
+        op, key, *args = command
+        if op == "GET":
+            return {"result": store.get(key)}
+        if op == "SET":
+            if key in store:
+                return {"result": None}
+            store[key] = args[0]
+            return {"result": "OK"}
+        assert op == "EVAL"
+        _, key_name, expected, *replacement = args
+        if store.get(key_name) != expected:
+            return {"result": None}
+        if replacement:
+            store[key_name] = replacement[0]
+            return {"result": "OK"}
+        del store[key_name]
+        return {"result": 1}
+
+    monkeypatch.setattr("src.kv_client._kv_request", fake_request)

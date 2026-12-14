@@ -264,7 +264,7 @@ class TestTelegramDeliverySafetyAndClaimLocking:
         mock_post.reset_mock()
         resp_ok_false = Mock(status_code=200)
         resp_ok_false.raise_for_status = Mock()
-        resp_ok_false.json.return_value = {"ok": False, "description": "bad request"}
+        resp_ok_false.json.return_value = {"ok": False, "error_code": 400, "description": "bad request"}
         mock_post.return_value = resp_ok_false
         with pytest.raises(PreDeliveryError):
             send_telegram_message("tok", "123", "hello")

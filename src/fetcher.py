@@ -478,6 +478,11 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
             succeeded_sources.append(name)
 
     all_failed = len(failed_sources) == len(fetchers)
+    # A surviving subrequest allows delivery, but cannot prove a quiet day.
+    for name in succeeded_sources:
+        info = per_source_health.get(name, {})
+        if info.get("failed", 0):
+            failed_sources[name] = info.get("error") or "partial_request_failure"
     partial_outage = bool(failed_sources) and not all_failed
     _LAST_FETCH_HEALTH = {
         "total_sources": len(fetchers),

@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import re
 import shlex
+
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+from src.quantities import unsupported_quantities
 
 # Tracking parameters stripped during URL canonicalization
 _TRACKING_PARAMS = frozenset({
@@ -75,16 +78,6 @@ _QUANT_SPEC_PATTERNS = [
         "multiplier",
         re.compile(
             r"\b(\d+(?:\.\d+)?)\s*(?:x\b|-?fold\b|\s+times\s+(?:faster|slower|higher|lower|more|less|larger|smaller|cheaper)\b)",
-            re.IGNORECASE,
-        ),
-    ),
-    ("currency", re.compile(r"\$(\d+(?:,\d{3})*(?:\.\d+)?\s*[kmb]?)\b", re.IGNORECASE)),
-    (
-        "tech_spec",
-        re.compile(
-            r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*"
-            r"(k|m|b|t|ms|gb|tb|mb|kb|tok/s|tokens?|params?|parameters?|"
-            r"commits?|contributors?|gpus?|tpus?|h100s?|b200s?|million|billion)\b",
             re.IGNORECASE,
         ),
     ),
@@ -291,16 +284,16 @@ def _normalize_number(raw: str) -> str:
 def _split_sentences(text: str) -> list[str]:
     if not text:
         return []
-    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
+    parts = re.split(r"(?<=[.!?;,])\s+|\n+|\s+(?:and|while|but|whereas)\s+", text, flags=re.I)
     return [p.strip() for p in parts if p and p.strip()]
 
 
 def _extract_metrics_and_direction(clause: str) -> tuple[set[str], set[str]]:
     metrics = {name for name, pat in _METRIC_BUCKETS.items() if pat.search(clause)}
     directions: set[str] = set()
-    if _DIRECTION_INCREASE_RE.search(clause):
+    if _DIRECTION_INCREASE_RE.search(clause) or re.search(r"(?<!\w)\+\d", clause):
         directions.add("increase")
-    if _DIRECTION_DECREASE_RE.search(clause):
+    if _DIRECTION_DECREASE_RE.search(clause) or re.search(r"(?<!\w)[-\u2212]\d", clause):
         directions.add("decrease")
     return metrics, directions
 
@@ -316,14 +309,14 @@ def _extract_urls(text: str) -> list[str]:
 
 
 def _tokenize_command_conservative(cmd: str) -> tuple[str, ...] | None:
-    """Parse a command string into canonical lowercase tokens via shlex, or None if unparseable."""
+    """Parse a command string into case-sensitive tokens via shlex, or None if unparseable."""
     try:
         tokens = shlex.split(cmd, posix=True)
     except ValueError:
         return None
     if not tokens:
         return None
-    return tuple(t.lower() for t in tokens)
+    return tuple(tokens)
 
 
 def _scan_quoted_aware_args(line_segment: str, prefix: str) -> tuple[list[str], bool]:
@@ -473,7 +466,7 @@ def _extract_commands(text: str) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
     for cmd in commands:
-        key = cmd.lower()
+        key = cmd
         if key not in seen:
             seen.add(key)
             unique.append(cmd)
@@ -495,19 +488,6 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
                 claims.append((kind, f"{_normalize_number(match.group(1))}%"))
             elif kind == "multiplier":
                 claims.append((kind, f"{_normalize_number(match.group(1))}x"))
-            elif kind == "currency":
-                val = re.sub(r"\s+", "", match.group(1)).lower()
-                claims.append((kind, f"${_normalize_number(val)}"))
-            elif kind == "tech_spec":
-                num = _normalize_number(match.group(1))
-                unit = match.group(2).lower()
-                if unit == "million":
-                    unit = "m"
-                elif unit == "billion":
-                    unit = "b"
-                elif unit.endswith("s") and unit not in ("ms", "tok/s"):
-                    unit = unit[:-1]
-                claims.append((kind, f"{num}{unit}"))
             elif kind == "version":
                 claims.append((kind, match.group(1).lower()))
 
@@ -540,51 +520,14 @@ def _quantitative_claim_supported(
     kind: str,
     normalized_claim: str,
     evidence_claims: set[tuple[str, str]],
-    evidence_norm: str,
 ) -> bool:
     """Check whether a normalized quantitative/spec claim is supported by source evidence."""
     if (kind, normalized_claim) in evidence_claims:
         return True
 
-    if kind == "tech_spec":
-        if normalized_claim == "1m" and (
-            "million" in evidence_norm or "1,000,000" in evidence_norm or "1000000" in evidence_norm
-        ):
-            return True
-        if normalized_claim == "1b" and (
-            "billion" in evidence_norm or "1,000,000,000" in evidence_norm
-        ):
-            return True
-        m = re.fullmatch(r"(\d+(?:\.\d+)?)([a-z/]+)", normalized_claim)
-        if m:
-            num, unit = m.group(1), m.group(2)
-            if re.search(rf"\b{re.escape(num)}\s*{re.escape(unit)}s?\b", evidence_norm):
-                return True
-    elif kind == "version":
-        bare = normalized_claim.lstrip("v")
-        if re.search(rf"(?<![0-9.]){re.escape(bare)}(?![0-9.])", evidence_norm):
-            return True
-    elif kind == "currency":
-        bare = normalized_claim.lstrip("$")
-        if re.search(rf"\${re.escape(bare)}(?![0-9.,kmb])", evidence_norm, re.IGNORECASE):
-            return True
-    elif kind in ("prose_quant", "prose_multiplier"):
-        return normalized_claim in evidence_norm
-    elif kind == "benchmark_score":
-        # Bind benchmark name and exact normalized numeric score to the SAME source sentence.
-        bench, _, num = normalized_claim.partition(":")
-        if not bench or not num:
-            return False
-        num_re = re.compile(rf"(?<![0-9.]){re.escape(num)}(?![0-9.])")
-        bench_re = re.compile(rf"\b{re.escape(bench)}\b", re.IGNORECASE)
-        for sent in _split_sentences(evidence_norm):
-            if bench_re.search(sent) and num_re.search(sent):
-                return True
-        return False
-    elif kind == "score_value":
-        num_re = re.compile(rf"(?<![0-9.]){re.escape(normalized_claim)}(?![0-9.])")
-        return bool(num_re.search(evidence_norm))
-
+    if kind == "score_value":
+        return any(k == "benchmark_score" and v.endswith(":" + normalized_claim)
+                   for k, v in evidence_claims)
     return False
 
 
@@ -619,25 +562,11 @@ def _verify_metric_and_direction_binding(
             # Bind metric and direction to the SAME source sentence/claim so e.g.
             # "Latency decreases by 10%. Throughput increases by 10%." cannot verify
             # "Latency increases by 10%".
-            scoped_ev = matching_ev
-            if gen_metrics:
-                ev_with_metrics = [row for row in matching_ev if row[2]]
-                if ev_with_metrics:
-                    metric_matched = [row for row in ev_with_metrics if gen_metrics & row[2]]
-                    if not metric_matched:
-                        violations.append(
-                            f"metric_mismatch:{norm_claim}:claimed={sorted(gen_metrics)}:source={sorted(ev_with_metrics[0][2])}"
-                        )
-                        continue
-                    scoped_ev = metric_matched
-
-            if len(gen_dirs) == 1:
-                gen_dir = next(iter(gen_dirs))
-                ev_unambig_dirs = [row[3] for row in scoped_ev if len(row[3]) == 1]
-                if ev_unambig_dirs and not any(gen_dir in d for d in ev_unambig_dirs):
-                    violations.append(
-                        f"direction_mismatch:{norm_claim}:claimed={gen_dir}:source={sorted(ev_unambig_dirs[0])}"
-                    )
+            scoped_ev = [row for row in matching_ev if gen_metrics <= row[2]]
+            if not scoped_ev:
+                violations.append(f"metric_mismatch:{norm_claim}:claimed={sorted(gen_metrics)}")
+            elif gen_dirs and (len(gen_dirs) != 1 or not any(row[3] == gen_dirs for row in scoped_ev)):
+                violations.append(f"direction_mismatch:{norm_claim}:claimed={sorted(gen_dirs)}")
 
     return violations
 
@@ -718,7 +647,6 @@ def verify_summary_grounding(
     source_url = (source_item.get("url", "") or "").strip()
 
     evidence_text = f"{title}\n{raw_summary}\n{article}\n{source_url}"
-    evidence_norm = " ".join(evidence_text.lower().split())
 
     allowed_urls: set[str] = set()
     if source_url:
@@ -737,29 +665,22 @@ def verify_summary_grounding(
 
     # 2. Verify all complete CLI/install/quoted/chained/extra commands via canonical token tuples & strict boundaries
     evidence_cmds_raw = _extract_commands(evidence_text)
-    evidence_commands = {cmd.lower() for cmd in evidence_cmds_raw}
     evidence_cmd_tuples = {
         toks for cmd in evidence_cmds_raw if (toks := _tokenize_command_conservative(cmd)) is not None
     }
     for found_cmd in _extract_commands(combined_generated):
-        cmd_lower = found_cmd.lower()
-        if cmd_lower in evidence_commands:
-            continue
         found_tokens = _tokenize_command_conservative(found_cmd)
-        if found_tokens is not None and found_tokens in evidence_cmd_tuples:
-            continue
-        # Conservative fallback: exact token-bounded literal match in source text
-        # (never prefix-matching e.g. `pip install torch` inside `pip install torchao`).
-        cmd_boundary_re = re.compile(
-            rf"(?<![A-Za-z0-9_@./:=<>\-\+\[\],~^!]){re.escape(cmd_lower)}(?![A-Za-z0-9_@./:=<>\-\+\[\],~^!])"
-        )
-        if not cmd_boundary_re.search(evidence_norm):
+        if found_tokens is None or found_tokens not in evidence_cmd_tuples:
             violations.append(f"fabricated_command:{found_cmd}")
 
     # 3. Verify quantitative claims, technical specs, prose percents, and version numbers
+    violations.extend(unsupported_quantities(
+        _split_sentences(_URL_RE.sub(" ", combined_generated)),
+        _split_sentences(_URL_RE.sub(" ", evidence_text)),
+    ))
     evidence_claims = set(_extract_quantitative_claims(evidence_text))
     for kind, norm_claim in _extract_quantitative_claims(combined_generated):
-        if not _quantitative_claim_supported(kind, norm_claim, evidence_claims, evidence_norm):
+        if not _quantitative_claim_supported(kind, norm_claim, evidence_claims):
             violations.append(f"unverified_{kind}:{norm_claim}")
 
     # 4. Verify numerical claims match their source metric bucket and direction polarity

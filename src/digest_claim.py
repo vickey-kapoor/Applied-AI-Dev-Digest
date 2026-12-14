@@ -69,23 +69,6 @@ def default_owner() -> str:
     )
 
 
-def is_claim_required() -> bool:
-    """Durable Redis claims are REQUIRED for every real production send (including direct runs).
-
-    Only explicit test/local opt-out ``ALLOW_UNCLAIMED_LOCAL_SEND=true`` (when KV is
-    not configured and not running in GitHub Actions) permits bypassing durable claims.
-    """
-    if kv_configured():
-        return True
-    if os.getenv("GITHUB_ACTIONS", "").strip().lower() == "true":
-        return True
-    if os.getenv("REQUIRE_DURABLE_CLAIM", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    if os.getenv("ALLOW_UNCLAIMED_LOCAL_SEND", "").strip().lower() in ("1", "true", "yes"):
-        return False
-    return True
-
-
 def _parse_claim_raw(raw: str | None) -> dict | None:
     """Parse a raw Redis claim string into a dict, or None if missing/malformed."""
     if raw is None or not isinstance(raw, str):
@@ -112,10 +95,8 @@ def can_send_today() -> bool:
     malformation), if KV is required but unconfigured, or if KV is unreachable.
     """
     if not kv_configured():
-        if is_claim_required():
-            logger.error("KV is required for durable delivery claims but not configured")
-            return False
-        return True
+        logger.error("KV is required for durable delivery claims but not configured")
+        return False
 
     today = now_local().date().isoformat()
     key = claim_key(today)
@@ -151,11 +132,8 @@ def claim_today(force: bool = False, owner: str | None = None) -> bool:
         )
 
     if not kv_configured():
-        if is_claim_required():
-            logger.error("KV is required for durable delivery claim on %s but not configured", today)
-            return False
-        logger.warning("KV is not configured — local run proceeding without durable claim")
-        return True
+        logger.error("KV is required for durable delivery claim on %s but not configured", today)
+        return False
 
     payload = {
         "owner": claim_owner,
@@ -179,7 +157,7 @@ def acquire_sending_claim(owner: str | None = None) -> tuple[bool, str]:
     """Atomically acquire or transition today's claim into ``sending`` right before Telegram send.
 
     Returns ``(True, owner)`` ONLY when this caller holds an active durable
-    ``sending`` claim (or KV is not required in local non-production runs).
+    ``sending`` claim.
     Returns ``(False, owner)`` when another run already holds today's claim or
     today was already delivered/ambiguous.
     Raises ``ClaimAcquisitionError`` when KV is required and unavailable/unconfigured.
@@ -189,12 +167,9 @@ def acquire_sending_claim(owner: str | None = None) -> tuple[bool, str]:
     key = claim_key(today)
 
     if not kv_configured():
-        if is_claim_required():
-            raise ClaimAcquisitionError(
-                f"Durable Redis claim required for {today}, but KV credentials are not configured"
-            )
-        logger.warning("KV is not configured — local run proceeding without durable claim")
-        return True, claim_owner
+        raise ClaimAcquisitionError(
+            f"Durable Redis claim required for {today}, but KV credentials are not configured"
+        )
 
     sending_payload = {
         "owner": claim_owner,

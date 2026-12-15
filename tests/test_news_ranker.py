@@ -91,11 +91,11 @@ class TestRankNews:
 
             result = rank_news_ranked(sample_papers, "test_api_key")
 
-            # AI returned "1", so first paper should be selected
-            assert result[0] == sample_papers[0]
+            # AI returned index 1 in strict verdict, so first paper is selected
+            assert result[0]["title"] == sample_papers[0]["title"]
 
-    def test_ranking_handles_ai_error(self, sample_papers):
-        """Test that ranking falls back to input order on AI error."""
+    def test_ranking_fails_closed_on_ai_error(self, sample_papers):
+        """Ranking must fail closed (return []) on AI error — never fall back to date order."""
         with patch("src.news_ranker.OpenAI") as mock_openai:
             mock_client = Mock()
             mock_client.chat.completions.create.side_effect = Exception("API Error")
@@ -103,10 +103,10 @@ class TestRankNews:
 
             result = rank_news_ranked(sample_papers, "test_api_key")
 
-            assert result[0] == sample_papers[0]
+            assert result == []
 
-    def test_ranking_handles_invalid_response(self, sample_papers):
-        """Test that ranking handles invalid AI response."""
+    def test_ranking_fails_closed_on_invalid_response(self, sample_papers):
+        """Ranking must fail closed on invalid AI response."""
         with patch("src.news_ranker.OpenAI") as mock_openai:
             mock_response = Mock()
             mock_response.choices = [Mock()]
@@ -118,14 +118,14 @@ class TestRankNews:
 
             result = rank_news_ranked(sample_papers, "test_api_key")
 
-            assert result[0] == sample_papers[0]
+            assert result == []
 
-    def test_ranking_handles_out_of_range(self, sample_papers):
-        """Test that ranking handles out-of-range AI response."""
+    def test_ranking_fails_closed_on_out_of_range(self, sample_papers):
+        """Ranking must fail closed on out-of-range AI response."""
         with patch("src.news_ranker.OpenAI") as mock_openai:
             mock_response = Mock()
             mock_response.choices = [Mock()]
-            mock_response.choices[0].message.content = "99"  # Out of range
+            mock_response.choices[0].message.content = '{"keep": [{"index": 99, "line": "x"}], "reject": []}'
 
             mock_client = Mock()
             mock_client.chat.completions.create.return_value = mock_response
@@ -133,7 +133,7 @@ class TestRankNews:
 
             result = rank_news_ranked(sample_papers, "test_api_key")
 
-            assert result[0] == sample_papers[0]
+            assert result == []
 
     def test_ranking_sanitizes_input(self, mock_openai_response):
         """Test that paper content is sanitized before sending to AI."""
@@ -203,29 +203,23 @@ class TestVerdictParsing:
         assert kept == []
         assert rejected == [(0, "ad")]
 
-    def test_unjudged_items_are_kept_not_dropped(self):
-        """Silently dropping an item the model never judged would be worse."""
-        kept, _, _ = _parse_verdict('{"keep": [1]}', 3)
-        assert kept == [0, 1, 2]
+    def test_unjudged_items_are_not_silently_auto_kept(self):
+        """Fail closed: items omitted from keep are not silently promoted."""
+        assert _parse_verdict('{"keep": [1]}', 3) is None
 
-    def test_accepts_a_bare_ranking(self):
-        kept, _, rejected = _parse_verdict('{"ranking": [2, 1]}', 2)
-        assert kept == [1, 0]
-        assert rejected == []
+    def test_rejects_malformed_legacy_and_non_strict_shapes(self):
+        """Strict parser rejects bare rankings, bare numbers, floats, bools, NaN, and out-of-range."""
+        assert _parse_verdict('{"ranking": [2, 1]}', 2) is None
+        assert _parse_verdict('{"index": 2}', 3) is None
+        assert _parse_verdict("2", 3) is None
+        assert _parse_verdict('{"keep": [9, 1]}', 3) is None
+        assert _parse_verdict('{"keep": [{"index": 1.9, "line": "x"}], "reject": []}', 3) is None
+        assert _parse_verdict('{"keep": [{"index": true, "line": "x"}], "reject": []}', 3) is None
+        assert _parse_verdict('{"keep": [{"index": 1, "score": "NaN"}], "reject": []}', 3) is None
+        assert _parse_verdict('{"keep": [{"index": 1, "score": 99}], "reject": []}', 3) is None
+        assert _parse_verdict('{"keep": [{"index": 1}], "reject": [], "abstain": true}', 3) is None
 
-    def test_accepts_the_older_single_index_shape(self):
-        kept, _, _ = _parse_verdict('{"index": 2}', 3)
-        assert kept[0] == 1
-
-    def test_accepts_a_bare_number(self):
-        kept, _, _ = _parse_verdict("2", 3)
-        assert kept == [1]
-
-    def test_ignores_out_of_range_indices(self):
-        kept, _, _ = _parse_verdict('{"keep": [9, 1]}', 3)
-        assert kept == [0, 1, 2]
-
-    def test_unusable_reply_returns_none_so_caller_can_fall_back(self):
+    def test_unusable_reply_returns_none_so_caller_fails_closed(self):
         assert _parse_verdict("not json at all", 3) is None
         assert _parse_verdict('["a", "list"]', 3) is None
 
@@ -344,8 +338,8 @@ class TestRankingTokenBudget:
                 "reject": [{"index": 2, "why": "funding news"}],
             }
         )
-        assert _parse_verdict(full, 5) is not None
-        assert _parse_verdict(full[: len(full) // 2], 5) is None
+        assert _parse_verdict(full, 2) is not None
+        assert _parse_verdict(full[: len(full) // 2], 2) is None
 
 
 class TestUnusableVerdictIsLogged:
@@ -371,12 +365,12 @@ class TestUnusableVerdictIsLogged:
         ), patch("src.news_ranker.logger", logger):
             result = rank_news_ranked(items, "test-key")
 
-        assert [r["title"] for r in result] == ["First", "Second"]
+        assert result == []
         warned = " ".join(
             str(call.args[0]) % call.args[1:] if len(call.args) > 1 else str(call.args[0])
             for call in logger.warning.call_args_list
         )
-        assert "falling back to date order" in warned
+        assert "failing closed" in warned
         assert "length" in warned
 
 
@@ -475,9 +469,8 @@ class TestRankingAsksForJson:
         assert kwargs["max_completion_tokens"] == OPENAI_MAX_TOKENS_RANKING
         assert "max_tokens" not in kwargs
 
-    def test_an_empty_reply_is_logged_rather_than_silently_date_ordered(self):
-        """A reasoning model that spends its ceiling on reasoning returns no
-        content at all, which used to reach the fallback without a word."""
+    def test_an_empty_reply_fails_closed_and_logs_finish_reason(self):
+        """A reasoning model that spends its ceiling on reasoning fails closed."""
         client = Mock()
         response = Mock()
         response.choices = [Mock()]
@@ -488,17 +481,15 @@ class TestRankingAsksForJson:
         items = [{"title": "a", "summary": "x"}, {"title": "b", "summary": "y"}]
         with patch("src.news_ranker.OpenAI", return_value=client), \
                 patch("src.news_ranker.logger") as log:
-            assert rank_news_ranked(items, "key") == items
+            assert rank_news_ranked(items, "key") == []
 
         warning = " ".join(str(c) for c in log.warning.call_args_list)
         assert "Empty ranking reply" in warning
         assert "length" in warning
 
-    def test_a_bare_ordering_array_is_read(self):
+    def test_a_bare_ordering_array_is_rejected(self):
         body = json.dumps([{"index": 2, "line": "second item wins"}])
-        kept, notes, _ = _parse_verdict(body, 2)
-        assert kept == [1, 0]
-        assert notes[1] == "second item wins"
+        assert _parse_verdict(body, 2) is None
 
 
 class TestWhatTheRankerIsShown:

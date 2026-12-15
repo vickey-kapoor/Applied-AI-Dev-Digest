@@ -87,7 +87,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = response_json
 
             mock_client = Mock()
@@ -106,10 +106,10 @@ class TestSummarizeRelease:
             assert "detailed_summary" in result
 
     def test_handles_bad_response(self, sample_paper):
-        """Unexpected response formats should preserve the original paper."""
+        """Unexpected response formats should fail closed with grounding_passed=False."""
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = "Not valid JSON at all"
 
             mock_client = Mock()
@@ -118,10 +118,12 @@ class TestSummarizeRelease:
 
             result = summarize_release(sample_paper, "test_api_key")
 
-            assert result == sample_paper
+            assert result["grounding_passed"] is False
+            assert result["raw_summary"] == sample_paper["summary"]
+            assert "what_shipped" not in result
 
     def test_handles_api_error(self, sample_paper):
-        """API errors should preserve the original paper."""
+        """API errors should fail closed with grounding_passed=False."""
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_client = Mock()
             mock_client.chat.completions.create.side_effect = Exception("API Error")
@@ -129,7 +131,9 @@ class TestSummarizeRelease:
 
             result = summarize_release(sample_paper, "test_api_key")
 
-            assert result == sample_paper
+            assert result["grounding_passed"] is False
+            assert result["raw_summary"] == sample_paper["summary"]
+            assert "what_shipped" not in result
 
     def test_original_paper_not_modified(self, sample_paper):
         """Test that original paper dict is not modified."""
@@ -146,7 +150,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = response_json
 
             mock_client = Mock()
@@ -171,7 +175,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = fenced
 
             mock_client = Mock()
@@ -243,13 +247,21 @@ class TestTheBriefIsAskedForAsASchema:
 
     def test_a_schema_shaped_reply_fills_every_field(self):
         client = self._client()
+        item = {
+            "title": "Lab X shipped model Y with 128k context",
+            "summary": "Lab X shipped model Y in the API today with a 128k context window and cheaper long context.",
+            "url": "https://labx.example/model-y",
+            "source": "Lab X",
+        }
 
         with patch("src.news_summarizer.OpenAI", return_value=client):
-            enriched = summarize_release({"title": "t", "summary": "s"}, "key")
+            enriched = summarize_release(item, "key")
 
         for field in SUMMARY_FIELDS:
             assert enriched[field]
         assert enriched["release_type"] == "model"
+        assert enriched["grounding_passed"] is True
+        assert enriched["verification_scope"] == "deterministic_artifacts_only"
 
     def test_an_empty_reply_is_logged_with_its_finish_reason(self):
         """A reasoning model spends the ceiling on reasoning before it writes."""
@@ -280,8 +292,13 @@ class TestALostBriefSaysWhyItWasLost:
 
         with patch("src.news_summarizer.OpenAI", return_value=client), \
                 patch("src.news_summarizer.logger") as log:
-            item = {"title": "t", "summary": "s"}
-            assert summarize_release(item, "key") == item
+            item = {
+                "title": "Lab X ships model Y",
+                "summary": "Detailed release description with 128k context window and API access today.",
+                "url": "https://labx.example/model-y",
+            }
+            result = summarize_release(item, "key")
+            assert result["grounding_passed"] is False
 
         warning = " ".join(str(c) for c in log.warning.call_args_list)
         assert "RuntimeError" in warning

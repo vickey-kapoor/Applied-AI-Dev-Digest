@@ -15,10 +15,12 @@ from src.constants import (
     EXCLUDE_TITLE_PATTERNS,
     REQUEST_TIMEOUT,
 )
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
+_LAST_SINGLE_FEED_OK = True
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -111,10 +113,13 @@ def _fetch_single_feed(source: str, url: str, max_age_hours: int, max_per_source
     N was 5 regardless of how much a lab had published; max_per_source is now
     only a safety bound against a pathological feed.
     """
+    global _LAST_SINGLE_FEED_OK
+    _LAST_SINGLE_FEED_OK = True
     try:
         feed = _parse_blog_feed(url)
 
         if feed.bozo and not feed.entries:
+            _LAST_SINGLE_FEED_OK = False
             logger.warning("%s feed parse error — no entries returned", source)
             return []
 
@@ -169,9 +174,11 @@ def _fetch_single_feed(source: str, url: str, max_age_hours: int, max_per_source
         return filtered
 
     except socket.timeout:
+        _LAST_SINGLE_FEED_OK = False
         logger.error("%s blog request timed out", source)
         return []
     except Exception:
+        _LAST_SINGLE_FEED_OK = False
         logger.error("Failed to fetch %s blog", source)
         return []
 
@@ -191,11 +198,29 @@ def fetch_blog_posts(max_results: int = 5, max_age_hours: int = DIGEST_MAX_AGE_H
     Returns:
         List of normalized post dictionaries
     """
+    global _LAST_SINGLE_FEED_OK
     all_posts = []
+    attempted = 0
+    succeeded = 0
+    failed = 0
 
     for source, url in BLOG_FEEDS.items():
+        attempted += 1
+        _LAST_SINGLE_FEED_OK = True
         posts = _fetch_single_feed(source, url, max_age_hours, BLOG_MAX_PER_SOURCE)
+        if _LAST_SINGLE_FEED_OK:
+            succeeded += 1
+        else:
+            failed += 1
         all_posts.extend(posts)
+
+    record_source_health(
+        "Blogs",
+        attempted=attempted,
+        succeeded=succeeded,
+        failed=failed,
+        error="all_blog_feeds_failed" if attempted and succeeded == 0 else "",
+    )
 
     # Sort by published date (most recent first)
     all_posts.sort(

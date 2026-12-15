@@ -28,6 +28,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from src.constants import HF_MAX_PAPERS, HF_MIN_UPVOTES, REQUEST_TIMEOUT, USER_AGENT
+from src.fetchers._health import record_source_health
 from src.logger import get_logger
 
 logger = get_logger(__name__)
@@ -87,13 +88,42 @@ def fetch_huggingface_papers(filter_keywords: list[str] | None = None) -> list[d
     least one keyword are returned. Returns up to HF_MAX_PAPERS items.
     """
     now = datetime.now(timezone.utc)
-    data = _fetch_day(now.strftime("%Y-%m-%d"))
+    attempted = 0
+    succeeded = 0
+    failed = 0
+
+    def _fetch_day_tracked(date_str: str) -> list:
+        nonlocal attempted, succeeded, failed
+        attempted += 1
+        url = f"{HF_DAILY_PAPERS_URL}?date={date_str}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+                payload = json.loads(resp.read())
+        except Exception:
+            failed += 1
+            logger.error("Could not fetch Hugging Face daily papers for %s", date_str)
+            return []
+        if not isinstance(payload, list):
+            failed += 1
+            logger.warning("Unexpected HF daily papers response format for %s", date_str)
+            return []
+        succeeded += 1
+        return payload
+
+    data = _fetch_day_tracked(now.strftime("%Y-%m-%d"))
     if not data:
-        # Today's list is published some hours into the UTC day; before that
-        # the endpoint answers with an empty list rather than an error.
         yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
         logger.info("No daily papers listed for today yet — trying %s", yesterday)
-        data = _fetch_day(yesterday)
+        data = _fetch_day_tracked(yesterday)
+
+    record_source_health(
+        "HF Papers",
+        attempted=attempted,
+        succeeded=succeeded,
+        failed=failed,
+        error="hf_daily_papers_failed" if attempted and succeeded == 0 else "",
+    )
 
     papers = []
 

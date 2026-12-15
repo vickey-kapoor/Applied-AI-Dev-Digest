@@ -265,7 +265,7 @@ class TestInputLabelling:
 class TestAttachArticleText:
     """Candidates are opened before ranking, not only the winner after it."""
 
-    @patch("src.article_fetcher.fetch_article_text", return_value="the body text")
+    @patch("src.article_fetcher.fetch_article_with_provenance", return_value=("the body text", "direct"))
     def test_attaches_text_to_every_candidate(self, mock_fetch):
         items = [
             {"title": "a", "url": "https://lab.example/a"},
@@ -277,7 +277,7 @@ class TestAttachArticleText:
         assert [r["article_text"] for r in result] == ["the body text"] * 2
         assert mock_fetch.call_count == 2
 
-    @patch("src.article_fetcher.fetch_article_text", return_value="fetched")
+    @patch("src.article_fetcher.fetch_article_with_provenance", return_value=("fetched", "direct"))
     def test_does_not_refetch_text_a_fetcher_already_supplied(self, mock_fetch):
         """The OpenAI changelog carries its own; its URL holds all 180 entries."""
         items = [
@@ -291,7 +291,7 @@ class TestAttachArticleText:
         assert result[1]["article_text"] == "fetched"
         mock_fetch.assert_called_once_with("https://lab.example/b")
 
-    @patch("src.article_fetcher.fetch_article_text", return_value="")
+    @patch("src.article_fetcher.fetch_article_with_provenance", return_value=("", "direct"))
     def test_a_failed_fetch_leaves_the_item_on_its_summary(self, _mock_fetch):
         items = [{"title": "a", "url": "https://lab.example/a", "summary": "the blurb"}]
 
@@ -300,7 +300,7 @@ class TestAttachArticleText:
         assert "article_text" not in result[0]
         assert result[0]["summary"] == "the blurb"
 
-    @patch("src.article_fetcher.fetch_article_text", return_value="body")
+    @patch("src.article_fetcher.fetch_article_with_provenance", return_value=("body", "direct"))
     def test_order_survives_concurrent_fetching(self, _mock_fetch):
         items = [{"title": str(i), "url": f"https://lab.example/{i}"} for i in range(12)]
 
@@ -308,7 +308,7 @@ class TestAttachArticleText:
 
         assert [r["title"] for r in result] == [str(i) for i in range(12)]
 
-    @patch("src.article_fetcher.fetch_article_text", return_value="body")
+    @patch("src.article_fetcher.fetch_article_with_provenance", return_value=("body", "direct"))
     def test_does_not_mutate_the_input_items(self, _mock_fetch):
         item = {"title": "a", "url": "https://lab.example/a"}
 
@@ -316,7 +316,7 @@ class TestAttachArticleText:
 
         assert "article_text" not in item
 
-    @patch("src.article_fetcher.fetch_article_text")
+    @patch("src.article_fetcher.fetch_article_with_provenance")
     def test_skips_items_with_no_url(self, mock_fetch):
         result = attach_article_text([{"title": "a", "summary": "s"}])
 

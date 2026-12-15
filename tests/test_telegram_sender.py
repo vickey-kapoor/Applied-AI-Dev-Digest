@@ -160,46 +160,38 @@ class TestSendTelegramMessage:
     """Tests for Telegram message sending."""
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_success(self, mock_post):
-        mock_response = Mock()
-        mock_response.json.return_value = {"ok": True}
+    def test_send_message_success(self, mock_post, claim_for):
+        claim = claim_for("Test message")
+        mock_response = Mock(status_code=200)
+        mock_response.json.return_value = {"ok": True, "result": {"message_id": 1}}
         mock_response.raise_for_status = Mock()
         mock_post.return_value = mock_response
 
-        result = send_telegram_message("test_token", "12345", "Test message")
+        result = send_telegram_message("test_token", "12345", "Test message", claim=claim)
 
         assert result is True
         mock_post.assert_called_once()
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_failure(self, mock_post):
+    def test_send_message_failure(self, mock_post, claim_for):
+        claim = claim_for("Test message")
         mock_post.side_effect = Exception("API Error")
 
         with pytest.raises(Exception):
-            send_telegram_message("test_token", "12345", "Test message")
+            send_telegram_message("test_token", "12345", "Test message", claim=claim)
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_truncates_long_message(self, mock_post):
-        mock_response = Mock()
-        mock_response.json.return_value = {"ok": True}
-        mock_response.raise_for_status = Mock()
-        mock_post.return_value = mock_response
-
+    def test_send_message_refuses_oversize_payload(self, mock_post, claim_for):
+        from src.telegram_sender import PreDeliveryError
         long_message = "A" * 5000
-        send_telegram_message("test_token", "12345", long_message)
-
-        # Verify the message sent was truncated
-        call_args = mock_post.call_args
-        sent_message = call_args[1]["json"]["text"] if "json" in call_args[1] else call_args[0][1]["text"]
-        assert len(sent_message) <= 4096
+        claim = claim_for(long_message)
+        with pytest.raises(PreDeliveryError):
+            send_telegram_message("test_token", "12345", long_message, claim=claim)
+        mock_post.assert_not_called()
 
 
-class TestHeadlines:
-    """The pool holds ~20 candidates a day and only the top pick was shown.
-
-    'Staying up to date' needs the sweep as well as the detail, so the rest
-    arrive as one-line headlines under the brief.
-    """
+class TestSingleTopicPolicy:
+    """Approved policy: strictly maximum one topic per day on Telegram, zero extra headlines."""
 
     def _top(self):
         return {
@@ -211,69 +203,27 @@ class TestHeadlines:
         }
 
     def test_no_headlines_when_there_are_none(self):
-        """A one-item day must not render an empty section header."""
         msg = format_digest_message(self._top())
         assert "Also today" not in msg
 
-    def test_headlines_render_with_link_and_source(self):
-        msg = format_digest_message(self._top(), also=[
-            {"title": "vLLM 0.12 lands", "source": "Together AI", "url": "https://x.dev/v"},
-        ])
-        assert "*Also today*" in msg
-        assert "[vLLM 0.12 lands](https://x.dev/v)" in msg
-        assert "Together AI" in msg
+    def test_secondary_headlines_are_never_rendered(self):
+        msg = format_digest_message(
+            self._top(),
+            also=[
+                {"title": "vLLM 0.12 lands", "source": "Together AI", "url": "https://x.dev/v"},
+                {"title": "Second thing", "source": "S", "url": "https://x.dev/2"},
+            ],
+        )
+        assert "Also today" not in msg
+        assert "vLLM 0.12 lands" not in msg
+        assert "Second thing" not in msg
+        assert HEADLINE_LIMIT == 0
 
-    def test_headlines_are_capped(self):
-        extras = [
-            {"title": f"Item {i}", "source": "S", "url": f"https://x.dev/{i}"}
-            for i in range(12)
-        ]
-        msg = format_digest_message(self._top(), also=extras)
-        assert msg.count("•") == HEADLINE_LIMIT
-
-    def test_headline_without_a_url_still_renders(self):
-        msg = format_digest_message(self._top(), also=[{"title": "No link", "source": "S"}])
-        assert "No link" in msg
-
-    def test_headline_titles_are_escaped(self):
-        """Unescaped markdown in a title would break the whole message."""
-        msg = format_digest_message(self._top(), also=[
-            {"title": "A *bold* claim_here", "source": "S", "url": "https://x.dev/1"},
-        ])
-        assert "\\*bold\\*" in msg
-
-    def test_headlines_appear_on_the_flat_summary_fallback_too(self):
-        """An item with no structured brief still takes the other headlines."""
+    def test_secondary_headlines_omitted_on_flat_summary_too(self):
         flat = {"title": "T", "source": "S", "url": "https://x.dev/t", "summary": "Plain."}
-        msg = format_digest_message(flat, also=[
-            {"title": "Second thing", "source": "S", "url": "https://x.dev/2"},
-        ])
-        assert "Second thing" in msg
-
-
-class TestHeadlineNotes:
-    """The ranker writes the headline line; the title is only a fallback."""
-
-    def _top(self):
-        return {"title": "Top", "source": "S", "url": "https://x.dev/t", "what_shipped": "W"}
-
-    def test_note_replaces_the_bare_title(self):
-        msg = format_digest_message(self._top(), also=[{
-            "title": "vLLM v0.12 released",
-            "headline_note": "vLLM 0.12: 2x throughput on MoE models",
-            "source": "GitHub", "url": "https://x.dev/v",
-        }])
-        assert "2x throughput on MoE models" in msg
-        assert "vLLM v0.12 released" not in msg
-
-    def test_title_is_used_when_no_note_was_written(self):
-        msg = format_digest_message(self._top(), also=[
-            {"title": "Plain title", "source": "S", "url": "https://x.dev/p"},
-        ])
-        assert "Plain title" in msg
-
-    def test_notes_are_escaped(self):
-        msg = format_digest_message(self._top(), also=[{
-            "title": "t", "headline_note": "Cuts cost 2*_fold_", "source": "S", "url": "https://x.dev/1",
-        }])
-        assert "2\\*" in msg
+        msg = format_digest_message(
+            flat,
+            also=[{"title": "Second thing", "source": "S", "url": "https://x.dev/2"}],
+        )
+        assert "Also today" not in msg
+        assert "Second thing" not in msg

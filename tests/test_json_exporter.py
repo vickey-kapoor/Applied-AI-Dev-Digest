@@ -136,13 +136,17 @@ class TestDigestRunTimestamp:
     """
 
     def test_new_entry_records_run_at(self, data_dir):
+        from datetime import datetime
+
         json_exporter.export_digest(top_paper_id="p1", papers_fetched=5)
 
         data = json.loads((data_dir / "digests.json").read_text(encoding="utf-8"))
         entry = data["digests"][0]
 
         assert entry["run_at"].endswith("Z")
-        assert entry["run_at"].startswith(entry["date"])
+        parsed_utc = datetime.fromisoformat(entry["run_at"].replace("Z", "+00:00"))
+        assert entry["date"] == json_exporter._local_date_for_dt(parsed_utc)
+        assert entry["local_date"] == entry["date"]
 
     def test_second_run_same_date_preserves_the_first_timestamp(self, data_dir):
         """Two runs on one UTC date must not silently overwrite each other."""

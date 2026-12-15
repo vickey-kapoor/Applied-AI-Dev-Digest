@@ -99,7 +99,12 @@ class TestFullPipelineFlow:
             "published": "2024-07-18T00:00:00",
             "type": "announcement",
         }
-        enriched = {**paper, "summary": "Short", "detailed_summary": "Detailed"}
+        enriched = {
+            **paper,
+            "summary": "Short",
+            "detailed_summary": "Detailed",
+            "grounding_passed": True,
+        }
 
         mock_fetch.return_value = [paper]
         mock_rank.return_value = [paper]

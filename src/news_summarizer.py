@@ -16,8 +16,14 @@ from src.constants import (
     OPENAI_MAX_TOKENS_BUNDLE,
     OPENAI_REASONING_EFFORT,
 )
+from src.grounding import (
+    canonicalize_url,
+    has_groundable_content,
+    validate_summary_payload,
+    verify_summary_grounding,
+)
 from src.logger import get_logger
-from src.openai_call import call_json, json_schema_format, reply_text
+from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
@@ -136,20 +142,56 @@ DETAIL_SECTIONS = (
 
 
 def summarize_release(item: dict, api_key: str) -> dict:
-    """Generate a structured lab-release brief in a single model call.
+    """Generate a grounded, verified structured brief in a single model call.
 
-    Returns the original item unchanged if the request fails.
+    Preserves original source content (``raw_summary``) and ``provenance``
+    separately from generated fields, fails closed on ungroundable source text
+    or malformed/unverified output, and sets explicit ``grounding_passed`` and
+    ``verification_scope = "deterministic_artifacts_only"``.
     """
     if not api_key:
         return item
 
-    client = OpenAI(api_key=api_key)
-    title, source, description, body_label = _prepare_inputs(item)
+    raw_summary = (
+        item.get("raw_summary")
+        if item.get("raw_summary") is not None
+        else item.get("summary", "")
+    ) or ""
+    url = (item.get("url") or "").strip()
+    canonical_url = item.get("canonical_url") or canonicalize_url(url)
 
-    # Title, source and body all come from someone else's page. They go inside
-    # markers carrying an id minted for this call, with the rule above them, so
-    # the model is told where the data starts and that it is data. See
-    # src/ai_text.py.
+    base_result = item.copy()
+    base_result["raw_summary"] = raw_summary
+    base_result.setdefault(
+        "provenance",
+        {
+            "source": item.get("source", "Unknown"),
+            "url": url,
+            "canonical_url": canonical_url,
+            "published": item.get("published", ""),
+            "type": item.get("type", "announcement"),
+            "article_fetch_method": item.get("article_fetch_method", "none"),
+            "used_reader_proxy": bool(item.get("used_reader_proxy", False)),
+            "content_chars": len((item.get("article_text") or "").strip() or raw_summary),
+        },
+    )
+    base_result["verification_scope"] = "deterministic_artifacts_only"
+
+    groundable, ground_reason = has_groundable_content(base_result)
+    if not groundable:
+        logger.warning(
+            "Skipping summarization for '%s' — insufficient source content (%s)",
+            item.get("title", ""),
+            ground_reason,
+        )
+        base_result["grounding_passed"] = False
+        base_result["grounding_status"] = f"insufficient_source_content:{ground_reason}"
+        base_result["grounding_violations"] = [ground_reason]
+        return base_result
+
+    client = OpenAI(api_key=api_key)
+    title, source, description, body_label = _prepare_inputs(base_result)
+
     nonce = new_block_nonce()
     item_block = untrusted_block(
         "ITEM",
@@ -159,6 +201,7 @@ def summarize_release(item: dict, api_key: str) -> dict:
 
     prompt = f"""You are briefing an applied AI engineer: someone who builds production systems on models — serving them, evaluating them, wiring them into agents and products. Write for what they have to decide, not for what is notable about the field.
 Be concrete and factual. No hype, no marketing language. Prefer specifics — model names, numbers, prices, dates — over adjectives.
+Use ONLY facts, URLs, commands, numbers, and specifications explicitly stated in the item block below. Never invent URLs, pip/CLI install commands, extras, or benchmark numbers.
 If the text below does not state something, say so rather than inventing it. A thin teaser is not licence to guess — write "Not stated" and let the reader click through.
 
 {UNTRUSTED_DATA_RULE}
@@ -177,26 +220,42 @@ Return JSON (no markdown fences):
 
     try:
         content = _call_openai(client, prompt)
-        # Strip markdown fences if model adds them
-        content = content.strip()
+        content = (content or "").strip()
         if content.startswith("```"):
             content = content.split("\n", 1)[-1]
         if content.endswith("```"):
             content = content.rsplit("```", 1)[0]
         content = content.strip()
 
-        parsed = json.loads(content)
-        if not isinstance(parsed, dict):
-            return item
+        parsed = json.loads(content, object_pairs_hook=unique_fields)
+        # JSON mode can return a valid object that violates the brief schema.
+        # Keep this retryable, separate from a well-formed but unsupported claim.
+        valid, errors = validate_summary_payload(
+            parsed, SUMMARY_FIELDS, enum_constraints={"release_type": RELEASE_TYPES},
+        )
+        if not valid or parsed.keys() != SUMMARY_SCHEMA["properties"].keys():
+            base_result["grounding_passed"] = False
+            base_result["grounding_status"] = "invalid_summary_payload"
+            base_result["grounding_violations"] = errors or ["unexpected_fields"]
+            return base_result
 
-        enriched = item.copy()
+        passed, violations = verify_summary_grounding(parsed, base_result)
+        if not passed:
+            logger.warning(
+                "Summary failed deterministic grounding for '%s': %s",
+                item.get("title", ""),
+                "; ".join(violations),
+            )
+            base_result["grounding_passed"] = False
+            base_result["grounding_status"] = "failed_grounding"
+            base_result["grounding_violations"] = violations
+            return base_result
 
-        # Store structured fields
+        enriched = base_result.copy()
         for key in SUMMARY_FIELDS:
             if parsed.get(key):
                 enriched[key] = parsed[key]
 
-        # Build short summary for backward compat (Telegram fallback, KV, etc.)
         parts = []
         if parsed.get("what_shipped"):
             parts.append(parsed["what_shipped"])
@@ -205,7 +264,6 @@ Return JSON (no markdown fences):
         if parts:
             enriched["summary"] = " ".join(parts)
 
-        # Build the long-form brief
         detail_parts = []
         for key, label in DETAIL_SECTIONS:
             if parsed.get(key):
@@ -213,10 +271,13 @@ Return JSON (no markdown fences):
         if detail_parts:
             enriched["detailed_summary"] = "\n\n".join(detail_parts)
 
+        enriched["grounding_passed"] = True
+        enriched["grounding_status"] = "deterministic_checks_passed"
+        enriched["grounding_violations"] = []
         return enriched
     except Exception as e:
-        # With the reason: this handler covers the API call, the JSON parse and
-        # the field extraction alike, and "Could not generate summaries" told
-        # the three apart not at all. The digest still ships, on the feed blurb.
         logger.warning("Could not generate summaries: %s: %s", type(e).__name__, e)
-        return item
+        base_result["grounding_passed"] = False
+        base_result["grounding_status"] = f"summary_generation_failed:{type(e).__name__}"
+        base_result["grounding_violations"] = [f"exception:{type(e).__name__}"]
+        return base_result

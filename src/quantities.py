@@ -1,0 +1,177 @@
+"""Exact, bounded engineering quantities for deterministic grounding."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+
+_POWERS = {"": 0, "k": 3, "thousand": 3, "m": 6, "million": 6,
+           "b": 9, "billion": 9, "t": 12, "trillion": 12}
+_SCALE = "|".join(sorted(filter(None, _POWERS), key=len, reverse=True))
+_UNITS = {
+    "token": "tokens?|toks?", "parameter": "params?|parameters?",
+    "gpu": "gpus?", "tpu": "tpus?", "h100": "h100s?", "b200": "b200s?",
+    "commit": "commits?", "contributor": "contributors?", "request": "requests?",
+    "ms": "ms|milliseconds?", "second": "s|seconds?|secs?",
+    "minute": "min|minutes?", "hour": "hrs?|hours?",
+    "watt": "w|watts?", "joule": "j|joules?", "kwh": "kwh",
+    "tps": "tps", "qps": "qps", "rps": "rps", "fps": "fps",
+    "us": "us|µs|μs|microseconds?", "ns": "ns|nanoseconds?",
+    "byte": "bytes?", "bit": "bits?",
+    **{u: u + "s?" for u in ("kbit", "mbit", "gbit", "tbit", "pbit", "ebit",
+                             "kibit", "mibit", "gibit", "tibit", "pibit", "eibit")},
+    **{u: u for u in ("kb", "mb", "gb", "tb", "pb", "kib", "mib", "gib", "tib", "pib",
+                       "hz", "khz", "mhz", "ghz", "bps", "kbps", "mbps", "gbps", "tbps",
+                       "flops", "gflops", "tflops", "pflops", "mw", "kw")},
+    "percent": "percent|pct|per cent", "multiplier": "x|fold|times",
+    "sample": "samples?", "document": "documents?", "user": "users?",
+}
+_UNIT = "|".join(f"(?P<{name}>{pattern})" for name, pattern in _UNITS.items())
+# Consume the entire numeral before validation. A malformed group must never
+# become evidence via a valid-looking suffix (e.g. 1,00,000 or 1e6).
+_WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+_WORD = "|".join(_WORDS + "thirty forty fifty sixty seventy eighty ninety hundred".split())
+_NUMBER = re.compile(
+    r"(?<![\w.])(?P<money>\$\s*)?(?P<number>[+-]?(?:\d+(?:[.,_]\d+)*|\.\d+)"
+    rf"(?:e[+-]?\d+)?|a(?=\s+(?:thousand|million|billion|trillion)\b)|(?:{_WORD})\b(?:[ -]+(?:{_WORD})\b)*)", re.I)
+_VALID = re.compile(r"-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?")
+_SUFFIX = re.compile(
+    rf"[ \t-]*(?P<scale>{_SCALE})?\b[ \t-]*(?:(?:input|output|context|training|cached)[ \t-]+)?"
+    rf"(?:{_UNIT})\b", re.I)
+_BARE_UNIT = re.compile(rf"[ \t-]*(?:{_UNIT})\b", re.I)
+_MAGNITUDE = re.compile(rf"[ \t]*(?P<scale>{_SCALE})\b", re.I)
+_RATE = re.compile(r"[ \t]*(?:/|per\b)[ \t]*(s|sec(?:ond)?s?|min(?:ute)?s?|hours?|requests?)\b", re.I)
+_PERCENT = re.compile(r"[ \t]*%")
+_PER = re.compile(r"[ \t]*(?:/|per\b)[ \t]*", re.I)
+_CONTEXT = re.compile(r"\b(input|output|context|training|cached|latency|throughput|memory)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Quantity:
+    value: Decimal
+    unit: str
+    context: frozenset[str]
+    denominator: tuple[Decimal, str] | None = None
+
+
+def _value(raw: str, scale: str) -> Decimal | None:
+    if raw == "a":
+        raw = "1"
+    if raw in _WORDS:
+        raw = str(_WORDS.index(raw))
+    if raw.startswith("+"):
+        raw = raw[1:]
+    if len(raw) > 128 or not _VALID.fullmatch(raw):
+        return None
+    # Adjust the exponent directly, avoiding both binary floats and Decimal
+    # arithmetic's default 28-significant-digit rounding.
+    sign, digits, exp = Decimal(raw.replace(",", "")).as_tuple()
+    return Decimal((sign, digits, exp + _POWERS[scale]))
+
+
+def _suffix(text: str, pos: int) -> tuple[str, str, int]:
+    if percent := _PERCENT.match(text, pos):
+        return "", "percent", percent.end()
+    match = _SUFFIX.match(text, pos) or _BARE_UNIT.match(text, pos)
+    if match:
+        unit = match.lastgroup
+        end = match.end()
+        rate = _RATE.match(text, end)
+        if rate:
+            basis = rate[1]
+            if basis.startswith("s"):
+                basis = "s"
+            elif basis.startswith("min"):
+                basis = "min"
+            else:
+                basis = basis.rstrip("s")
+            unit += "/" + basis
+            end = rate.end()
+        return match.groupdict().get("scale") or "", unit, end
+    magnitude = _MAGNITUDE.match(text, pos)
+    if magnitude:
+        return magnitude["scale"], "count", magnitude.end()
+    return "", "", pos
+
+
+def _specs(text: str):
+    """Yield complete spans, including optional rates and price denominators."""
+    pos = 0
+    while number := _NUMBER.search(text, pos):
+        pos = number.end()
+        scale, unit, end = _suffix(text, pos)
+        denominator = None
+        if number["money"]:
+            unit = "usd"
+            magnitude = _MAGNITUDE.match(text, pos)
+            scale = magnitude["scale"] if magnitude else ""
+            end = magnitude.end() if magnitude else pos
+            per = _PER.match(text, end)
+            if per:
+                count = _NUMBER.match(text, per.end())
+                factor, basis, end = _suffix(text, count.end() if count else per.end())
+                divisor = _value(count["number"] if count else "1", factor)
+                if not divisor or divisor < 0 or not basis or basis == "count":
+                    yield number.start(), end, None
+                    pos = end
+                    continue
+                denominator = divisor, basis
+        if not unit:
+            continue
+        value = _value(number["number"], scale)
+        pos = end
+        if (_PER.match(text, end) or _MAGNITUDE.match(text, end)
+                or re.search(r"\d\s*(?:-|to)\s*$", text[:number.start()])):
+            value = None
+        spec = (value, unit, denominator) if value is not None else None
+        yield number.start(), end, spec
+
+
+_SEPARATOR = re.compile(r"\b(?:with|plus|vs|versus|compared to|and|or)\b|[,;()/]")
+
+
+def quantities(clause: str):
+    """Each qualifier belongs to at most one span. Reject uncertain bindings."""
+    # Preserve the bit/byte distinction before case folding unit symbols.
+    text = re.sub(r"(?<![a-zA-Z])([kKMGTPE]i?)b\b", r"\1bit", clause)
+    text = text.lower().replace("\u00a0", " ").replace("\u202f", " ")
+    text = re.sub(r"([+−-])\s*\$\s*(?=\d)", r"$\1", text)
+    text = re.sub(r"([+−-])\s*(?=\d)", lambda m: "+" if m[1] == "+" else "-", text)
+    spans = list(_specs(text))
+    left = 0
+    for index, (start, end, spec) in enumerate(spans):
+        right = len(text)
+        if index + 1 < len(spans):
+            next_start = spans[index + 1][0]
+            separator = _SEPARATOR.search(text, end, next_start)
+            if separator:
+                right = separator.start()
+            elif _CONTEXT.search(text, end, next_start):
+                # A qualifier between two unseparated values could modify either.
+                yield None
+                return
+            else:
+                right = end
+        context = frozenset(_CONTEXT.findall(text, left, right))
+        left = right
+        if spec is None or {"input", "output"} <= context:
+            yield None
+            continue
+        value, unit, denominator = spec
+        yield Quantity(value, unit, context, denominator)
+
+
+def unsupported_quantities(generated: list[str], evidence: list[str]) -> list[str]:
+    supported = {q for clause in evidence for q in quantities(clause) if q is not None}
+    errors = []
+    for clause in generated:
+        for claim in quantities(clause):
+            if claim is None:
+                errors.append("ambiguous_quantity")
+            elif not any(
+                claim.value == source.value and claim.unit == source.unit
+                and claim.denominator == source.denominator and claim.context <= source.context
+                for source in supported
+            ):
+                errors.append(f"unverified_{'currency' if claim.unit == 'usd' else 'tech_spec'}:"
+                              f"{claim.value} {claim.unit}")
+    return errors

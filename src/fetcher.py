@@ -19,6 +19,7 @@ from src.constants import (
     OPENAI_CHANGELOG_SOURCE,
     THREAD_POOL_WORKERS,
 )
+from src.fetchers._health import reset_source_health, snapshot_source_health
 from src.fetchers.anthropic_fetcher import fetch_anthropic_posts
 from src.fetchers.anthropic_release_notes_fetcher import fetch_anthropic_release_notes
 from src.fetchers.blog_fetcher import fetch_blog_posts
@@ -26,10 +27,39 @@ from src.fetchers.github_fetcher import fetch_github_releases
 from src.fetchers.hackernews_fetcher import fetch_hackernews_stories
 from src.fetchers.huggingface_fetcher import fetch_huggingface_papers
 from src.fetchers.openai_changelog_fetcher import fetch_openai_changelog
+from src.grounding import has_groundable_content
 from src.logger import get_logger
 from src.topic_config import best_topic_id, get_active_topics
 
 logger = get_logger(__name__)
+
+# Structured health summary of the most recent fetch_all() call
+_LAST_FETCH_HEALTH: dict = {
+    "total_sources": 0,
+    "succeeded_sources": [],
+    "failed_sources": {},
+    "all_failed": False,
+    "partial_outage": False,
+    "items_raw": 0,
+}
+
+
+class AllSourcesFailedError(RuntimeError):
+    """Raised when every configured source collector fails operationally."""
+
+    def __init__(self, health: dict):
+        self.health = dict(health)
+        failed = ", ".join(sorted(health.get("failed_sources", {}).keys()))
+        super().__init__(f"All {health.get('total_sources', 0)} source collectors failed: {failed}")
+
+
+def get_last_fetch_health() -> dict:
+    """Return structured source health diagnostics from the most recent fetch_all() run."""
+    return {
+        **_LAST_FETCH_HEALTH,
+        "succeeded_sources": list(_LAST_FETCH_HEALTH.get("succeeded_sources", [])),
+        "failed_sources": dict(_LAST_FETCH_HEALTH.get("failed_sources", {})),
+    }
 
 # Blog candidates pulled before ranking — kept above DIGEST_MAX_RESULTS so a
 # dozen lab feeds each get a real shot at the daily pick.
@@ -238,6 +268,40 @@ CURATED_SOURCES = frozenset(BLOG_FEEDS) | {
 # different ones describe different releases however similar they read.
 _VERSION_TOKEN = re.compile(r"\bv?\d+(?:[.\-]\d+)+\b|\bv\d+\b")
 
+# Model/product family + version pairs so conflicting versions (e.g. GPT-5.4 vs GPT-5.5,
+# Claude 4.5 vs 4.6, vLLM v0.20 vs v0.21) NEVER merge regardless of headline similarity.
+_MODEL_VERSION_FAMILY_RE = re.compile(
+    r"\b(gpt|claude|gemini|llama|qwen|deepseek|mistral|grok|vllm|sglang|pytorch|ray)\b"
+    r"[\s\-]*v?(\d+(?:\.\d+)*(?:[a-z])?)\b",
+    re.IGNORECASE,
+)
+
+# Distinct downstream event signals that separate e.g. a model launch from a later
+# outage, latency regression, postmortem, vulnerability, or benchmark critique.
+_DISTINCT_EVENT_RE = re.compile(
+    r"\b(postmortem|outage|incident|regression|vulnerability|cve|exploit|deprecation|"
+    r"pricing|benchmark|critique|audit|fine[- ]?tuning|quantization|distillation)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_model_versions(text: str) -> dict[str, set[str]]:
+    """Extract {family: {version_strings}} from text."""
+    versions: dict[str, set[str]] = {}
+    for family, ver in _MODEL_VERSION_FAMILY_RE.findall(text or ""):
+        versions.setdefault(family.lower(), set()).add(ver.lower())
+    return versions
+
+
+def _has_conflicting_model_versions(title_a: str, title_b: str) -> bool:
+    """Return True if two titles name the same model/product family with conflicting versions."""
+    va = _extract_model_versions(title_a)
+    vb = _extract_model_versions(title_b)
+    for fam in set(va) & set(vb):
+        if va[fam] != vb[fam] and not (va[fam] & vb[fam]):
+            return True
+    return False
+
 
 def _fuzzy_title(title: str) -> str:
     """Reduce a title to bare words for similarity comparison.
@@ -263,16 +327,28 @@ def _is_same_story(a: dict, b: dict, threshold: float) -> bool:
     real data was same-source — "anthropic-sdk-python v1.3.0" and "v1.2.0"
     score 0.97 but are distinct releases, as do "GLM-5.3" and "GLM 5.2".
     Coverage of one launch, by contrast, shows up under different sources.
-    Differing version tokens veto a match outright.
+    Conflicting model/product versions and distinct downstream events (e.g.
+    launch vs. latency regression postmortem) veto a match outright.
     """
     if a.get("source", "") == b.get("source", ""):
         return False
 
-    title_a, title_b = _fuzzy_title(a.get("title", "")), _fuzzy_title(b.get("title", ""))
+    raw_a, raw_b = a.get("title", "") or "", b.get("title", "") or ""
+    title_a, title_b = _fuzzy_title(raw_a), _fuzzy_title(raw_b)
     if not title_a or not title_b:
         return False
 
-    if _version_tokens(a.get("title", "")) != _version_tokens(b.get("title", "")):
+    if _has_conflicting_model_versions(raw_a, raw_b):
+        return False
+
+    if _version_tokens(raw_a) != _version_tokens(raw_b):
+        return False
+
+    # Distinct downstream events (e.g. a launch vs. a later regression postmortem)
+    # must not collapse into one story merely because they share a model name.
+    events_a = {m.lower() for m in _DISTINCT_EVENT_RE.findall(raw_a)}
+    events_b = {m.lower() for m in _DISTINCT_EVENT_RE.findall(raw_b)}
+    if events_a != events_b:
         return False
 
     return SequenceMatcher(None, title_a, title_b).ratio() >= threshold
@@ -329,6 +405,23 @@ def _deduplicate_by_similarity(items: list[dict], threshold: float) -> list[dict
     return kept
 
 
+def _prioritize_groundable(items: list[dict]) -> list[dict]:
+    """Place groundable items ahead of ungroundable ones while preserving order within each group.
+
+    Prevents newer ungroundable stubs (e.g. HN point/comment blurbs) from starving out
+    older groundable releases before final ``[:max_results]`` truncation.
+    """
+    groundable = []
+    ungroundable = []
+    for item in items:
+        ok, _ = has_groundable_content(item)
+        if ok:
+            groundable.append(item)
+        else:
+            ungroundable.append(item)
+    return groundable + ungroundable
+
+
 def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -> list[dict]:
     """Fetch items from all sources in parallel, deduplicate, and sort by date.
 
@@ -339,6 +432,9 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
     Returns:
         Combined, deduplicated, keyword-filtered, and sorted list of items
     """
+    global _LAST_FETCH_HEALTH
+    reset_source_health()
+
     fetchers = [
         ("Blogs", lambda: fetch_blog_posts(max_results=BLOG_MAX_RESULTS, max_age_hours=DIGEST_MAX_AGE_HOURS)),
         ("GitHub", fetch_github_releases),
@@ -350,6 +446,8 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
     ]
 
     all_items: list[dict] = []
+    succeeded_sources: list[str] = []
+    failed_sources: dict[str, str] = {}
 
     with ThreadPoolExecutor(max_workers=THREAD_POOL_WORKERS) as executor:
         future_to_source = {
@@ -363,8 +461,48 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
                 results = future.result()
                 logger.info("Fetched %d items from %s", len(results), source)
                 all_items.extend(results)
-            except Exception:
-                logger.error("Failed to fetch from %s", source)
+            except Exception as exc:
+                failed_sources[source] = f"{type(exc).__name__}: {exc}"
+                logger.error("Failed to fetch from %s: %s", source, exc)
+
+    # Reconcile internal collector health (catches fetchers that swallowed all HTTP/feed errors)
+    per_source_health = snapshot_source_health()
+    for name, _ in fetchers:
+        if name in failed_sources:
+            continue
+        info = per_source_health.get(name)
+        if info and info.get("attempted", 0) > 0 and info.get("succeeded", 0) == 0:
+            failed_sources[name] = info.get("error") or "all_requests_failed"
+            logger.error("Collector %s failed all %d request(s)", name, info["attempted"])
+        else:
+            succeeded_sources.append(name)
+
+    all_failed = len(failed_sources) == len(fetchers)
+    # A surviving subrequest allows delivery, but cannot prove a quiet day.
+    for name in succeeded_sources:
+        info = per_source_health.get(name, {})
+        if info.get("failed", 0):
+            failed_sources[name] = info.get("error") or "partial_request_failure"
+    partial_outage = bool(failed_sources) and not all_failed
+    _LAST_FETCH_HEALTH = {
+        "total_sources": len(fetchers),
+        "succeeded_sources": sorted(succeeded_sources),
+        "failed_sources": dict(failed_sources),
+        "source_details": per_source_health,
+        "all_failed": all_failed,
+        "partial_outage": partial_outage,
+        "items_raw": len(all_items),
+    }
+
+    if all_failed:
+        raise AllSourcesFailedError(_LAST_FETCH_HEALTH)
+    if partial_outage:
+        logger.warning(
+            "Partial source outage: %d/%d collectors failed (%s)",
+            len(failed_sources),
+            len(fetchers),
+            ", ".join(sorted(failed_sources)),
+        )
 
     # Drop anything too old to be "today's" development. Applied centrally so
     # every source gets the same treatment, not just the blogs that lack a
@@ -434,5 +572,8 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
         unique, MAX_ITEMS_PER_SOURCE, DIGEST_MIN_CANDIDATES, max_results
     )
     logger.info("After per-source cap: %d items", len(unique))
+
+    # Prioritize groundable items before final truncation to prevent candidate starvation
+    unique = _prioritize_groundable(unique)
 
     return unique[:max_results]

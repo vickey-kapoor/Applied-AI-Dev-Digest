@@ -6,49 +6,85 @@ import sys
 from dotenv import load_dotenv
 
 from src.constants import DIGEST_MAX_RESULTS
+from src.digest_claim import (
+    ClaimAcquisitionError,
+    acquire_sending_claim,
+    default_owner,
+    mark_ambiguous_today,
+    mark_delivered_today,
+    release_pre_delivery_claim,
+)
 from src.logger import get_logger
+from src.schedule_guard import now_local
 from src.topic_config import get_active_keywords
-from src.fetcher import fetch_all
-from src.news_ranker import rank_news_ranked
-from src.article_fetcher import attach_article_text, fetch_article_text
+from src.fetcher import AllSourcesFailedError, fetch_all, get_last_fetch_health
+from src.news_ranker import (
+    get_last_ranking_outcome,
+    rank_news_ranked,
+    reset_last_ranking_outcome,
+)
+from src.article_fetcher import attach_article_text, fetch_article_with_provenance
 from src.news_summarizer import summarize_release
 from src.telegram_sender import (
+    PreDeliveryError,
     format_digest_message,
-    format_quiet_day_message,
     send_telegram_message,
 )
-from src.json_exporter import export_digest, get_sent_top_paper_ids, _paper_id_for_item
+from src.json_exporter import (
+    _paper_id_for_item,
+    export_digest,
+    get_sent_top_paper_ids,
+    has_delivered_or_ambiguous_on_date,
+)
 
 logger = get_logger(__name__)
 
+# Maximum ranked candidates attempted for grounded summarization before abstaining
+MAX_GROUNDING_ATTEMPTS = 2
 
-def _notify_quiet_day(telegram_token: str, telegram_chat_id: str, reason: str) -> None:
-    """Tell Telegram that no digest is coming today, and why.
 
-    Best-effort: a quiet day is already the mild outcome, so a failure to
-    announce it is logged and otherwise ignored. A *digest* that fails to send
-    is the loud one and is handled separately, by failing the run.
-    """
-    try:
-        send_telegram_message(
-            telegram_token, telegram_chat_id, format_quiet_day_message(reason)
-        )
-        logger.info("Sent the quiet-day notice: %s", reason)
-    except Exception as e:
-        logger.warning("Could not send the quiet-day notice: %s", e)
+def _emit_failure_diagnostics(
+    *,
+    delivery_status: str,
+    failure_reason: str,
+    fetch_health: dict | None = None,
+    claim_status: str = "",
+) -> None:
+    """Emit structured, secret-free failure diagnostics to logs and GITHUB_STEP_SUMMARY."""
+    failed_sources = (fetch_health or {}).get("failed_sources") or {}
+    summary_line = (
+        f"delivery_status={delivery_status} "
+        f"failure_reason={failure_reason} "
+        f"claim_status={claim_status or 'n/a'} "
+        f"failed_sources={','.join(sorted(failed_sources)) or 'none'}"
+    )
+    logger.error("PIPELINE_DIAGNOSTIC | %s", summary_line)
+    if os.getenv("GITHUB_ACTIONS", "").lower() == "true":
+        print(f"::error::{summary_line}", flush=True)
+
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        try:
+            with open(summary_path, "a", encoding="utf-8") as fh:
+                fh.write("\n### Applied AI Dev Digest Failure Diagnostics\n")
+                fh.write(f"- **Delivery status:** `{delivery_status}`\n")
+                fh.write(f"- **Failure reason:** `{failure_reason}`\n")
+                if claim_status:
+                    fh.write(f"- **Claim state:** `{claim_status}`\n")
+                if failed_sources:
+                    fh.write(f"- **Failed sources:** `{', '.join(sorted(failed_sources))}`\n")
+        except OSError as exc:
+            logger.warning("Could not write GITHUB_STEP_SUMMARY: %s", exc)
 
 
 def main():
-    """Fetch AI lab developments, select the most significant, and send to Telegram."""
-    # Load environment variables
+    """Fetch AI lab developments, select at most one verified topic, and send to Telegram."""
     load_dotenv()
 
-    # Get required environment variables
     openai_key = os.getenv("OPENAI_API_KEY")
     telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
     telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID")
 
-    # Validate required variables
     missing = []
     if not openai_key:
         missing.append("OPENAI_API_KEY")
@@ -61,164 +97,300 @@ def main():
         logger.error("Missing required environment variables: %s", ", ".join(missing))
         sys.exit(1)
 
-    # Load active topic keywords
+    workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
+    claim_owner = default_owner()
+    today_local = now_local().date().isoformat()
+
+    # Enforce max one topic per day even on direct/manual execution without workflow guard
+    if has_delivered_or_ambiguous_on_date(today_local):
+        logger.info(
+            "Digest already delivered or quarantined as ambiguous on %s — refusing duplicate run",
+            today_local,
+        )
+        sys.exit(0)
+
     active_keywords = get_active_keywords()
     logger.info("Active topic keywords: %d", len(active_keywords))
 
-    # Fetch items from all sources (blogs, GitHub releases, Hacker News)
     logger.info("Fetching AI lab development items...")
     items = []
+    fetch_error: str | None = None
+    fetch_health: dict | None = None
     try:
         items = fetch_all(max_results=DIGEST_MAX_RESULTS, filter_keywords=active_keywords)
+        fetch_health = get_last_fetch_health()
         logger.info("Found %d items from all sources", len(items))
+    except AllSourcesFailedError as e:
+        fetch_health = e.health
+        fetch_error = f"fetch_failed:AllSourcesFailedError"
+        logger.error("Operational outage — all sources failed: %s", e)
     except Exception as e:
-        logger.error("Error fetching items: %s", e)
+        fetch_health = get_last_fetch_health()
+        fetch_error = f"fetch_failed:{type(e).__name__}"
+        logger.error("Operational error fetching items (%s): %s", type(e).__name__, e)
 
-    # Check if we have any content
+    # Distinguish operational fetch failure (total OR partial outage yielding 0 items)
+    # from a genuine empty-source quiet day (all sources healthy, 0 items).
     if not items:
-        # Record the empty day rather than exiting silently — otherwise the
-        # commit step stages nothing and the day vanishes from digests.json
-        # with no way to tell it apart from a run that never fired.
-        logger.info("No items found today")
+        partial_failed_sources = (fetch_health or {}).get("failed_sources") or {}
+        if fetch_error or partial_failed_sources:
+            reason = fetch_error or f"partial_source_outage:{','.join(sorted(partial_failed_sources))}"
+            _emit_failure_diagnostics(
+                delivery_status="failed",
+                failure_reason=reason,
+                fetch_health=fetch_health,
+                claim_status="not_acquired",
+            )
+            try:
+                export_digest(
+                    top_paper_id=None,
+                    papers_fetched=0,
+                    telegram_sent=False,
+                    workflow_run_id=workflow_run_id,
+                    delivery_status="failed",
+                    failure_reason=reason,
+                )
+            except Exception as e:
+                logger.warning("Could not record fetch failure in data/digests.json: %s", e)
+            sys.exit(1)
+
+        logger.info("No items found today — abstaining silently")
         try:
             export_digest(
                 top_paper_id=None,
                 papers_fetched=0,
                 telegram_sent=False,
-                workflow_run_id=os.getenv("GITHUB_RUN_ID", ""),
+                workflow_run_id=workflow_run_id,
+                delivery_status="skipped",
+                abstention_reason="no source had anything today",
             )
             logger.info("Recorded empty digest in data/digests.json")
         except Exception as e:
-            logger.warning("Could not record empty digest: %s", e)
-        _notify_quiet_day(
-            telegram_token, telegram_chat_id, "no source had anything today"
-        )
+            logger.error("Empty digest export failed (%s)", type(e).__name__)
+            sys.exit(1)
         sys.exit(0)
 
     # Filter out papers already sent as top pick
     sent_ids = get_sent_top_paper_ids()
     skip_reason = ""
+    operational_failure: str | None = None
     new_items = [item for item in items if _paper_id_for_item(item) not in sent_ids]
     if new_items:
         logger.info("Filtered out %d already-sent items", len(items) - len(new_items))
     else:
-        logger.info("All %d items were previously sent, skipping digest", len(items))
+        logger.info("All %d items were previously sent — abstaining silently", len(items))
         skip_reason = "everything today had already been sent"
 
-    # Export all fetched items to JSON and select top pick
     top_paper_id = None
     top_item = None
-    headlines: list[dict] = []
+    ranked_candidates: list[dict] = []
 
     if new_items:
-        # Rank and select top item from unsent items only
         logger.info("Screening and ranking %d candidates...", len(new_items))
-        # Open every candidate's link first. The ranker judges on what it is
-        # shown, and the feeds are not comparable — the Hugging Face blog
-        # sends no description at all, Google Research sends a category label
-        # — so a post was being rejected for saying nothing when it was its
-        # feed that had said nothing. The text also saves the winner's fetch
-        # below, since summarize_release reads the same field.
         try:
             new_items = attach_article_text(new_items)
         except Exception as e:
-            # Ranking on feed summaries alone is the old behaviour, which is
-            # worse but not broken. It must not cost the day its digest.
             logger.warning("Could not attach article text to candidates: %s", e)
 
+        reset_last_ranking_outcome()
         try:
-            ranked = rank_news_ranked(new_items, openai_key)
-            if ranked:
-                top_item = ranked[0]
-                headlines = ranked[1:]
-                logger.info("Selected: %s", top_item["title"])
+            ranked_candidates = rank_news_ranked(new_items, openai_key)
+            outcome_status, outcome_detail = get_last_ranking_outcome()
+            if not ranked_candidates:
+                if outcome_status == "operational_error":
+                    operational_failure = f"ranking_{outcome_detail}"
+                    logger.error(
+                        "Ranker operational failure (%s) — failing closed and failing run for retry",
+                        outcome_detail,
+                    )
+                else:
+                    logger.info("Ranker intentionally abstained on %d candidates — abstaining silently", len(new_items))
+                    skip_reason = "nothing today met the engineering bar"
+        except Exception as e:
+            operational_failure = f"ranking_failed:{type(e).__name__}"
+            logger.error("Error ranking items (%s) — failing closed and failing run for retry", type(e).__name__)
+            ranked_candidates = []
+
+    # Attempt grounded summarization on up to MAX_GROUNDING_ATTEMPTS ranked candidates
+    if ranked_candidates:
+        logger.info("Generating grounded summary (max %d attempt(s))...", MAX_GROUNDING_ATTEMPTS)
+        attempted = 0
+        operational_summary_errors = 0
+        last_summary_error = ""
+        for idx, candidate in enumerate(ranked_candidates[:MAX_GROUNDING_ATTEMPTS], start=1):
+            attempted += 1
+            work_item = candidate
+            try:
+                if not (work_item.get("article_text") or "").strip():
+                    article, method = fetch_article_with_provenance(work_item.get("url", ""))
+                    if article:
+                        work_item = {
+                            **work_item, "article_text": article,
+                            "article_fetch_method": method, "used_reader_proxy": method == "reader_proxy",
+                        }
+                summarized = summarize_release(work_item, openai_key)
+            except Exception as e:
+                operational_summary_errors += 1
+                last_summary_error = f"summary_exception:{type(e).__name__}"
+                logger.warning("Candidate #%d summarization raised %s", idx, type(e).__name__)
+                continue
+
+            if summarized.get("grounding_passed") is True:
+                top_item = summarized
+                top_paper_id = _paper_id_for_item(top_item)
+                logger.info("Selected & verified topic: %s", top_item.get("title", ""))
+                break
+
+            g_status = str(summarized.get("grounding_status") or "missing_grounding_passed")
+            if g_status.startswith("summary_generation_failed:") or g_status == "invalid_summary_payload":
+                operational_summary_errors += 1
+                last_summary_error = g_status
+            logger.warning(
+                "Candidate #%d '%s' failed grounding gate (%s)",
+                idx,
+                candidate.get("title", ""),
+                g_status,
+            )
+
+        if top_item is None:
+            # Preserve retry eligibility whenever ANY candidate remained unassessed due to
+            # an operational failure (even if another candidate failed deterministic grounding).
+            if operational_summary_errors > 0:
+                operational_failure = last_summary_error or "summary_generation_failed"
+                logger.error(
+                    "%d of %d summarization attempt(s) failed operationally (%s) with no qualifying candidate — failing run for retry",
+                    operational_summary_errors,
+                    attempted,
+                    operational_failure,
+                )
             else:
-                # The model judged nothing here worth sending. Honour that: a
-                # skipped day beats a padded one, and tomorrow's run retries.
-                logger.info("Model rejected all %d candidates — sending nothing", len(new_items))
-                skip_reason = "nothing today was worth sending"
-        except Exception as e:
-            logger.error("Error ranking items: %s", e)
-            top_item = new_items[0]
-            headlines = new_items[1:]
+                skip_reason = "grounding_verification_failed"
+                logger.info("All attempted candidates failed grounding — abstaining silently")
 
-    if top_item:
-        # Everything from here needs a top pick. The ranker can legitimately
-        # return none — it rejects a thin pool rather than padding the digest —
-        # and this block used to run anyway, dying on `None.get` further down.
-        # That took a quiet day and made it a red run that every later tick
-        # repeated.
+    # If no candidate qualified AND some sources failed operationally (partial source outage),
+    # preserve retry eligibility rather than prematurely marking the day skipped.
+    if top_item is None and operational_failure is None:
+        partial_failed_sources = (fetch_health or {}).get("failed_sources") or {}
+        if partial_failed_sources:
+            operational_failure = f"partial_source_outage:{','.join(sorted(partial_failed_sources))}"
+            skip_reason = ""
+            logger.error(
+                "No candidate qualified during partial source outage (%s) — preserving retry eligibility",
+                ", ".join(sorted(partial_failed_sources)),
+            )
 
-        # Generate summaries in one model call. This runs before the digest
-        # is recorded so the day's entry describes the item that was sent.
-        logger.info("Generating summaries...")
-        try:
-            # Open the link first. The feed blurb averaged 273 characters and
-            # was sometimes empty, so the brief was being written from a title.
-            # Unless the fetcher already supplied the text: OpenAI's changelog
-            # arrives as one entry per item, and opening its URL would replace
-            # that with all 170-odd entries on the page.
-            if not (top_item.get("article_text") or "").strip():
-                article = fetch_article_text(top_item.get("url", ""))
-                if article:
-                    top_item = {**top_item, "article_text": article}
-            top_item = summarize_release(top_item, openai_key)
-            if "what_shipped" in top_item:
-                logger.info("Generated structured brief")
-            if "detailed_summary" in top_item:
-                logger.info("Generated the long-form brief")
-        except Exception:
-            logger.warning("Could not generate summaries")
-
-        # The id recorded for today, and what tomorrow's run compares against
-        # when it filters out everything already sent.
-        top_paper_id = _paper_id_for_item(top_item)
-
-    # Send Telegram message (only if we have a new item to send)
+    # Send single-topic Telegram message ONLY when grounding_passed is True AND durable claim acquired
     telegram_sent = False
-    if top_item:
-        logger.info("Sending Telegram message...")
-        try:
-            message = format_digest_message(top_item, also=headlines)
-            send_telegram_message(telegram_token, telegram_chat_id, message)
-            telegram_sent = True
-        except Exception as e:
-            logger.error("Error sending Telegram message: %s", e)
+    delivery_status = "failed" if operational_failure else "skipped"
+    send_error: Exception | None = None
+    claim_status_diag = "not_acquired"
 
-    # Record the day in data/digests.json: the pipeline's own memory of
-    # what it has already sent.
-    logger.info("Exporting digest to JSON...")
+    if top_item is not None:
+        if top_item.get("grounding_passed") is not True:
+            logger.error("Refusing to deliver item without grounding_passed=True")
+            top_item = None
+            top_paper_id = None
+            skip_reason = "grounding_not_verified"
+        else:
+            # Acquire durable atomic `sending` claim RIGHT BEFORE Telegram transmission.
+            # Never permit delivery if acquiring the claim fails or another run owns today's lock.
+            try:
+                message = format_digest_message(top_item)
+                claimed, claim = acquire_sending_claim(
+                    owner=claim_owner, message=message, expected_day=today_local,
+                )
+            except ClaimAcquisitionError as e:
+                operational_failure = f"claim_acquisition_failed:{type(e).__name__}"
+                delivery_status = "failed"
+                claim_status_diag = "acquisition_failed"
+                logger.error("Refusing delivery — durable claim acquisition failed: %s", e)
+                claimed = False
+            else:
+                if not claimed:
+                    logger.warning("Today's delivery claim is already held — refusing duplicate send")
+                    # A losing attempt owns no outcome and must not write a skip.
+                    return
+
+            if claimed and top_item is not None:
+                claim_status_diag = "sending"
+                logger.info("Sending single-topic Telegram message...")
+                try:
+                    send_telegram_message(telegram_token, telegram_chat_id, message, claim=claim)
+                    telegram_sent = True
+                    delivery_status = "delivered"
+                    try:
+                        persisted = mark_delivered_today(top_paper_id or "", owner=claim)
+                    except Exception:
+                        persisted = False
+                    if persisted is not True:
+                        operational_failure = "delivered_status_unconfirmed"
+                        claim_status_diag = "locked_unconfirmed"
+                    else:
+                        claim_status_diag = "delivered"
+                except PreDeliveryError as e:
+                    send_error = e
+                    delivery_status = "failed"
+                    logger.error("Definitive pre-delivery Telegram failure (non-delivery proven): %s", e)
+                    released = False
+                    try:
+                        released = release_pre_delivery_claim(type(e).__name__, owner=claim)
+                    except Exception as exc:
+                        logger.error("Could not release pre-delivery claim: %s", exc)
+                    claim_status_diag = "released_pre_delivery" if released else "locked_release_failed"
+                except Exception as e:
+                    # This includes uncertain Telegram outcomes and unexpected
+                    # transport failures. Never release an uncertain claim.
+                    send_error = e
+                    delivery_status = "ambiguous_delivery"
+                    claim_status_diag = "ambiguous_delivery_locked"
+                    try:
+                        persisted = mark_ambiguous_today(type(e).__name__, owner=claim)
+                    except Exception:
+                        persisted = False
+                    if persisted is not True:
+                        operational_failure = "ambiguous_status_unconfirmed"
+                        claim_status_diag = "locked_unconfirmed"
+
+    logger.info("Exporting digest record to JSON...")
     try:
-        workflow_run_id = os.getenv("GITHUB_RUN_ID", "")
-        export_digest(
+        archived = export_digest(
             top_paper_id=top_paper_id,
             papers_fetched=len(items),
             telegram_sent=telegram_sent,
-            workflow_run_id=workflow_run_id
+            workflow_run_id=workflow_run_id,
+            delivery_status=delivery_status,
+            abstention_reason=skip_reason or None,
+            failure_reason=operational_failure or (type(send_error).__name__ if send_error else None),
         )
+        if archived is False:
+            raise OSError("Archive write not acknowledged")
         logger.info("Digest exported to data/digests.json")
     except Exception as e:
-        logger.warning("Could not export digest to JSON: %s", e)
+        operational_failure = operational_failure or "archive_write_failed"
+        logger.error("Digest export failed (%s)", type(e).__name__)
 
-    # Nothing reached Telegram. Two situations that look identical in the
-    # Actions tab and want opposite handling.
-    if top_item and not telegram_sent:
-        # There was a digest and the send failed. Everything above is already
-        # recorded, so fail the run here: the workflow then leaves the day
-        # unmarked and the next tick retries it, which is what the workflow's
-        # own comment has always claimed happens. Exiting 0 marked the day as
-        # done and the digest was simply never seen — green run, no digest,
-        # no retry, no word to anyone.
-        logger.error("The digest could not be sent — failing the run so the day retries")
+    if operational_failure is not None:
+        _emit_failure_diagnostics(
+            delivery_status=delivery_status,
+            failure_reason=operational_failure,
+            fetch_health=fetch_health,
+            claim_status=claim_status_diag,
+        )
         sys.exit(1)
 
-    if not top_item:
-        # A legitimately quiet day. Say so rather than leaving silence that
-        # reads exactly like a broken pipeline.
-        _notify_quiet_day(
-            telegram_token,
-            telegram_chat_id,
-            skip_reason or "nothing was selected today",
+    if top_item is not None and not telegram_sent:
+        _emit_failure_diagnostics(
+            delivery_status=delivery_status,
+            failure_reason=type(send_error).__name__ if send_error else "telegram_send_failed",
+            fetch_health=fetch_health,
+            claim_status=claim_status_diag,
+        )
+        sys.exit(1)
+
+    if top_item is None:
+        logger.info(
+            "Quiet/abstained day recorded internally (%s); zero Telegram message sent",
+            skip_reason or "no topic",
         )
 
 

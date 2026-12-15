@@ -28,3 +28,16 @@ class RolloutTests(unittest.TestCase):
         jobs[0]["conclusion"] = "failure"
         with self.assertRaises(ValueError):
             report.producers(jobs, 3)
+
+    @patch("report.api")
+    def test_dismissal_does_not_restore_an_older_approval(self, api):
+        owner = dict(login="owner", type="User")
+        pr = dict(state="open", head=dict(sha="h"), base=dict(sha="b", repo=dict(owner=owner)),
+                  user=dict(login="author"))
+        approval = dict(user=owner, commit_id="h", state="APPROVED", html_url="url")
+        dismissed = dict(approval, state="DISMISSED")
+        for items, expected in [([approval, dismissed], "BLOCKED"),
+                                ([dismissed, approval], "PASS"),
+                                ([approval, dict(approval, commit_id="other")], "BLOCKED")]:
+            api.side_effect = [pr, items, []]
+            self.assertEqual(report.review(7, "h", "b")[0], expected)

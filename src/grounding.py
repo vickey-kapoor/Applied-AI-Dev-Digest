@@ -93,6 +93,9 @@ _RELEASE_ID = re.compile(
 
 def _version_claims(text: str):
     text = text.lower().translate(str.maketrans("‐‑–−", "----"))
+    # Strip only a terminal prose modifier. Preserve the full release suffix
+    # in e.g. 2.5.1-rc1-based and never promote it to a stable release.
+    text = re.sub(r"(?<=\d)-(?:based|compatible|powered|specific|only)(?=$|[ \t\n,;:!?]|\.(?!\w))", "", text)
     for match in _MODEL_ID.finditer(text):
         family, tier, number, pre, variant = match.groups()
         # Keep quantity validation separate from product identity.

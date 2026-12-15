@@ -39,6 +39,8 @@ def review(number, head, base):
 
 
 def render(r):
+    lines = r["changed_lines"]
+    count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
             f"**{r['decision']}** · automatic merge disabled",
             "", f"Base `{r['base']}`  ",
@@ -54,8 +56,8 @@ def render(r):
     for key in ("passed", "failure", "error", "skipped"):
         rows.append(f"| {key} | " + " | ".join(str(c.get(key, 0)) for c in r["counts"]) + " |")
     rows += ["| Coverage | %.2f%% | %.2f%% |" % tuple(r["coverage"]), "",
-             f"Changed executable lines · {r['changed_lines']}",
-             f"Assertions now passing · {len(r['red_to_green'])}",
+             f"Changed executable lines covered · {count} ({lines['status']})",
+             f"Previously failing cases now passing · {len(r['red_to_green'])}",
              "", "## Deterministic evaluation", "", "| Measure | Base | Candidate | Gate |", "|---|---:|---:|---|"]
     for name, (a, b, result) in r["metrics"].items():
         rows.append(f"| {name} | {a:.5g} | {b:.5g} | {result} |")
@@ -69,7 +71,7 @@ def render(r):
     if history.get("escalate"):
         rows.append("Three distinct failed heads. Stop automated retries and request owner review.")
     for case in history.get("prior_failures", []):
-        rows.append(f"- {case['outcome']} · {len(case['runs'])} previous failures · {case['case'][:100]}")
+        rows.append(f"- {case['outcome']} · {len(case['runs'])} prior failure(s) · {case['case'][:100]}")
     if r["failed"]:
         rows += ["", "## Cases needing investigation", ""]
         rows.extend("- " + name.partition("[")[0] for name in r["failed"][:20])
@@ -99,6 +101,8 @@ def main():
     r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"
+    if r["history"].get("escalate") or r["changed_harness"]:
+        r["scope"]["owner_review"] = True
     r["decision"] = ("FAIL" if "FAIL" in r["gates"].values() else
                      "BLOCKED" if set(r["gates"].values()) != {"PASS"} or r["scope"]["owner_review"]
                      else "PASS")

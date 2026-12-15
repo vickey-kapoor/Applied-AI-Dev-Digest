@@ -38,9 +38,8 @@ jobs:
           python-version: '3.11'
       - name: Scan new commits and audit trusted dependencies
         run: |
-          git show "$CANDIDATE:quality/security.sh" > "$RUNNER_TEMP/bootstrap.sh"
           git checkout --detach "$BASE"
-          if test -f quality/security.sh; then bash quality/security.sh; else bash "$RUNNER_TEMP/bootstrap.sh"; fi
+          bash quality/security.sh
   measure:
     strategy:
       fail-fast: false
@@ -60,9 +59,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/policy"
           git archive "$BASE" requirements.txt | tar -x -C "$RUNNER_TEMP/policy"
-          policy="$BASE"
-          if ! git cat-file -e "$BASE:quality/measure.py"; then policy="$CANDIDATE"; fi
-          git archive "$policy" quality | tar -x -C "$RUNNER_TEMP/policy"
+          git archive "$BASE" quality | tar -x -C "$RUNNER_TEMP/policy"
           python -m pip install -r "$RUNNER_TEMP/policy/requirements.txt" -r "$RUNNER_TEMP/policy/quality/tools.txt"
           python "$RUNNER_TEMP/policy/quality/measure.py" "$BASE" "$CANDIDATE" "${{ matrix.side }}" "$RUNNER_TEMP/${{ matrix.side }}.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -97,18 +94,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if grep -q '^def producers(' quality/report.py; then
-            PYTHONPATH=quality python - <<'PY' >> "$GITHUB_OUTPUT"
+          PYTHONPATH=quality python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           from report import api, producers
           jobs = api("/actions/runs/" + os.environ["GITHUB_RUN_ID"] + "/jobs?filter=latest&per_page=100")
           for side, attempt in producers(jobs["jobs"], int(os.environ["GITHUB_RUN_ATTEMPT"])).items():
               print(f"{side}={attempt}")
           PY
-          else
-            echo "base=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-            echo "candidate=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: measurement-base-${{ steps.attempts.outputs.base }}
@@ -125,14 +117,8 @@ jobs:
           SECURITY_RESULT: ${{ needs.security.result }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Bootstrap only when the base predates the reporter. No write credentials.
-          reporter="$PWD/quality/report.py"
-          if [ ! -f "$reporter" ]; then
-            echo 'Bootstrap reporter from PR. Owner review required.' >> "$GITHUB_STEP_SUMMARY"
-            reporter="$PWD/revisions/quality/report.py"
-          fi
           export GIT_DIR="$PWD/revisions/.git"
-          python "$reporter" || { echo 'BLOCKED — missing or malformed evidence' >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          python quality/report.py || { echo 'BLOCKED — missing or malformed evidence' >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           cat proof/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

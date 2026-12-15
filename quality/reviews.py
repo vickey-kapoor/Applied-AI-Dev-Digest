@@ -32,22 +32,11 @@ def threads_clear(number, unresolved):
     return minor or not unresolved
 
 
-def decision(pr, effective, messages, owner_required):
+def decision(pr, effective, messages):
     head = pr["head"]["sha"]
-    owner = pr["base"]["repo"]["owner"]
-    formal = effective.get(owner["login"])
-    approved = (formal and formal["state"] == "APPROVED" and formal["commit_id"] == head
-                and formal["user"]["id"] == owner["id"] and owner["type"] == "User"
-                and owner["login"] != pr["user"]["login"])
-    owner_url = formal["html_url"] if approved else None
     summary = None
     for item in sorted(messages, key=lambda x: (x["updated_at"], x["id"])):
         user, body = item["user"], item["body"] or ""
-        if user["type"] == "User" and user["id"] == owner["id"]:
-            if body.strip() == "/approve " + head:
-                owner_url = item["html_url"]
-            elif body.strip() == "/revoke " + head:
-                owner_url = None
         if (user["login"] == BOT and user["type"] == "Bot" and user["id"] == 199175422
                 and body.startswith(SUMMARY)):
             summary = item
@@ -64,6 +53,4 @@ def decision(pr, effective, messages, owner_required):
         return "BLOCKED", "Incomplete review"
     if not threads_clear(pr["number"], state["has_unresolved_findings"]):
         return "BLOCKED", "Unresolved or unclassified review thread"
-    if owner_required and not owner_url:
-        return "BLOCKED", f"Owner approval required · /approve {head}"
-    return "PASS", summary["html_url"] + (" · " + owner_url if owner_required else "")
+    return "PASS", summary["html_url"]

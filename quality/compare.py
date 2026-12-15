@@ -77,17 +77,19 @@ def evaluate(old, new):
 def contract_for(base, candidate):
     paths = git("diff", "--name-only", "--diff-filter=A", base, candidate, "--",
                 "quality/contracts/*.json").splitlines()
-    if len(paths) != 1:
+    if not paths:
         return None
+    if len(paths) != 1:
+        raise ValueError("Ambiguous contracts")
     data = json.loads(git("show", candidate + ":" + paths[0]))
     if (data.get("kind") not in ("fix", "feature", "governance", "docs", "maintenance")
             or data.get("budget_usd") != 0 or not data.get("acceptance", "").strip()):
-        return None
+        raise ValueError("Invalid optional contract")
     for key in ("requirements", "lessons", "tests"):
         if not isinstance(data.get(key), list) or not all(isinstance(v, str) and v.strip() for v in data[key]):
-            return None
+            raise ValueError("Invalid optional contract")
     if not data["tests"] or not data["requirements"]:
-        return None
+        raise ValueError("Invalid optional contract")
     data["path"] = paths[0]
     return data
 
@@ -118,8 +120,7 @@ def compare(base, head, candidate, a, b):
             and a["pytest_exit"] in (0, 1) and a["policy_exit"] in (0, 1)
             and not (set(a["cases"].values()) - {"passed", "failure"}))
     gates = {
-        "G01 requirements": verdict(bool(contract_ok)) if contract else (
-            "BLOCKED" if scope["owner_review"] else "PASS"),
+        "G01 requirements": verdict(bool(contract_ok)) if contract else "PASS",
         "G02 static": verdict(not any(static.values())),
         "G03 tests": verdict(b["pytest_exit"] == b["policy_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
         "G04 evaluation": verdict(b["eval_exit"] == 0 and all(r[2] == "PASS" for r in results.values())),

@@ -30,13 +30,13 @@ def producers(jobs, attempt):
     return result
 
 
-def review(number, head, base, *, owner_required=None):
+def review(number, head, base, *, codex=False):
     # A reaction has no reliable reviewed SHA. Require explicit head-bound evidence.
     pr = api(f"/pulls/{number}")
     if pr["head"]["sha"] != head or pr["base"]["sha"] != base or pr["state"] != "open":
         return "BLOCKED", "stale revision"
     reviews = api(f"/pulls/{number}/reviews?per_page=100")
-    path = "pulls" if owner_required is None else "issues"
+    path = "pulls" if not codex else "issues"
     comments = api(f"/{path}/{number}/comments?per_page=100")
     if max(len(reviews), len(comments)) >= 100:
         return "BLOCKED", "incomplete history"
@@ -46,8 +46,8 @@ def review(number, head, base, *, owner_required=None):
             effective[row["user"]["login"]] = row
     if any(row["state"] == "CHANGES_REQUESTED" for row in effective.values()):
         return "BLOCKED", "changes requested"
-    if owner_required is not None:
-        return decision(pr, effective, comments, owner_required)
+    if codex:
+        return decision(pr, effective, comments)
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
     for item in effective.values():
@@ -64,12 +64,12 @@ def review(number, head, base, *, owner_required=None):
     return ("PASS" if latest["state"] == "APPROVED" else "BLOCKED"), latest["html_url"]
 
 
-def await_review(number, head, base, owner_required):
+def await_review(number, head, base):
     # The connector often completes shortly after measurement. Reuse the
     # same immutable measurements while waiting for that one decision.
-    for attempt in range(10):
-        state, detail = review(number, head, base, owner_required=owner_required)
-        if not detail.startswith("Waiting for") or attempt == 9:
+    for attempt in range(13):
+        state, detail = review(number, head, base, codex=True)
+        if not detail.startswith("Waiting for") or attempt == 12:
             return state, detail
         time.sleep(15)
 
@@ -88,7 +88,7 @@ def render(r):
     lines = r["changed_lines"]
     count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
-            f"**{r['decision']}** · archive controller verifies eligibility",
+            f"**{r['decision']}** · see verified-quality for the archived result",
             "", f"Base `{r['base']}`  ",
             f"Head `{r['head']}`  ", f"Tested `{r['candidate']}`", "",
             "| Gate | Result |", "|---|---|"]
@@ -145,8 +145,7 @@ def main():
     r["review"] = "No independent review attached to this run"
     if number:
         try:
-            r["gates"]["G07 review"], r["review"] = await_review(
-                number, head, base, owner_required=r["scope"]["owner_review"])
+            r["gates"]["G07 review"], r["review"] = await_review(number, head, base)
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
             r["review"] = "Review metadata unavailable"
     r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])

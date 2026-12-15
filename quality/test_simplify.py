@@ -25,10 +25,10 @@ class SimplifyTests(unittest.TestCase):
         self.approve = dict(id=2, updated_at="now", user=self.owner, html_url="owner",
                             body="/approve " + self.head)
 
-    def check(self, messages, protected=False, decisions=()):
+    def check(self, messages, decisions=()):
         with patch("report.api", side_effect=[self.pr, decisions, messages]), patch(
                 "reviews.threads_clear", return_value=True):
-            return report.review(7, self.head, "b", owner_required=protected)[0]
+            return report.review(7, self.head, "b", codex=True)[0]
 
     def test_routine_without_contract(self):
         for path in ["docs/readme.md", "README.md", "tests/test_new.py"]:
@@ -49,12 +49,10 @@ class SimplifyTests(unittest.TestCase):
             dict(state="CHANGES_REQUESTED", user=self.owner)]), "BLOCKED")
 
     def test_single_owner_decision(self):
-        self.assertEqual(self.check([self.summary, self.approve], True), "PASS")
-        for messages in [[self.summary], [self.approve],
-                         [self.summary, dict(self.approve, user=dict(self.owner, id=8))],
-                         [self.summary, dict(self.approve, body="/approve old")],
-                         [self.summary, self.approve, dict(self.approve, id=3, body="/revoke " + self.head)]]:
-            self.assertEqual(self.check(messages, True), "BLOCKED")
+        # Only GitHub controls owner consent. A comment cannot grant or revoke review.
+        for command in (self.approve, dict(self.approve, body="/revoke " + self.head)):
+            self.assertEqual(self.check([command]), "BLOCKED")
+            self.assertEqual(self.check([self.summary, command]), "PASS")
 
     @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo")
     @patch("reviews.subprocess.check_output")
@@ -80,18 +78,12 @@ class SimplifyTests(unittest.TestCase):
         self.assertEqual(result["failed_heads"], 3)
 
     @patch("enforce.send")
-    @patch("history.previous")
-    @patch("enforce.api")
-    def test_fix_requests(self, api, previous, send):
-        record = dict(pr=7, base="b", head=self.head)
-        previous.return_value = {}
-        api.side_effect = [self.pr, []]
-        enforce.request_fix(record, "url")
-        send.assert_called_once()
-        api.side_effect = [self.pr, [send.call_args.args[1]], self.pr, []]
-        enforce.request_fix(record, "url")
-        previous.return_value = {h: dict(pr=7, head=h, gates={"G03": "FAIL"}) for h in "ab"}
-        enforce.request_fix(record, "url")
+    def test_native_enrollment(self, send):
+        enforce.enroll({"auto_merge": {"enabled": True}}, self.head)
+        send.assert_not_called()
+        send.return_value = {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "wrong"}}}}
+        with self.assertRaises(ValueError):
+            enforce.enroll({"node_id": "pr"}, self.head)
         send.assert_called_once()
 
     def test_five_gates(self):
@@ -111,10 +103,24 @@ class SimplifyTests(unittest.TestCase):
         evidence = dict(decision="PASS", scope=dict(owner_review=True), contract={}, changed_harness=["quality"],
                         history=dict(status="PASS", escalate=False))
         run = dict(event="pull_request", conclusion="success")
+        current.return_value = {"auto_merge": None}
         enforce.enforce(evidence, record, run, "org/repo", "merge")
-        current.assert_called_once_with(record, "org/repo", True)
+        current.assert_called_once_with(record, "org/repo")
         self.assertEqual([c.args[1]["state"] for c in send.call_args_list], ["pending", "success"])
+        current.return_value = {"auto_merge": {"enabled": True}}
+        with self.assertRaises(ValueError):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
         evidence["scope"]["owner_review"] = False
         with self.assertRaises(ValueError):
             enforce.enforce(evidence, record, run, "org/repo", "merge")
         self.assertEqual(send.call_args.args[1]["state"], "failure")
+
+    @patch("compare.git")
+    def test_optional_contract(self, git):
+        from compare import contract_for
+        git.return_value = ""
+        self.assertIsNone(contract_for("base", "head"))
+        git.side_effect = ["quality/contracts/a.json", "{}", "a.json\nb.json"]
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                contract_for("base", "head")

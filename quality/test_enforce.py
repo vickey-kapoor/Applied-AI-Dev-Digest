@@ -43,7 +43,7 @@ class EnforcementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enforce.validate(dict(self.report, **change), self.record, self.run)
 
-    @patch("enforce.send", return_value={"merged": True, "sha": "result"})
+    @patch("enforce.send", return_value={"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "pr"}}}})
     @patch("enforce.api")
     @patch("enforce.inspect_tree")
     @patch("enforce.current")
@@ -63,9 +63,14 @@ class EnforcementTests(unittest.TestCase):
             run("merge", self.rules)
         self.assertEqual(send.call_count, 2)
         current.side_effect = None
+        current.return_value = {"node_id": "pr"}
         run("merge", self.rules)
-        self.assertEqual(send.call_args.args[0], "/pulls/7/merge")
-        self.assertEqual(send.call_args.args[1]["sha"], self.record["head"])
+        pending, request, success = send.call_args_list
+        self.assertEqual(pending.args[1]["state"], "pending")
+        self.assertEqual(request.args[0], "graphql")
+        self.assertIn("enablePullRequestAutoMerge", request.args[1]["query"])
+        self.assertEqual(request.args[1]["variables"]["head"], self.record["head"])
+        self.assertEqual(success.args[1]["state"], "success")
         self.rules[0]["parameters"]["strict_required_status_checks_policy"] = False
         self.assertFalse(enforce.strict(self.rules))
 

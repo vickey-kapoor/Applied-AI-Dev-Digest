@@ -17,21 +17,21 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def validate(report, record, run, *, owner_verified=False):
+def validate(report, record, run, *, protected=False):
     require(run["conclusion"] == "success" and run["event"] == "pull_request",
             "Unsuccessful or non-PR run")
     require(record["policy"] == POLICY["version"] and report["decision"] == "PASS"
             and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
-            and not record["failed"] and report["scope"]["owner_review"] is owner_verified
+            and not record["failed"] and report["scope"]["owner_review"] is protected
             and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
-            and (owner_verified or not report["changed_harness"]), "Missing or unsuccessful evidence")
+            and (protected or not report["changed_harness"]), "Missing or unsuccessful evidence")
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
             "Incomplete measurements")
 
 
-def current(record, repo, owner_required=False):
+def current(record, repo):
     pr = api(f"/pulls/{record['pr']}")
     require(pr["state"] == "open" and pr["draft"] is False
             and pr["base"]["ref"] == "main" and pr["base"]["sha"] == record["base"]
@@ -39,8 +39,9 @@ def current(record, repo, owner_required=False):
             and pr["head"]["sha"] == record["head"]
             and pr["merge_commit_sha"] == record["candidate"] and pr["mergeable"] is True,
             "Draft, stale or unmergeable revision")
-    require(review(record["pr"], record["head"], record["base"], owner_required=owner_required)[0] == "PASS",
+    require(review(record["pr"], record["head"], record["base"], codex=True)[0] == "PASS",
             "No current independent approval")
+    return pr
 
 
 def inspect_tree(record, contract):
@@ -76,37 +77,23 @@ def strict(rules):
                for rule in rules)
 
 
-def send(path, payload, method="POST"):
-    repo = os.environ["GITHUB_REPOSITORY"]
+def send(path, payload):
     return json.loads(subprocess.check_output(
-        ["gh", "api", "--method", method, "--input", "-", f"repos/{repo}{path}"],
-        input=json.dumps(payload).encode()))
+        ["gh", "api", "--input", "-", path], input=json.dumps(payload).encode()))
 
 
-def request_fix(record, url):
-    """Ask the connector once per failing revision. Never execute PR instructions here."""
-    from history import previous
-
-    pr = api(f"/pulls/{record['pr']}")
-    if (pr["draft"] or pr["state"] != "open" or pr["head"]["sha"] != record["head"]
-            or pr["base"]["sha"] != record["base"] or pr["base"]["ref"] != "main"
-            or pr["user"]["id"] != pr["base"]["repo"]["owner"]["id"]):
+def enroll(pr, head):
+    # Native auto-merge waits on the pending verified-quality status. No direct merge fallback.
+    if pr.get("auto_merge"):
         return
-    records = previous()
-    if records is None:
-        return
-    failures = {r["head"] for r in records.values()
-                if r["pr"] == record["pr"] and "FAIL" in r["gates"].values()}
-    marker = "<!-- quality-fix " + record["head"] + " -->"
-    path = f"/issues/{record['pr']}/comments"
-    messages = api(path + "?per_page=100")
-    if len(messages) >= 100 or any(marker in (m["body"] or "") for m in messages):
-        return
-    if len(failures | {record["head"]}) >= POLICY["max_fix_rounds"]:
-        return
-    send(path, {"body": f"@codex Fix the failing checks for {record['head']}. "
-          f"Use {url} as evidence. Keep checks and thresholds intact. "
-          f"Push a tested correction to this PR only. Do not merge or deploy.\n\n{marker}"})
+    result = send("graphql", {
+        "query": """mutation($id:ID!, $head:GitObjectID!) {
+          enablePullRequestAutoMerge(input:{pullRequestId:$id, expectedHeadOid:$head,
+                                           mergeMethod:SQUASH}) { pullRequest { id } }
+        }""",
+        "variables": {"id": pr["node_id"], "head": head}})
+    require(result["data"]["enablePullRequestAutoMerge"]["pullRequest"]["id"] == pr["node_id"],
+            "GitHub did not accept auto-merge")
 
 
 def enforce(report, record, run, repo, mode):
@@ -114,33 +101,26 @@ def enforce(report, record, run, repo, mode):
     url = f"https://github.com/{repo}/actions/runs/{record['run']}/attempts/{record['attempt']}"
 
     def status(state):
-        send("/statuses/" + record["head"], dict(state=state, context=CONTEXT, target_url=url,
+        send(f"repos/{repo}/statuses/" + record["head"], dict(state=state, context=CONTEXT, target_url=url,
              description=f"Evidence for PR #{record['pr']} against {record['base'][:12]}"))
 
     status("pending")
     if report["decision"] in ("BLOCKED", "FAIL") or run["conclusion"] != "success":
         status("failure")
         print("Evidence denied for PR", record["pr"], url)
-        if (mode == "merge" and report["decision"] == "FAIL"
-                and record.get("policy") == POLICY["version"] and "FAIL" in record["gates"].values()
-                and "failed_heads" in report["history"] and not inspect_tree(record, report["contract"])):
-            request_fix(record, url)
         return
     try:
-        owner_required = inspect_tree(record, report["contract"]) is True
-        current(record, repo, owner_required)
-        validate(report, record, run, owner_verified=owner_required)
+        protected = inspect_tree(record, report["contract"]) is True
+        validate(report, record, run, protected=protected)
+        pr = current(record, repo)
+        require(not protected or not pr.get("auto_merge"), "Disable auto-merge for protected changes")
         latest = api(f"/actions/runs/{record['run']}")
         require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",
                 "Superseded run")
+        if mode == "merge" and not protected:
+            require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
+            enroll(current(record, repo), record["head"])
     except Exception:
         status("failure")
         raise
     status("success")
-    if mode == "merge" and not owner_required:
-        require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
-        current(record, repo)
-        result = send(f"/pulls/{record['pr']}/merge", dict(sha=record["head"], merge_method="squash",
-                      commit_message=f"Verified evidence {url}"), "PUT")
-        require(result["merged"] is True, "GitHub refused merge")
-        print("Merged", record["pr"], result["sha"], url)

@@ -50,11 +50,12 @@ def main():
                     f"repos/{repo}/contents/runs/{number}-{attempt}.json"],
                    input=json.dumps(body).encode(), check=True, stdout=subprocess.DEVNULL)
 
-    mode = os.environ.get("QUALITY_MODE")
-    if mode and run["event"] == "pull_request":
+    if run["event"] == "pull_request" and any(
+            p["number"] == record["pr"] and p.get("base", {}).get("ref") == "main"
+            for p in run["pull_requests"]):
         from enforce import enforce
-        if any(p["number"] == record["pr"] and p["base"]["ref"] == "main" for p in run["pull_requests"]):
-            enforce(report, record, run, repo, mode)
+        mode = "merge" if api("")["allow_auto_merge"] else "check"
+        enforce(report, record, run, repo, mode)
 
 
 if __name__ == "__main__":

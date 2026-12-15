@@ -53,12 +53,7 @@ def _revision_key(namespace: str, revision: str) -> str:
     return f"collection:{_hash(namespace)}:revision:{revision}"
 
 
-def read_revision(
-    namespace: str, revision: str, *, retain: bool = False
-) -> dict[str, str | bool]:
-    """Load an immutable evidence record by ID. Missing evidence must fail replay."""
-    key = _revision_key(namespace, revision)
-    raw = kv_get_raw(key)
+def _decode_revision(raw: str | None, revision: str) -> dict[str, str | bool]:
     if raw is None:
         raise ValueError("Collection revision missing")
     record = json.loads(raw)
@@ -67,6 +62,17 @@ def read_revision(
         or _hash(json.dumps(record, sort_keys=True)) != revision
     ):
         raise ValueError("Collection revision inconsistent")
+    return record
+
+
+def read_revision(
+    namespace: str, revision: str, *, retain: bool = False
+) -> dict[str, str | bool]:
+    """Load an immutable evidence record by ID. Missing evidence must fail replay."""
+    key = _revision_key(namespace, revision)
+    raw = kv_get_raw(key)
+    record = _decode_revision(raw, revision)
+    assert raw is not None  # A missing value was refused by the decoder.
     if retain and not kv_compare_and_set(key, raw, record, _REVISION_TTL):
         raise RuntimeError("Collection revision expired while being retained")
     return record

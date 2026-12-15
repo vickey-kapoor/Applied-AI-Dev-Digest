@@ -17,8 +17,7 @@ def _key(namespace: str, day: date) -> str:
     return f"collection:{_hash(namespace)}:snapshot:{day.isoformat()}"
 
 
-def _load(key: str, day: date) -> dict | None:
-    raw = kv_get_raw(key)
+def _decode_snapshot(raw: str | None, day: date) -> dict | None:
     if raw is None:
         return None
     snapshot = json.loads(raw)
@@ -32,7 +31,7 @@ def _load(key: str, day: date) -> dict | None:
 
 def read_snapshot(namespace: str, day: date) -> dict | None:
     """Replay only immutable revisions. Missing evidence fails instead of falling back."""
-    snapshot = _load(_key(namespace, day), day)
+    snapshot = _decode_snapshot(kv_get_raw(_key(namespace, day)), day)
     if snapshot is not None:
         for revision in snapshot["inputs"]["revisions"]:
             read_revision(namespace, revision)

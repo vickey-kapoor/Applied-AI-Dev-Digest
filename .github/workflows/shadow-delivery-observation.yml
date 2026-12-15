@@ -1,0 +1,50 @@
+name: Observe shadow digest delivery
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_at:
+        description: Chicago observation slot in ISO 8601 with its UTC offset
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: ${{ github.ref == 'refs/heads/main' && vars.SHADOW_DELIVERY_OBSERVATION_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: digest-shadow-readonly
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Observe from read-only shadow state
+        id: observe
+        env:
+          SHADOW_DELIVERY_OBSERVATION_ENABLED: ${{ vars.SHADOW_DELIVERY_OBSERVATION_ENABLED }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_READ_ONLY_TOKEN: ${{ secrets.SHADOW_KV_REST_READ_ONLY_TOKEN }}
+          EXPECTED_CHICAGO_AT: ${{ inputs.expected_at }}
+        run: |
+          python -m src.shadow_delivery_cli --expected-at "$EXPECTED_CHICAGO_AT" > shadow-delivery-observation.json
+
+      - name: Upload redacted observation
+        if: ${{ !cancelled() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-delivery-observation
+          path: shadow-delivery-observation.json
+          if-no-files-found: error

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from src.delivery_preflight import DeliveryRefusal, PreparedDelivery
 
 _CHICAGO = ZoneInfo("America/Chicago")
+DELIVERY_SHADOW_NAMESPACE = "digest-shadow-v1"
 
 
 class PreflightReader(Protocol):
@@ -41,7 +42,9 @@ def observe_shadow_delivery(
     A delayed observation reports its actual time. It cannot prove what the
     prepared state was at the original slot.
     """
-    if not re.fullmatch(r"shadow(?:-[a-z0-9]+)*", namespace):
+    if namespace != DELIVERY_SHADOW_NAMESPACE and not re.fullmatch(
+        r"shadow(?:-[a-z0-9]+)*", namespace
+    ):
         raise ValueError("Observation requires a shadow namespace")
     if not verifier_version.strip():
         raise ValueError("A trusted verifier version is required")

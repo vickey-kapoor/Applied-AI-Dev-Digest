@@ -1,0 +1,20 @@
+{
+  "7721597f95d6c0b10f1100793fc1c5a7827ce8e09ea49cd7803c1d828604c249": {
+    "assessment": {
+      "domain": "reliability",
+      "primary_evidence": true,
+      "substantive": true,
+      "experiment": 2,
+      "evidence": 2,
+      "project_fit": true
+    },
+    "draft": {
+      "what_changed": "A runtime now resumes from a checkpoint.",
+      "how_it_works": "The runtime reloads saved tool call identifiers.",
+      "architecture": "Not stated.",
+      "why_it_matters": "A replay can avoid resubmitting completed work.",
+      "limitations": "The checkpoint must be readable.",
+      "experiment": "Compare retries with and without the checkpoint."
+    }
+  }
+}

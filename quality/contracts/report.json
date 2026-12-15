@@ -1,0 +1,1 @@
+{"kind":"governance","requirements":["O1"],"acceptance":"Attach immutable PR inputs, named test results, gates, regression signals and independent review evidence to Actions runs.","tests":["test_artifacts"],"lessons":["84-units"],"budget_usd":0}

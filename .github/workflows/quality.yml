@@ -1,0 +1,90 @@
+name: Quality evidence
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+    paths-ignore: ['data/**']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: evidence-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+env:
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  CANDIDATE: ${{ github.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Evaluate with baseline tools and dependencies
+        run: |
+          mkdir "$RUNNER_TEMP/policy"
+          git archive "$BASE" requirements.txt | tar -x -C "$RUNNER_TEMP/policy"
+          policy="$BASE"
+          if ! git cat-file -e "$BASE:quality/measure.py"; then policy="$CANDIDATE"; fi
+          git archive "$policy" quality | tar -x -C "$RUNNER_TEMP/policy"
+          python -m pip install -r "$RUNNER_TEMP/policy/requirements.txt" -r "$RUNNER_TEMP/policy/quality/tools.txt"
+          python "$RUNNER_TEMP/policy/quality/measure.py" "$BASE" "$CANDIDATE" "${{ matrix.side }}" "$RUNNER_TEMP/${{ matrix.side }}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: measurement-${{ matrix.side }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ matrix.side }}.json
+          if-no-files-found: error
+  report:
+    name: quality-gate (report only)
+    needs: measure
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: revisions
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: measurement-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: proof
+      - name: Compare results from separate runners
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Bootstrap only when the base predates the reporter. No write credentials.
+          reporter="$PWD/quality/report.py"
+          if [ ! -f "$reporter" ]; then
+            echo 'Bootstrap reporter from PR. Owner review required.' >> "$GITHUB_STEP_SUMMARY"
+            reporter="$PWD/revisions/quality/report.py"
+          fi
+          export GIT_DIR="$PWD/revisions/.git"
+          python "$reporter" || { echo 'BLOCKED — missing or malformed evidence' >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          cat proof/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 90

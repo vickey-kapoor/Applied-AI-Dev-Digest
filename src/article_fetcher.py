@@ -259,7 +259,7 @@ def _fetch_via_reader(url: str) -> str:
     return text
 
 
-def fetch_article_with_provenance(url: str) -> tuple[str, str]:
+def fetch_article_with_provenance(url: str, *, allow_reader: bool = True) -> tuple[str, str]:
     """Return ``(article_text, method)`` where ``method`` is direct, reader_proxy, or none."""
     try:
         check_url_shape(url)
@@ -272,7 +272,7 @@ def fetch_article_with_provenance(url: str) -> tuple[str, str]:
         with response:
             if response.status_code != 200:
                 mitigated = response.headers.get("cf-mitigated", "")
-                if mitigated:
+                if mitigated and allow_reader:
                     logger.info(
                         "Article fetch got HTTP %s (Cloudflare %s) for %s — trying the reader proxy",
                         response.status_code, mitigated, url,

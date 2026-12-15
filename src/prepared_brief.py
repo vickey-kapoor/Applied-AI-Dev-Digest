@@ -22,6 +22,10 @@ _REQUIRED_DETAIL = {"what_changed", "how_it_works", "why_it_matters", "experimen
 _PLACEHOLDERS = {"unknown", "not stated", "not available", "n/a"}
 
 
+class UnsupportedBriefError(ValueError):
+    """A structured draft lacks support for required claims or its source."""
+
+
 @dataclass(frozen=True)
 class PreparedBrief:
     """Exact Markdown payload and the immutable primary evidence it cites."""
@@ -54,7 +58,7 @@ def prepare_brief(
         brief[field].casefold().rstrip(".") in _PLACEHOLDERS
         for field in _REQUIRED_DETAIL
     ):
-        raise ValueError("Required editorial detail is missing")
+        raise UnsupportedBriefError("Required editorial detail is missing")
     if (
         not re.fullmatch(r"[a-f0-9]{64}", evidence_revision)
         or not evidence_text.strip()
@@ -62,14 +66,16 @@ def prepare_brief(
         raise ValueError("A stored evidence revision and source text are required")
     source = verified_primary_source
     if brief["primary_source"] != source or any(char.isspace() for char in source):
-        raise ValueError("The brief must cite the verified primary source URL")
+        raise UnsupportedBriefError(
+            "The brief must cite the verified primary source URL"
+        )
     check_url_shape(source)
 
     ok, _ = verify_summary_grounding(
         brief, {"url": source, "article_text": evidence_text}
     )
     if not ok:
-        raise ValueError(
+        raise UnsupportedBriefError(
             "Prepared brief contains artifacts unsupported by its primary source"
         )
 

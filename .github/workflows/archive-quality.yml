@@ -6,17 +6,21 @@ on:
 permissions:
   contents: write
   actions: read
+  statuses: write
+  pull-requests: read
 jobs:
   archive:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    if: contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
       - name: Store a sanitized receipt without checking out the PR
         env:
+          QUALITY_MODE: ${{ vars.QUALITY_MODE }}
           GH_TOKEN: ${{ github.token }}
         run: python quality/archive.py

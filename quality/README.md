@@ -1,6 +1,6 @@
 # Quality evidence pilot
 
-A successful Actions job means the report was generated. The decision is in the summary and decision.json. This pilot never enables auto-merge. Policy, workflow permissions and enforcement require owner review.
+A successful Actions job means the report was generated. The decision is in the summary and decision.json. Only the default-branch archive controller can request a merge, and only when configured. Policy, workflow permissions and enforcement require owner review.
 
 ## Before coding
 
@@ -15,7 +15,7 @@ The read-only Quality evidence workflow runs on PR events and non-data-only main
 
 Separate runners install the same base dependencies, run Ruff, mypy, pytest with coverage and the frozen deterministic evaluation. The original tests and new test files run on both sides. Existing test edits stay visible as harness changes. Ordinary CI separately tests the candidate's own suite. Changed-line coverage includes executable lines in src, main.py and preview.py. Static regression compares counts by file and rule. Every historical lesson runs even if the planned paths change.
 
-The job uploads the summary, gate JSON and measurement JSON for 90 days. These contain per-case status, commands, versions, durations, dataset hashes, metrics and line coverage. Keep test names and parameters free of secrets. G06 stays blocked until independent security scanning is integrated. G07 accepts only explicit head-bound approval with no findings under the current conservative rule. A reaction or stale review cannot clear it. A green workflow icon is never a policy approval.
+The job uploads the summary, gate JSON and measurement JSON for 90 days. These contain per-case status, commands, versions, durations, dataset hashes, metrics and line coverage. Keep test names and parameters free of secrets. G06 requires the independent read-only security job. Gitleaks scans new commits with redaction, and pip-audit checks base application and tooling dependencies including transitive packages. Changed dependency inputs require manual review and a separate audit. G07 requires explicit head-bound approval from Codex or the repository owner other than the author. Any inline review comment or change request stops automatic processing. A reaction or stale review cannot clear it. A green workflow icon is never a policy approval.
 
 Once on main, Archive quality receipt reads only the same-repository workflow's bounded decision JSON. It checks IDs, extracts a limited set of fields and writes a new file to quality-evidence using the Contents API. It never checks out PR code or extracts the archive. The job requires contents write permission. Receipts are advisory because candidate jobs can influence their artifacts. Protect this branch against deletion and force pushes before enforcement. Failed or cancelled runs without a decision need investigation. They are not valid evidence. Verify the archive workflow and receipt on a real completed run before relying on it.
 
@@ -42,6 +42,14 @@ python quality/report.py
 
 This local example measures the head directly. For integration evidence use the exact PR merge SHA and PR number. The CLI reads review metadata via gh. Keep the JSON files out of the application branch. No LLM or Telegram calls are required.
 
-## Before enforcement
+## Enforcement rollout
 
-Keep all governance PRs subject to owner review. Verify every workflow from the protected default branch, including the archive writer, permissions, dependency and secret checks, approval provenance, and stale-revision invalidation. Add a trusted fail-closed required check and evaluate aggregate behavior before enabling repository auto-merge. The pilot does not request Codex reviews, schedule autonomous code changes, change branch rules or deploy anything.
+Leave the repository variable QUALITY_MODE unset during the pilot. The archive writer records advisory evidence first. A failed security job can still produce a failure receipt. A missing decision or failed archive write stops the controller. Only same-repository PRs targeting main qualify. Rerun all Quality evidence jobs after approval or a base change.
+
+1. Review the workflow permissions and merge the governance stack in order. Protect quality-evidence from deletion and force pushes. Confirm a default-branch archive run and inspect its receipt. Resolve the five historical #85 probes on main before expecting a passing docs PR.
+2. Set QUALITY_MODE to `check` to publish the verified-quality status without merging. Test with a non-draft PR changing only README.md or Markdown in docs/ plus one new docs contract naming a passing application test. Update from main first. Verify failures for missing approval and missing evidence. The current Codex integration may only comment or react. Those responses cannot authorize merging.
+3. Before requiring the status, provide a reviewed manual route for owner-only changes and migrate the daily digest direct push to an approved publishing path. A blanket rule today would strand those changes. Do not exempt the merge controller from branch protections.
+4. Require strict up-to-date checks for verified-quality and Python tests in the same active main ruleset, both sourced from GitHub Actions (15368). Protect the workflow and permissions from unauthorized edits. Set QUALITY_MODE to `merge` only after reviewing the live pilot. The controller checks the rules, refreshes PR and review state, then requests an immediate SHA-bound squash via GitHub. GitHub rejects pending checks and branch conflicts. Rerun all jobs if a prerequisite was late. Native queued auto-merge is unnecessary.
+5. Return to `check` to stop automated merges. Remove required status rules before disabling status publication. Review the Actions run linked in the squash commit, its receipt and the archived comparison. A report alone cannot authorize merging.
+
+This initial automatic path excludes executable changes, test edits, symlinks, deletions and existing contract edits. It compares the GitHub integration parents and tree against the trusted base and head before requesting a merge. Only the read-only jobs check out candidate files. No workflow requests reviews, fixes code or changes branch rules.

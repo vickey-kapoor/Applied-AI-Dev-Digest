@@ -4,6 +4,7 @@ import json
 import re
 
 from measure import git, digest
+from routine import routine
 from plan import LESSONS, POLICY, ROOT, plan
 
 
@@ -88,6 +89,7 @@ def compare(base, head, candidate, a, b):
     paths = git("diff", "--no-renames", "--name-only", base, candidate).splitlines()
     scope = plan(paths)
     contract = contract_for(base, candidate)
+    scope["owner_review"] = not routine(paths, contract)
     lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"]) for row in LESSONS}
     mapped = {name: replay(a["cases"], b["cases"], name) for name in (contract or {}).get("tests", [])}
     green = {"PASS", "RED_TO_GREEN"}

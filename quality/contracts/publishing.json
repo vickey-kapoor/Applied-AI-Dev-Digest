@@ -1,0 +1,8 @@
+{
+  "kind":"governance",
+  "requirements":["D1","G08"],
+  "acceptance":"Keep daily publication working under strict checks. Verify the exact data-only revision and its tests before advancing main. Publish check-only decisions without waiting for repository configuration.",
+  "tests":["test_publication_scope","test_publication_receipt"],
+  "lessons":["84-midnight","84-receipt"],
+  "budget_usd":0
+}

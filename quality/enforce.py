@@ -85,6 +85,10 @@ def enforce(report, record, run, repo, mode):
              description=f"Evidence for PR #{record['pr']} against {record['base'][:12]}"))
 
     status("pending")
+    if report["decision"] in ("BLOCKED", "FAIL") or run["conclusion"] != "success":
+        status("failure")
+        print("Evidence denied for PR", record["pr"], url)
+        return
     try:
         validate(report, record, run)
         current(record, repo)

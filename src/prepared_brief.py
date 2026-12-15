@@ -91,3 +91,11 @@ def prepare_brief(
         primary_source=source,
         evidence_revision=evidence_revision,
     )
+
+
+def payload_cites_primary_source(payload: str, primary_source: str) -> bool:
+    """Check the exact primary-source footer emitted by the brief renderer."""
+    footer_header = "\n\n*Primary source*\n"
+    return payload.count(footer_header) == 1 and payload.endswith(
+        footer_header + _escape_markdown(primary_source)
+    )

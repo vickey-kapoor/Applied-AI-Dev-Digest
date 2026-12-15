@@ -167,5 +167,17 @@
     "observation": "The approval lookup accepted an older owner approval after a later dismissal.",
     "invariant": "Only the effective decision can authorize the current head.",
     "test": "test_dismissal_does_not_restore_an_older_approval"
+  },
+  {
+    "id": "92-cross-suite",
+    "pr": 92,
+    "area": "governance",
+    "requirement": "G01",
+    "related": "90-contracts",
+    "failed": "c226f1bd731e48c173c3d3d16856d83fabda884c",
+    "corrected": "7df9d9cf156099fd2a15b4d0f5eae663a771ab1e",
+    "observation": "The reporter blocked a passing new governance unit when an integration test shared its name.",
+    "invariant": "Preserve every existing case and require all outcomes for a shared contract name.",
+    "test": "test_cross_suite_outcomes"
   }
 ]

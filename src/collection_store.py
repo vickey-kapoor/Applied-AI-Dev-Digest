@@ -48,6 +48,24 @@ def _checkpoint_key(namespace: str, source: str) -> str:
     return f"collection:{_hash(namespace)}:checkpoint:{_hash(source)}"
 
 
+def _revision_key(namespace: str, revision: str) -> str:
+    return f"collection:{_hash(namespace)}:revision:{revision}"
+
+
+def read_revision(namespace: str, revision: str) -> dict[str, str | bool]:
+    """Load an immutable evidence record by ID. Missing evidence must fail replay."""
+    raw = kv_get_raw(_revision_key(namespace, revision))
+    if raw is None:
+        raise ValueError("Collection revision missing")
+    record = json.loads(raw)
+    if (
+        not isinstance(record, dict)
+        or _hash(json.dumps(record, sort_keys=True)) != revision
+    ):
+        raise ValueError("Collection revision inconsistent")
+    return record
+
+
 def read_checkpoint(namespace: str, source: str) -> str | None:
     """Return the exact stored value to pass back after fetching this source."""
     return kv_get_raw(_checkpoint_key(namespace, source))
@@ -74,7 +92,7 @@ def save_collection(
         revisions[revision] = record
 
     for revision, record in revisions.items():
-        key = f"collection:{_hash(namespace)}:revision:{revision}"
+        key = _revision_key(namespace, revision)
         if not kv_set_if_absent(key, record, _REVISION_TTL):
             existing = kv_get_raw(key)
             if existing is None or json.loads(existing) != record:

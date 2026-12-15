@@ -60,9 +60,9 @@ def test_collection_replay_and_namespace(collection_store, redis):
     checkpoint = store.read_checkpoint("shadow", "feed")
     assert len(saved) == 1
     assert json.loads(checkpoint)["cursor"] == "v1"
-    record = next(
-        json.loads(value) for key, value in redis.items() if ":revision:" in key
-    )
+    record = store.read_revision("shadow", saved[0])
+    with pytest.raises(ValueError, match="missing"):
+        store.read_revision("production", saved[0])
     assert record["truncated"] is True and len(record["evidence"].encode()) == 12 * 1024
     assert (
         store.save_collection("shadow", "feed", checkpoint, NOW, "v2", [candidate])
@@ -95,10 +95,12 @@ def test_collection_rejects_naive_timestamps_and_corrupt_revisions(
             "shadow", "feed", None, NOW.replace(tzinfo=None), None, []
         )
     item = store.Candidate("id", "https://example.org", NOW, "direct", "evidence")
-    store.save_collection("shadow", "feed", None, NOW, "first", [item])
+    saved = store.save_collection("shadow", "feed", None, NOW, "first", [item])
     checkpoint = store.read_checkpoint("shadow", "feed")
     key = next(key for key in redis if ":revision:" in key)
     redis[key] = "{}"
+    with pytest.raises(ValueError, match="inconsistent"):
+        store.read_revision("shadow", saved[0])
     with pytest.raises(ValueError, match="inconsistent"):
         store.save_collection("shadow", "feed", checkpoint, NOW, "second", [item])
     assert store.read_checkpoint("shadow", "feed") == checkpoint

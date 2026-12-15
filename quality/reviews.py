@@ -22,14 +22,12 @@ def threads_clear(number, unresolved):
     threads = data["data"]["repository"]["pullRequest"]["reviewThreads"]
     if data.get("errors") or threads["pageInfo"]["hasNextPage"]:
         return False
-    minor = False
     for thread in threads["nodes"]:
         if not thread["isResolved"]:
-            minor = True
             body = thread["comments"]["nodes"][0]["body"]
             if not re.match(r"^\*\*<sub><sub>!\[P[23] Badge\]", body) or re.search(r"\bP[01]\b", body):
                 return False
-    return minor or not unresolved
+    return bool(threads["nodes"]) or not unresolved
 
 
 def decision(pr, effective, messages):

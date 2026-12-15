@@ -1,0 +1,66 @@
+name: Check shadow Redis readiness
+
+on:
+  workflow_dispatch:
+    inputs:
+      required_free_bytes:
+        description: Approved minimum Redis headroom in bytes
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: ${{ github.ref == 'refs/heads/main' && vars.SHADOW_REDIS_PROBE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: digest-shadow
+    steps:
+      - name: Check out the trusted main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Probe the isolated endpoint
+        id: probe
+        env:
+          SHADOW_REDIS_PROBE_ENABLED: ${{ vars.SHADOW_REDIS_PROBE_ENABLED }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          SHADOW_REQUIRED_FREE_BYTES: ${{ inputs.required_free_bytes }}
+        run: |
+          python -m src.shadow_redis_probe --required-free-bytes "$SHADOW_REQUIRED_FREE_BYTES" \
+            > shadow-redis-readiness.json
+
+      - name: Summarize probe observations
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        run: |
+          if [[ ! -s shadow-redis-readiness.json ]]; then
+            printf '%s\n' '{"status":"unverified","reason":"probe_report_unavailable"}' > shadow-redis-readiness.json
+          fi
+          {
+            echo '## Shadow Redis observations'
+            echo
+            echo 'Provider quotas, retention and failover still need operator confirmation.'
+            echo
+            echo '```json'
+            cat shadow-redis-readiness.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload redacted probe results
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-redis-readiness
+          path: shadow-redis-readiness.json
+          if-no-files-found: error

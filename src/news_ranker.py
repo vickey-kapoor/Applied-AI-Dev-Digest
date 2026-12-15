@@ -18,7 +18,7 @@ from src.constants import (
     OPENAI_REASONING_EFFORT,
 )
 from src.logger import get_logger
-from src.openai_call import call_json, json_schema_format, reply_text
+from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
@@ -137,17 +137,12 @@ def _strict_score(value: object) -> float | None:
     """Validate optional score is a finite number in [0, 10] (no bools, strings, NaN, Inf)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if not 0 <= value <= 10:
+        return None
     fval = float(value)
     if not math.isfinite(fval) or fval < 0.0 or fval > 10.0:
         return None
     return fval
-
-
-def _unique_fields(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("Duplicate verdict field")
-    return obj
 
 
 def _parse_verdict(
@@ -176,7 +171,7 @@ def _parse_verdict(
     parsed = None
     for candidate in _json_candidates(content):
         try:
-            obj = json.loads(candidate, object_pairs_hook=_unique_fields)
+            obj = json.loads(candidate, object_pairs_hook=unique_fields)
         except (ValueError, TypeError):
             continue
         parsed = obj
@@ -185,6 +180,10 @@ def _parse_verdict(
     if not isinstance(parsed, dict):
         return None
 
+    if set(parsed) - {"keep", "reject", "reason", "score", "abstain"}:
+        return None
+    if "reason" in parsed and not isinstance(parsed["reason"], str):
+        return None
     if "score" in parsed and _strict_score(parsed["score"]) is None:
         return None
 
@@ -209,13 +208,15 @@ def _parse_verdict(
     for entry in raw_keep:
         note = ""
         if isinstance(entry, dict):
+            if set(entry) - {"index", "line", "score"}:
+                return None
             if "index" not in entry:
                 return None
             if "score" in entry and _strict_score(entry["score"]) is None:
                 return None
             raw_idx = entry.get("index")
             raw_line = entry.get("line", "")
-            if raw_line is not None and not isinstance(raw_line, str):
+            if not isinstance(raw_line, str):
                 return None
             note = (raw_line or "").strip()
         else:
@@ -231,18 +232,22 @@ def _parse_verdict(
         if note:
             notes[idx] = note
 
-    if abstain is True and kept:
+    if abstain is not None and abstain == bool(kept):
         return None
 
     rejected: list[tuple[int, str]] = []
     seen_rejected: set[int] = set()
     for entry in raw_reject:
         if isinstance(entry, dict):
+            if set(entry) - {"index", "why", "score"}:
+                return None
+            if "score" in entry and _strict_score(entry["score"]) is None:
+                return None
             if "index" not in entry:
                 return None
             raw_idx = entry.get("index")
             raw_why = entry.get("why", "")
-            if raw_why is not None and not isinstance(raw_why, str):
+            if not isinstance(raw_why, str):
                 return None
             why = (raw_why or "").strip()
         else:
@@ -271,6 +276,8 @@ def _parse_verdict(
         if len(seen_rejected) < count and not explicit_abstain:
             return None
 
+    if kept and len(seen_kept) + len(seen_rejected) != count:
+        return None
     return kept, notes, rejected
 
 

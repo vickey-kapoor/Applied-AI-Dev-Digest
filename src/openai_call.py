@@ -191,6 +191,14 @@ def call_json(client, *, model: str, prompt: str, max_output_tokens: int, **kwar
     raise RuntimeError(f"Could not find a request {model} would accept")
 
 
+def unique_fields(pairs):
+    """Reject duplicate JSON keys at any depth, including nested verdicts."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate model response field")
+    return obj
+
+
 def reply_text(response) -> tuple[str, str | None]:
     """The reply's text and finish_reason, or ("", reason) when it is empty.
 
@@ -203,4 +211,7 @@ def reply_text(response) -> tuple[str, str | None]:
         choice = response.choices[0]
     except (AttributeError, IndexError, TypeError):
         return "", None
-    return (choice.message.content or "").strip(), getattr(choice, "finish_reason", None)
+    reason = getattr(choice, "finish_reason", None)
+    if reason != "stop":
+        return "", reason
+    return (choice.message.content or "").strip(), reason

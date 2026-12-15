@@ -28,13 +28,27 @@ A crash can suppress a message that never left the runner. A successful send
 can also be absent from Git history. Check Telegram and the run log before
 reconciling history. Never clear an uncertain claim to force a retry.
 
+### Delivery diagnostics
+
+Each send attempt has a unique owner, a Chicago date, the original Redis key
+and a SHA-256 hash of the exact formatted message. Before each HTTP attempt
+the sender checks ownership, date and content. Oversize messages fail before
+transmission. A missing Redis configuration or unreadable claim fails preflight.
+
+A prior day's unresolved `sending` lock or a recorded crossing of midnight
+also blocks the following day while the record is retained. If Telegram may
+have accepted a message, inspect both dates, the workflow and the Redis record
+before reconciling history. A failed terminal write or archive export fails the
+job and leaves the lock in place. A competing runner does not record a skip.
+Automatic archive repair belongs to the storage phase.
+
 ## Offline verification
 
 Run these commands from the repository root with the project dependencies installed.
 
 ```sh
 python -m pytest -q
-python -m pytest -q tests/test_pr1_phase_a_port.py tests/test_pr1_review_blockers.py tests/test_phase_a_adversarial.py
+python -m pytest -q tests/test_pr1_phase_a_port.py tests/test_pr1_review_blockers.py tests/test_phase_a_adversarial.py tests/test_release_gates.py
 python evals/run_eval.py --mode deterministic
 ```
 

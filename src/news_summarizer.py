@@ -23,7 +23,7 @@ from src.grounding import (
     verify_summary_grounding,
 )
 from src.logger import get_logger
-from src.openai_call import call_json, json_schema_format, reply_text
+from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
@@ -227,7 +227,7 @@ Return JSON (no markdown fences):
             content = content.rsplit("```", 1)[0]
         content = content.strip()
 
-        parsed = json.loads(content)
+        parsed = json.loads(content, object_pairs_hook=unique_fields)
         # JSON mode can return a valid object that violates the brief schema.
         # Keep this retryable, separate from a well-formed but unsupported claim.
         valid, errors = validate_summary_payload(

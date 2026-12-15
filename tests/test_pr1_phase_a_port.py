@@ -213,35 +213,39 @@ class TestTelegramDeliverySafetyAndClaimLocking:
     """Distinguish pre-connect retries from ambiguous outcomes that must lock claims."""
 
     @patch("src.telegram_sender.requests.post")
-    def test_connect_timeout_retries_then_succeeds(self, mock_post):
+    def test_connect_timeout_retries_then_succeeds(self, mock_post, claim_for):
+        claim = claim_for("hello")
         ok_resp = Mock(status_code=200)
-        ok_resp.json.return_value = {"ok": True}
+        ok_resp.json.return_value = {"ok": True, "result": {"message_id": 1}}
         ok_resp.raise_for_status = Mock()
         mock_post.side_effect = [requests.ConnectTimeout("connect timed out"), ok_resp]
 
-        assert send_telegram_message("tok", "123", "hello") is True
+        assert send_telegram_message("tok", "123", "hello", claim=claim) is True
         assert mock_post.call_count == 2
 
     @patch("src.telegram_sender.requests.post")
-    def test_connection_reset_is_ambiguous_with_zero_retries(self, mock_post):
+    def test_connection_reset_is_ambiguous_with_zero_retries(self, mock_post, claim_for):
+        claim = claim_for("hello")
         mock_post.side_effect = requests.ConnectionError(ConnectionResetError("reset by peer"))
         with pytest.raises(AmbiguousDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
     @patch("src.telegram_sender.requests.post")
-    def test_read_timeout_is_ambiguous_with_zero_retries(self, mock_post):
+    def test_read_timeout_is_ambiguous_with_zero_retries(self, mock_post, claim_for):
+        claim = claim_for("hello")
         mock_post.side_effect = requests.ReadTimeout("read timed out")
         with pytest.raises(AmbiguousDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
     @patch("src.telegram_sender.requests.post")
-    def test_http_5xx_and_malformed_json_are_ambiguous_without_retry(self, mock_post):
+    def test_http_5xx_and_malformed_json_are_ambiguous_without_retry(self, mock_post, claim_for):
+        claim = claim_for("hello")
         resp_502 = Mock(status_code=502)
         mock_post.return_value = resp_502
         with pytest.raises(AmbiguousDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
         mock_post.reset_mock()
@@ -250,15 +254,17 @@ class TestTelegramDeliverySafetyAndClaimLocking:
         resp_bad_json.json.side_effect = ValueError("bad json")
         mock_post.return_value = resp_bad_json
         with pytest.raises(AmbiguousDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
     @patch("src.telegram_sender.requests.post")
-    def test_http_4xx_and_ok_false_raise_pre_delivery_error(self, mock_post):
+    def test_http_4xx_and_ok_false_raise_pre_delivery_error(self, mock_post, claim_for):
+        claim = claim_for("hello")
         resp_400 = Mock(status_code=400)
+        resp_400.json.return_value = {"ok": False, "error_code": 400}
         mock_post.return_value = resp_400
         with pytest.raises(PreDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
         mock_post.reset_mock()
@@ -267,7 +273,7 @@ class TestTelegramDeliverySafetyAndClaimLocking:
         resp_ok_false.json.return_value = {"ok": False, "error_code": 400, "description": "bad request"}
         mock_post.return_value = resp_ok_false
         with pytest.raises(PreDeliveryError):
-            send_telegram_message("tok", "123", "hello")
+            send_telegram_message("tok", "123", "hello", claim=claim)
         assert mock_post.call_count == 1
 
     @patch("main.mark_ambiguous_today")

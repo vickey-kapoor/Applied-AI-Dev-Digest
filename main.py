@@ -26,7 +26,6 @@ from src.news_ranker import (
 from src.article_fetcher import attach_article_text, fetch_article_with_provenance
 from src.news_summarizer import summarize_release
 from src.telegram_sender import (
-    AmbiguousDeliveryError,
     PreDeliveryError,
     format_digest_message,
     send_telegram_message,
@@ -167,7 +166,8 @@ def main():
             )
             logger.info("Recorded empty digest in data/digests.json")
         except Exception as e:
-            logger.warning("Could not record empty digest: %s", e)
+            logger.error("Empty digest export failed (%s)", type(e).__name__)
+            sys.exit(1)
         sys.exit(0)
 
     # Filter out papers already sent as top pick
@@ -295,7 +295,10 @@ def main():
             # Acquire durable atomic `sending` claim RIGHT BEFORE Telegram transmission.
             # Never permit delivery if acquiring the claim fails or another run owns today's lock.
             try:
-                claimed, claim_owner = acquire_sending_claim(owner=claim_owner)
+                message = format_digest_message(top_item)
+                claimed, claim = acquire_sending_claim(
+                    owner=claim_owner, message=message, expected_day=today_local,
+                )
             except ClaimAcquisitionError as e:
                 operational_failure = f"claim_acquisition_failed:{type(e).__name__}"
                 delivery_status = "failed"
@@ -305,76 +308,66 @@ def main():
             else:
                 if not claimed:
                     logger.warning("Today's delivery claim is already held — refusing duplicate send")
-                    top_item = None
-                    top_paper_id = None
-                    skip_reason = "already_claimed_today"
-                    delivery_status = "skipped"
-                    claim_status_diag = "held_by_other"
+                    # A losing attempt owns no outcome and must not write a skip.
+                    return
 
             if claimed and top_item is not None:
                 claim_status_diag = "sending"
                 logger.info("Sending single-topic Telegram message...")
                 try:
-                    message = format_digest_message(top_item)
-                    send_telegram_message(telegram_token, telegram_chat_id, message)
+                    send_telegram_message(telegram_token, telegram_chat_id, message, claim=claim)
                     telegram_sent = True
                     delivery_status = "delivered"
-                    claim_status_diag = "delivered"
                     try:
-                        mark_delivered_today(top_paper_id or "", owner=claim_owner)
-                    except Exception as exc:
-                        # Claim remains locked in `sending` in Redis — never released.
-                        logger.warning("Could not transition KV claim to delivered: %s", exc)
+                        persisted = mark_delivered_today(top_paper_id or "", owner=claim)
+                    except Exception:
+                        persisted = False
+                    if persisted is not True:
+                        operational_failure = "delivered_status_unconfirmed"
+                        claim_status_diag = "locked_unconfirmed"
+                    else:
+                        claim_status_diag = "delivered"
                 except PreDeliveryError as e:
                     send_error = e
                     delivery_status = "failed"
                     logger.error("Definitive pre-delivery Telegram failure (non-delivery proven): %s", e)
                     released = False
                     try:
-                        released = release_pre_delivery_claim(str(e), owner=claim_owner)
+                        released = release_pre_delivery_claim(type(e).__name__, owner=claim)
                     except Exception as exc:
                         logger.error("Could not release pre-delivery claim: %s", exc)
                     claim_status_diag = "released_pre_delivery" if released else "locked_release_failed"
-                except AmbiguousDeliveryError as e:
-                    send_error = e
-                    delivery_status = "ambiguous_delivery"
-                    claim_status_diag = "ambiguous_delivery_locked"
-                    logger.error("Ambiguous Telegram delivery outcome — keeping claim locked: %s", e)
-                    try:
-                        mark_ambiguous_today(str(e), owner=claim_owner)
-                    except Exception as exc:
-                        # Claim is ALREADY locked in `sending` in Redis and cannot be released.
-                        logger.error(
-                            "Could not persist ambiguous_delivery status (%s) — claim stays locked in sending",
-                            exc,
-                        )
                 except Exception as e:
+                    # This includes uncertain Telegram outcomes and unexpected
+                    # transport failures. Never release an uncertain claim.
                     send_error = e
                     delivery_status = "ambiguous_delivery"
                     claim_status_diag = "ambiguous_delivery_locked"
-                    logger.error("Unexpected error during Telegram delivery — keeping claim locked: %s", e)
                     try:
-                        mark_ambiguous_today(str(e), owner=claim_owner)
-                    except Exception as exc:
-                        logger.error(
-                            "Could not persist ambiguous_delivery status (%s) — claim stays locked in sending",
-                            exc,
-                        )
+                        persisted = mark_ambiguous_today(type(e).__name__, owner=claim)
+                    except Exception:
+                        persisted = False
+                    if persisted is not True:
+                        operational_failure = "ambiguous_status_unconfirmed"
+                        claim_status_diag = "locked_unconfirmed"
 
     logger.info("Exporting digest record to JSON...")
     try:
-        export_digest(
+        archived = export_digest(
             top_paper_id=top_paper_id,
             papers_fetched=len(items),
             telegram_sent=telegram_sent,
             workflow_run_id=workflow_run_id,
             delivery_status=delivery_status,
             abstention_reason=skip_reason or None,
-            failure_reason=operational_failure or (str(send_error) if send_error else None),
+            failure_reason=operational_failure or (type(send_error).__name__ if send_error else None),
         )
+        if archived is False:
+            raise OSError("Archive write not acknowledged")
         logger.info("Digest exported to data/digests.json")
     except Exception as e:
-        logger.warning("Could not export digest to JSON: %s", e)
+        operational_failure = operational_failure or "archive_write_failed"
+        logger.error("Digest export failed (%s)", type(e).__name__)
 
     if operational_failure is not None:
         _emit_failure_diagnostics(
@@ -388,7 +381,7 @@ def main():
     if top_item is not None and not telegram_sent:
         _emit_failure_diagnostics(
             delivery_status=delivery_status,
-            failure_reason=str(send_error) if send_error else "telegram_send_failed",
+            failure_reason=type(send_error).__name__ if send_error else "telegram_send_failed",
             fetch_health=fetch_health,
             claim_status=claim_status_diag,
         )

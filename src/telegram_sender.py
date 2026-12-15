@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 import requests
 
 from src.constants import TELEGRAM_API_URL, TELEGRAM_MAX_MESSAGE_LENGTH
+from src.digest_claim import SendingClaim, validate_attempt
+from src.openai_call import unique_fields
 from src.logger import get_logger
 from src.utils.retry import retry_with_backoff
 
@@ -56,8 +58,6 @@ def _iter_exception_chain(exc: BaseException):
 
 def _is_definitive_connect_establishment_error(exc: BaseException) -> bool:
     """Return True ONLY for proven pre-connect failures (never resets, disconnects, or timeouts)."""
-    if isinstance(exc, requests.ConnectTimeout):
-        return True
 
     ambiguous_names = {
         "RemoteDisconnected",
@@ -71,10 +71,10 @@ def _is_definitive_connect_establishment_error(exc: BaseException) -> bool:
         "ConnectTimeoutError",
     }
 
-    found_definitive = False
+    found_definitive = isinstance(exc, requests.ConnectTimeout)
     for node in _iter_exception_chain(exc):
         node_name = type(node).__name__
-        if isinstance(node, (ConnectionResetError, BrokenPipeError)) or node_name in ambiguous_names:
+        if isinstance(node, (ConnectionResetError, BrokenPipeError, requests.ReadTimeout)) or node_name in ambiguous_names:
             return False
         if isinstance(node, (ConnectionRefusedError, socket.gaierror)) or node_name in definitive_names:
             found_definitive = True
@@ -263,8 +263,9 @@ def format_quiet_day_message(reason: str) -> str:
 
 
 @retry_with_backoff(exceptions=(_SafeConnectRetryError,))
-def _post_telegram_once(url: str, payload: dict) -> dict:
+def _post_telegram_once(url: str, payload: dict, claim: SendingClaim) -> dict:
     """POST to Telegram Bot API, retrying ONLY proven pre-connect failures."""
+    validate_attempt(claim, payload["text"])
     try:
         resp = requests.post(url, json=payload, allow_redirects=False, timeout=(10, 30))
     except requests.ReadTimeout as exc:
@@ -288,27 +289,12 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
             f"Telegram transport error with ambiguous delivery outcome: {type(exc).__name__}"
         ) from exc
 
-    status_code = getattr(resp, "status_code", 200)
-    if isinstance(status_code, int):
-        if 400 <= status_code < 500:
-            raise PreDeliveryError(
-                f"Telegram rejected request with HTTP {status_code}"
-            )
-        if not 200 <= status_code < 300:
-            raise AmbiguousDeliveryError(
-                f"Telegram gateway/server error HTTP {status_code}; delivery outcome ambiguous"
-            )
-
+    status_code = resp.status_code
+    if type(status_code) is not int or not (200 <= status_code < 300 or 400 <= status_code < 500):
+        raise AmbiguousDeliveryError("Unexpected Telegram HTTP status")
+    # Parse even a 4xx response. A conflicting success receipt must retain the lock.
     try:
-        resp.raise_for_status()
-    except requests.HTTPError as exc:
-        code = getattr(getattr(exc, "response", None), "status_code", None)
-        if isinstance(code, int) and 400 <= code < 500:
-            raise PreDeliveryError(f"Telegram rejected request with HTTP {code}") from exc
-        raise AmbiguousDeliveryError(f"Telegram HTTP error: {type(exc).__name__}") from exc
-
-    try:
-        result = resp.json()
+        result = resp.json(object_pairs_hook=unique_fields)
     except Exception as exc:
         raise AmbiguousDeliveryError(
             f"Telegram returned malformed JSON response; delivery outcome ambiguous: {type(exc).__name__}"
@@ -325,33 +311,35 @@ def _post_telegram_once(url: str, payload: dict) -> dict:
         )
 
     if result["ok"] is True:
-        if "error_code" in result:
-            raise AmbiguousDeliveryError("Conflicting Telegram success and error fields")
+        receipt = result.get("result")
+        if (status_code >= 400 or "error_code" in result or "description" in result
+                or not isinstance(receipt, dict) or type(receipt.get("message_id")) is not int):
+            raise AmbiguousDeliveryError("Conflicting or incomplete Telegram receipt")
         return result
 
-    # Release only on an explicit client rejection.
     error_code = result.get("error_code")
-    if type(error_code) is not int or not 400 <= error_code < 500:
-        raise AmbiguousDeliveryError(
-            "Telegram rejection lacks a definitive 4xx error code"
-        )
+    if (type(error_code) is not int or not 400 <= error_code < 500
+            or (status_code >= 400 and error_code != status_code)
+            or set(result) - {"ok", "error_code", "description", "parameters"}):
+        raise AmbiguousDeliveryError("Missing or contradictory Telegram rejection")
     raise PreDeliveryError(f"Telegram API rejected request ({error_code})")
 
 
-def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
+def send_telegram_message(bot_token: str, chat_id: str, message: str, *, claim: SendingClaim) -> bool:
     """
     Send a single-topic message via Telegram Bot API.
 
     Delivery safety guarantees:
     - Retries automatically ONLY on proven connection-establishment failures
       (ConnectTimeout, ConnectionRefusedError, DNS resolution failure).
-    - Explicit HTTP 4xx or a Telegram rejection with a 4xx code raises ``PreDeliveryError``
+    - Only a consistent Telegram rejection with a 4xx code raises ``PreDeliveryError``
       (safe to release a durable pre-send claim).
     - Read timeouts, connection resets/disconnects, HTTP 5xx, and malformed JSON
       responses raise ``AmbiguousDeliveryError`` WITHOUT automatic retry so
       callers keep the durable delivery claim locked.
     """
-    message = _truncate_message(message)
+    if not message.strip() or len(message) > TELEGRAM_MAX_MESSAGE_LENGTH:
+        raise PreDeliveryError("Invalid message length. Refusing to alter verified payload")
     url = TELEGRAM_API_URL.format(token=bot_token)
     payload = {
         "chat_id": chat_id,
@@ -360,6 +348,6 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str) -> bool:
         "disable_web_page_preview": False,
     }
 
-    _post_telegram_once(url, payload)
-    logger.info("Telegram message sent to chat %s", chat_id)
+    _post_telegram_once(url, payload, claim)
+    logger.info("Telegram accepted message")
     return True

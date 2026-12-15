@@ -87,7 +87,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = response_json
 
             mock_client = Mock()
@@ -109,7 +109,7 @@ class TestSummarizeRelease:
         """Unexpected response formats should fail closed with grounding_passed=False."""
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = "Not valid JSON at all"
 
             mock_client = Mock()
@@ -150,7 +150,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = response_json
 
             mock_client = Mock()
@@ -175,7 +175,7 @@ class TestSummarizeRelease:
 
         with patch("src.news_summarizer.OpenAI") as mock_openai:
             mock_response = Mock()
-            mock_response.choices = [Mock()]
+            mock_response.choices = [Mock(finish_reason="stop")]
             mock_response.choices[0].message.content = fenced
 
             mock_client = Mock()

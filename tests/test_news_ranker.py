@@ -205,8 +205,7 @@ class TestVerdictParsing:
 
     def test_unjudged_items_are_not_silently_auto_kept(self):
         """Fail closed: items omitted from keep are not silently promoted."""
-        kept, _, _ = _parse_verdict('{"keep": [1]}', 3)
-        assert kept == [0]
+        assert _parse_verdict('{"keep": [1]}', 3) is None
 
     def test_rejects_malformed_legacy_and_non_strict_shapes(self):
         """Strict parser rejects bare rankings, bare numbers, floats, bools, NaN, and out-of-range."""
@@ -339,8 +338,8 @@ class TestRankingTokenBudget:
                 "reject": [{"index": 2, "why": "funding news"}],
             }
         )
-        assert _parse_verdict(full, 5) is not None
-        assert _parse_verdict(full[: len(full) // 2], 5) is None
+        assert _parse_verdict(full, 2) is not None
+        assert _parse_verdict(full[: len(full) // 2], 2) is None
 
 
 class TestUnusableVerdictIsLogged:

@@ -133,7 +133,7 @@ class TestP0AmbiguousDeliveryAndAtomicClaims:
             assert len(redis_sim.store) == 1
             stored = json.loads(next(iter(redis_sim.store.values())))
             assert stored["status"] == "sending"
-            assert stored["owner"] == "run-101"
+            assert stored["owner"].startswith("run-101-")
 
             # Even if Redis recovers and something tries release_today, `sending` MUST stay locked!
             redis_sim.fail_cas_set = False
@@ -185,7 +185,7 @@ class TestP0AmbiguousDeliveryAndAtomicClaims:
             assert mock_send.call_count == 2
             stored = json.loads(next(iter(redis_sim.store.values())))
             assert stored["status"] == "delivered"
-            assert stored["owner"] == "run-202"
+            assert stored["owner"].startswith("run-202-")
 
     def test_ownership_prevents_other_runner_from_mutating_or_releasing_claim(self, monkeypatch):
         monkeypatch.setenv("KV_REST_API_URL", "https://kv.example.com")
@@ -589,7 +589,7 @@ class TestFinalTargetedBlockers:
             assert mock_post.call_count == 2
             stored = json.loads(next(iter(redis_sim.store.values())))
             assert stored["status"] == "delivered"
-            assert stored["owner"] == "run-life-2"
+            assert stored["owner"].startswith("run-life-2-")
 
     def test_direct_production_execution_without_kv_refuses_delivery(self, env_vars, monkeypatch):
         """Even direct `python main.py` outside GitHub Actions requires durable claims."""
@@ -642,7 +642,7 @@ class TestFinalTargetedBlockers:
         assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-14") is False
 
         # 2. Delayed evening export at 2026-12-14T03:30:00Z (9:30 PM CST on 2026-12-13)
-        #    updates 2026-12-13 instead of polluting 2026-12-14
+        #    must preserve the terminal legacy record without polluting 2026-12-14
         class _EveningUTC:
             @classmethod
             def now(cls, tz=None):
@@ -652,8 +652,8 @@ class TestFinalTargetedBlockers:
         json_exporter.export_digest(top_paper_id="p-eve", papers_fetched=4, telegram_sent=True)
         saved = json.loads((tmp_path / "digests.json").read_text(encoding="utf-8"))
         assert len(saved["digests"]) == 1
-        assert saved["digests"][0]["date"] == "2026-12-13"
-        assert saved["digests"][0]["local_date"] == "2026-12-13"
+        assert saved == legacy
+        assert json_exporter._entry_local_date(saved["digests"][0]) == "2026-12-13"
         assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-13") is True
         assert json_exporter.has_delivered_or_ambiguous_on_date("2026-12-14") is False
 

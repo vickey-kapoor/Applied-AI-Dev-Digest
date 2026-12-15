@@ -152,10 +152,10 @@ Benchmark numbers are self-reported and the announcement gives no independent ev
 def mock_openai_response():
     """Mock OpenAI API response matching RANKING_SCHEMA."""
     mock_response = Mock()
-    mock_response.choices = [Mock()]
+    mock_response.choices = [Mock(finish_reason="stop")]
     mock_response.choices[0].message.content = (
         '{"keep": [{"index": 1, "line": "New model release"}], '
-        '"reject": [], "reason": "New model release"}'
+        '"reject": [2, 3], "reason": "New model release"}'
     )
     return mock_response
 
@@ -164,7 +164,7 @@ def mock_openai_response():
 def mock_openai_summary_response():
     """Mock OpenAI API response for summarization."""
     mock_response = Mock()
-    mock_response.choices = [Mock()]
+    mock_response.choices = [Mock(finish_reason="stop")]
     mock_response.choices[0].message.content = '{"what_shipped": "Test what shipped.", "capabilities": "Test capabilities.", "availability": "Test availability.", "why_it_matters": "Test why it matters.", "caveats": "Test caveats.", "release_type": "model"}'
     return mock_response
 
@@ -223,3 +223,15 @@ def env_vars(monkeypatch):
         return {"result": 1}
 
     monkeypatch.setattr("src.kv_client._kv_request", fake_request)
+
+
+@pytest.fixture
+def claim_for(env_vars):
+    """Create a real payload-bound handle against the isolated test store."""
+    from src.digest_claim import acquire_sending_claim
+
+    def acquire(message):
+        won, claim = acquire_sending_claim(message=message)
+        assert won
+        return claim
+    return acquire

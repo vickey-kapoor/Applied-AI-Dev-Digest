@@ -54,9 +54,6 @@ def load_json(filename: str) -> dict:
             return json.load(f)
     except FileNotFoundError:
         return {}
-    except json.JSONDecodeError:
-        logger.warning("Invalid JSON in %s, returning empty dict", filename)
-        return {}
 
 
 def save_json(filename: str, data: dict):
@@ -196,6 +193,14 @@ def export_digest(
         now = now.replace(tzinfo=timezone.utc)
     local_today = _local_date_for_dt(now)
     run_at = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    # Even a late loser with an outdated preflight must preserve terminal evidence.
+    if any(_entry_local_date(entry) == local_today and (
+        entry.get("telegram_sent") is True
+        or entry.get("delivery_status") in ("delivered", "ambiguous_delivery")
+    ) for entry in data["digests"]):
+        logger.info("Preserving terminal delivery history for %s", local_today)
+        return
 
     # Match existing entry for the same local delivery day (including legacy UTC records)
     for digest in data["digests"]:

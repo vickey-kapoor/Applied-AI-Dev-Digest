@@ -160,38 +160,34 @@ class TestSendTelegramMessage:
     """Tests for Telegram message sending."""
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_success(self, mock_post):
-        mock_response = Mock()
-        mock_response.json.return_value = {"ok": True}
+    def test_send_message_success(self, mock_post, claim_for):
+        claim = claim_for("Test message")
+        mock_response = Mock(status_code=200)
+        mock_response.json.return_value = {"ok": True, "result": {"message_id": 1}}
         mock_response.raise_for_status = Mock()
         mock_post.return_value = mock_response
 
-        result = send_telegram_message("test_token", "12345", "Test message")
+        result = send_telegram_message("test_token", "12345", "Test message", claim=claim)
 
         assert result is True
         mock_post.assert_called_once()
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_failure(self, mock_post):
+    def test_send_message_failure(self, mock_post, claim_for):
+        claim = claim_for("Test message")
         mock_post.side_effect = Exception("API Error")
 
         with pytest.raises(Exception):
-            send_telegram_message("test_token", "12345", "Test message")
+            send_telegram_message("test_token", "12345", "Test message", claim=claim)
 
     @patch("src.telegram_sender.requests.post")
-    def test_send_message_truncates_long_message(self, mock_post):
-        mock_response = Mock()
-        mock_response.json.return_value = {"ok": True}
-        mock_response.raise_for_status = Mock()
-        mock_post.return_value = mock_response
-
+    def test_send_message_refuses_oversize_payload(self, mock_post, claim_for):
+        from src.telegram_sender import PreDeliveryError
         long_message = "A" * 5000
-        send_telegram_message("test_token", "12345", long_message)
-
-        # Verify the message sent was truncated
-        call_args = mock_post.call_args
-        sent_message = call_args[1]["json"]["text"] if "json" in call_args[1] else call_args[0][1]["text"]
-        assert len(sent_message) <= 4096
+        claim = claim_for(long_message)
+        with pytest.raises(PreDeliveryError):
+            send_telegram_message("test_token", "12345", long_message, claim=claim)
+        mock_post.assert_not_called()
 
 
 class TestSingleTopicPolicy:

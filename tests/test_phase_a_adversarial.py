@@ -118,12 +118,13 @@ def test_concurrent_claim_survives_interruption():
 
 
 @pytest.mark.parametrize("code", ["502", None, True, 200])
-def test_uncertain_telegram_error_stays_locked(code):
+def test_uncertain_telegram_error_stays_locked(code, claim_for):
+    claim = claim_for("test")
     response = Mock(status_code=200)
     response.json.return_value = {"ok": False, "error_code": code}
     with patch("src.telegram_sender.requests.post", return_value=response) as post:
         with pytest.raises(telegram_sender.AmbiguousDeliveryError):
-            telegram_sender.send_telegram_message("fake", "fake", "test")
+            telegram_sender.send_telegram_message("fake", "fake", "test", claim=claim)
         assert post.call_count == 1
 
 
@@ -192,12 +193,13 @@ def test_malformed_summary_preserves_retry(env_vars, payload):
         send.assert_not_called()
 
 
-def test_no_telegram_redirect_replay():
+def test_no_telegram_redirect_replay(claim_for):
+    claim = claim_for("test")
     response = Mock(status_code=307)
     response.json.return_value = {"ok": True}
     with patch("src.telegram_sender.requests.post", return_value=response) as post:
         with pytest.raises(telegram_sender.AmbiguousDeliveryError):
-            telegram_sender.send_telegram_message("fake", "fake", "test")
+            telegram_sender.send_telegram_message("fake", "fake", "test", claim=claim)
         assert post.call_args.kwargs["allow_redirects"] is False
 
 

@@ -1,6 +1,6 @@
 """Unit tests for the application entry point."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -23,7 +23,7 @@ class TestMain:
 
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
-    @patch("main.format_digest_message")
+    @patch("main.format_digest_message", return_value="formatted")
     @patch("main.summarize_release")
     @patch("main.rank_news_ranked")
     @patch("main.fetch_all")
@@ -65,11 +65,11 @@ class TestMain:
         main.main()
 
         mock_summarize_release.assert_called_once_with(paper, "test_openai_key")
-        mock_send_telegram_message.assert_called_once_with("test_bot_token", "12345", "formatted")
+        mock_send_telegram_message.assert_called_once_with("test_bot_token", "12345", "formatted", claim=ANY)
         mock_export_digest.assert_called_once()
 
     @patch("main.send_telegram_message")
-    @patch("main.format_digest_message")
+    @patch("main.format_digest_message", return_value="formatted")
     @patch("main.summarize_release")
     @patch("main.export_digest")
     @patch("main.rank_news_ranked")
@@ -338,7 +338,7 @@ class TestCandidatesAreOpenedBeforeRanking:
 
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
-    @patch("main.format_digest_message")
+    @patch("main.format_digest_message", return_value="formatted")
     @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_with_provenance", return_value=("fetched late", "direct"))
     @patch("main.attach_article_text")
@@ -366,7 +366,7 @@ class TestCandidatesAreOpenedBeforeRanking:
 
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
-    @patch("main.format_digest_message")
+    @patch("main.format_digest_message", return_value="formatted")
     @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_with_provenance", return_value=("fetched late", "direct"))
     @patch("main.attach_article_text")
@@ -391,7 +391,7 @@ class TestCandidatesAreOpenedBeforeRanking:
 
     @patch("main.export_digest")
     @patch("main.send_telegram_message")
-    @patch("main.format_digest_message")
+    @patch("main.format_digest_message", return_value="formatted")
     @patch("main.summarize_release", side_effect=lambda item, key: {**item, "grounding_passed": True})
     @patch("main.fetch_article_with_provenance", return_value=("fetched late", "direct"))
     @patch("main.attach_article_text", side_effect=Exception("every host down"))

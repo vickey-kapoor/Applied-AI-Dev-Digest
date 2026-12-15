@@ -49,27 +49,17 @@ _COMMAND_START_RE = re.compile(
 _SCRIPT_EXEC_RE = re.compile(
     r"(?:"
     r"\b(?:python3?|bash|sh|node)\s+(?:-[mc]\s+(?:[\"'][^\"']+[\"']|\S+)|[\"']?(?:\./|/)?[\w./-]+\.(?:py|sh|js|mjs|ts|cjs)[\"']?)|"
-    r"(?<![A-Za-z0-9_./])(\./[A-Za-z0-9_./-]+\.(?:sh|py|js|rb|pl|bin|out)|"
-    r"\./[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)"
+    r"(?<![A-Za-z0-9_./])\./[A-Za-z0-9_./-]+"
     r")",
     re.IGNORECASE,
 )
-_BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]{3,200})`")
+_BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]+)`")
 _SHELL_CHAIN_RE = re.compile(r"(?:&&|\|\||;|\|)")
 _SUSPICIOUS_BACKTICK_CLI_RE = re.compile(
     r"(?:\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?|pytest|uvicorn|node|npx|ollama|vllm|sglang)\b|"
     r"(?:&&|\|\||;|\|))",
     re.IGNORECASE,
 )
-
-# Prose words that terminate an inline unquoted CLI command in natural-language sentences
-_PROSE_TERMINATORS = frozenset({
-    "and", "or", "to", "for", "via", "then", "from", "see", "check", "visit",
-    "use", "using", "in", "on", "at", "if", "when", "which", "that", "with",
-    "before", "after", "as", "by", "the", "a", "an", "is", "are", "was",
-    "available", "docs", "documentation", "details", "instructions", "start",
-    "try", "test", "install", "run", "running", "upgrade", "read", "explore",
-})
 
 # Quantitative claims, technical specs, and benchmark numbers requiring source evidence
 _QUANT_SPEC_PATTERNS = [
@@ -337,7 +327,12 @@ def _inline_command(prefix: str, tail: str) -> tuple[str, ...] | None:
             # Inspect original spelling only to distinguish prose punctuation
             # and connectors from literal quoted argument data.
             raw = tail[start:lexer.instream.tell()].strip()
-            if raw.lower() in _PROSE_TERMINATORS and not words[-1].startswith("-"):
+            # "from <source URL>" is a citation. Ordinary English words
+            # (e.g. "test", "in", "a") can be positional arguments.
+            rest = tail[lexer.instream.tell():].strip()
+            if raw.lower() == "from" and re.fullmatch(r"https?://\S+", rest):
+                break
+            if raw.lower() == "and" and re.fullmatch(r"(?:see|review)\s+https?://\S+", rest, re.I):
                 break
             if raw.endswith((".", ",", ":")):
                 if len(token) > 1 or raw != token:
@@ -354,13 +349,17 @@ def _extract_commands(text: str) -> list[tuple[str, ...] | None]:
     commands = []
     for match in _BACKTICK_CODE_RE.finditer(text):
         snippet = match.group(1).strip()
-        if _SUSPICIOUS_BACKTICK_CLI_RE.search(snippet):
+        if (_SUSPICIOUS_BACKTICK_CLI_RE.search(snippet)
+                or re.match(r"(?:[./]|[a-zA-Z_])[\w./-]*\s+\S", snippet)):
             commands.append(_tokenize_command_conservative(snippet))
 
+    # Quoted examples have explicit boundaries. Never add an abbreviated
+    # inline interpretation of the same example to the evidence set.
+    text = _BACKTICK_CODE_RE.sub("\n", text)
     for pattern in (_SCRIPT_EXEC_RE, _COMMAND_START_RE):
         for match in pattern.finditer(text):
             prefix = match.group(0).strip()
-            tail = re.split(r"[\r\n`()]", text[match.end():], maxsplit=1)[0]
+            tail = re.split(r"[\r\n`]", text[match.end():], maxsplit=1)[0]
             before = text[match.start() - 1] if match.start() else ""
             if before in ('"', "'"):
                 tail = tail.split(before, 1)[0]

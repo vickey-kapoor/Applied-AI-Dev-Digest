@@ -1,0 +1,105 @@
+"""Default-branch only. No candidate checkout, artifact code or shell interpolation."""
+import json
+import os
+import subprocess
+
+from measure import git
+from plan import POLICY
+from report import api, review
+from routine import routine
+
+CONTEXT = "verified-quality"
+REQUIRED = {CONTEXT, "Python tests"}
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def validate(report, record, run):
+    require(run["conclusion"] == "success" and run["event"] == "pull_request",
+            "Unsuccessful or non-PR run")
+    require(record["policy"] == POLICY["version"] and report["decision"] == "PASS"
+            and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
+            and not record["failed"] and report["scope"]["owner_review"] is False
+            and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
+            and not report["changed_harness"], "Missing or unsuccessful evidence")
+    require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
+            and len(record["coverage"]) == 2 and record["metrics"]
+            and {"base.json", "candidate.json"} <= record["digests"].keys(),
+            "Incomplete measurements")
+
+
+def current(record, repo):
+    pr = api(f"/pulls/{record['pr']}")
+    require(pr["state"] == "open" and pr["draft"] is False
+            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == record["base"]
+            and pr["head"]["repo"]["full_name"] == repo
+            and pr["head"]["sha"] == record["head"]
+            and pr["merge_commit_sha"] == record["candidate"] and pr["mergeable"] is True,
+            "Draft, stale or unmergeable revision")
+    require(review(record["pr"], record["head"], record["base"])[0] == "PASS",
+            "No current independent approval")
+
+
+def inspect_tree(record, contract):
+    base, head = record["base"], record["head"]
+    require(git("rev-parse", "HEAD") == base and git("merge-base", base, head) == base,
+            "Update from main and rerun")
+    commit = api("/git/commits/" + record["candidate"])
+    require([p["sha"] for p in commit["parents"]] == [base, head]
+            and commit["tree"]["sha"] == record["tree"] == git("rev-parse", head + "^{tree}"),
+            "Integration tree mismatch")
+    paths = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")[:-1]
+    require(routine(paths, contract), "Owner review required")
+    for path in paths:
+        require(git("ls-tree", head, "--", path).startswith("100644 blob "), "Unsafe file type")
+    form = contract["path"]
+    require(not git("ls-tree", base, "--", form)
+            and json.loads(git("show", head + ":" + form)) == {k: v for k, v in contract.items() if k != "path"},
+            "Contract mismatch")
+
+
+def strict(rules):
+    return any(rule["type"] == "required_status_checks"
+               and rule["parameters"]["strict_required_status_checks_policy"] is True
+               and REQUIRED <= {item["context"] for item in rule["parameters"]["required_status_checks"]
+                                if item.get("integration_id") == 15368}
+               for rule in rules)
+
+
+def send(path, payload, method="POST"):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "--method", method, "--input", "-", f"repos/{repo}{path}"],
+        input=json.dumps(payload).encode()))
+
+
+def enforce(report, record, run, repo, mode):
+    require(mode in {"check", "merge"}, "Unknown enforcement mode")
+    url = f"https://github.com/{repo}/actions/runs/{record['run']}/attempts/{record['attempt']}"
+
+    def status(state):
+        send("/statuses/" + record["head"], dict(state=state, context=CONTEXT, target_url=url,
+             description=f"Evidence for PR #{record['pr']} against {record['base'][:12]}"))
+
+    status("pending")
+    try:
+        validate(report, record, run)
+        current(record, repo)
+        inspect_tree(record, report["contract"])
+        latest = api(f"/actions/runs/{record['run']}")
+        require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",
+                "Superseded run")
+    except Exception:
+        status("failure")
+        raise
+    status("success")
+    if mode == "merge":
+        require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
+        current(record, repo)
+        result = send(f"/pulls/{record['pr']}/merge", dict(sha=record["head"], merge_method="squash",
+                      commit_message=f"Verified evidence {url}"), "PUT")
+        require(result["merged"] is True, "GitHub refused merge")
+        print("Merged", record["pr"], result["sha"], url)

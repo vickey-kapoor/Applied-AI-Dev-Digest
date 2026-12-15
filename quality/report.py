@@ -30,10 +30,16 @@ def review(number, head, base):
         return "BLOCKED", "changes requested"
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
+    for item in reversed(reviews):
+        user = item["user"]
+        if (item["commit_id"] == head and item["state"] == "APPROVED"
+                and user["type"] == "User" and user["login"] != pr["user"]["login"]
+                and user["login"] == pr["base"]["repo"]["owner"]["login"] and not comments):
+            return "PASS", item["html_url"]
     if not current:
         return "BLOCKED", "no Codex review bound to this head"
     latest = current[-1]
-    if any(c["pull_request_review_id"] == latest["id"] for c in comments):
+    if comments:
         return "FAIL", latest["html_url"]
     return ("PASS" if latest["state"] == "APPROVED" else "BLOCKED"), latest["html_url"]
 
@@ -92,6 +98,10 @@ def main():
     repo = env["GITHUB_REPOSITORY"]
     r.update(repo=repo, pr=number, run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
              timestamp=datetime.now(timezone.utc).isoformat(), inputs={p.name: digest(p) for p in inputs})
+    if env.get("SECURITY_RESULT") == "success":
+        r["gates"]["G06 security"] = "PASS"
+    elif env.get("SECURITY_RESULT") == "failure":
+        r["gates"]["G06 security"] = "FAIL"
     r["review"] = "No independent review attached to this run"
     if number:
         try:

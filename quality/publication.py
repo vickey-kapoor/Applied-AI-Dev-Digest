@@ -40,7 +40,10 @@ def main():
              json.loads(git("show", sha + ":data/schedule_state.json")), run)
     with tempfile.TemporaryDirectory() as tmp:
         snapshot(Path(tmp), sha)
-        env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
+        # Application tests deliberately exercise failure summaries. Keep those
+        # diagnostics and runner command files outside the delivery workflow.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GH_", "GITHUB_", "ACTIONS_"))}
         subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp, env=env, check=True)
     repo = os.environ["GITHUB_REPOSITORY"]
     url = f"https://github.com/{repo}/actions/runs/{run}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}"

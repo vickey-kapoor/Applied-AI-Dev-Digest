@@ -1,0 +1,26 @@
+{
+  "sha": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+  "cases": {
+    "test_memory::test_memory_model_identity": "passed",
+    "test_memory::test_memory_release_paraphrase": "passed",
+    "test_memory::test_memory_prerelease": "passed",
+    "test_memory::test_memory_context_window": "passed",
+    "test_memory::test_memory_version_adjective": "passed"
+  },
+  "command": [
+    "-m",
+    "pytest",
+    "-q",
+    "--junitxml=cases.xml",
+    "test_memory.py"
+  ],
+  "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112",
+  "head": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+  "advisory": true,
+  "pr": 85,
+  "failed": [],
+  "gates": {
+    "G05": "PASS"
+  },
+  "scope": "Retrospective five-case replay only. No merge authorization."
+}

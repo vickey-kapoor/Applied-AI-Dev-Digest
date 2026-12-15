@@ -1,0 +1,48 @@
+name: Offline digest rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    name: Replay fixture scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Rehearse collection, preparation, and delivery preflight
+        run: python -m src.shadow_rehearsal > shadow-rehearsal.json
+
+      - name: Summarize fixture outcomes
+        run: |
+          {
+            echo '## Offline digest rehearsal'
+            echo
+            echo 'The workflow uses fixture evidence, in-memory Redis, and mock model replies. It ends at delivery preflight.'
+            echo
+            echo '```json'
+            cat shadow-rehearsal.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload fixture results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-rehearsal
+          path: shadow-rehearsal.json
+          if-no-files-found: error

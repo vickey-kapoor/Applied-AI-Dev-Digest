@@ -1,0 +1,92 @@
+"""Persist collection evidence independently of preparation and delivery."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
+
+_REVISION_TTL = 7 * 24 * 60 * 60
+_CHECKPOINT_TTL = 30 * 24 * 60 * 60
+_EVIDENCE_LIMIT = 12 * 1024
+
+
+def _utc(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("Collection timestamps must include a timezone")
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Candidate:
+    canonical_id: str
+    source_url: str
+    published_at: datetime
+    extraction_method: str
+    evidence: str
+
+    def record(self) -> dict[str, str | bool]:
+        raw = self.evidence.encode("utf-8")
+        bounded = raw[:_EVIDENCE_LIMIT].decode("utf-8", errors="ignore")
+        return {
+            "canonical_id": self.canonical_id,
+            "source_url": self.source_url,
+            "published_at": _utc(self.published_at),
+            "extraction_method": self.extraction_method,
+            "evidence": bounded,
+            "evidence_sha256": _hash(bounded),
+            "truncated": bounded != self.evidence,
+        }
+
+
+def _checkpoint_key(namespace: str, source: str) -> str:
+    return f"collection:{_hash(namespace)}:checkpoint:{_hash(source)}"
+
+
+def read_checkpoint(namespace: str, source: str) -> str | None:
+    """Return the exact stored value to pass back after fetching this source."""
+    return kv_get_raw(_checkpoint_key(namespace, source))
+
+
+def save_collection(
+    namespace: str,
+    source: str,
+    expected_checkpoint: str | None,
+    fetched_at: datetime,
+    cursor: str | None,
+    candidates: list[Candidate],
+) -> list[str] | None:
+    """Commit a successful source fetch. None means another collector won.
+
+    Each stored revision can be reused across retries. A failed or contested
+    write leaves the previously confirmed source checkpoint in place.
+    """
+    checkpoint = {"cursor": cursor, "fetched_at": _utc(fetched_at)}
+    revisions = {}
+    for candidate in candidates:
+        record = candidate.record()
+        revision = _hash(json.dumps(record, sort_keys=True))
+        revisions[revision] = record
+
+    for revision, record in revisions.items():
+        key = f"collection:{_hash(namespace)}:revision:{revision}"
+        if not kv_set_if_absent(key, record, _REVISION_TTL):
+            existing = kv_get_raw(key)
+            if existing is None or json.loads(existing) != record:
+                raise ValueError("Collection revision missing or inconsistent")
+            if not kv_compare_and_set(key, existing, record, _REVISION_TTL):
+                raise RuntimeError("Collection revision changed during replay")
+
+    key = _checkpoint_key(namespace, source)
+    if expected_checkpoint is None:
+        committed = kv_set_if_absent(key, checkpoint, _CHECKPOINT_TTL)
+    else:
+        committed = kv_compare_and_set(
+            key, expected_checkpoint, checkpoint, _CHECKPOINT_TTL
+        )
+    return list(revisions) if committed else None

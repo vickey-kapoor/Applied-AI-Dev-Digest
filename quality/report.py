@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 
 from compare import compare
 from measure import digest
-from plan import LESSONS
+from plan import LESSONS, POLICY
+from history import feedback, previous
 
 
 def api(path):
@@ -63,6 +64,15 @@ def render(r):
     for lesson in LESSONS:
         url = f"https://github.com/{r['repo']}/pull/{lesson['pr']}"
         rows.append(f"| [{lesson['id']}]({url}) | {lesson['requirement']} | {lesson['invariant']} | {r['lessons'][lesson['id']]} |")
+    history = r["history"]
+    rows += ["", "## Carry-forward checks", "", "Archive check · " + history["status"]]
+    if history.get("escalate"):
+        rows.append("Three distinct failed heads. Stop automated retries and request owner review.")
+    for case in history.get("prior_failures", []):
+        rows.append(f"- {case['outcome']} · {len(case['runs'])} previous failures · {case['case'][:100]}")
+    if r["failed"]:
+        rows += ["", "## Cases needing investigation", ""]
+        rows.extend("- " + name.partition("[")[0] for name in r["failed"][:20])
     rows += ["", "See decision.json for exact failed cases, contract and fixture changes. "
              "The two measurement files contain individual test outcomes, commands, versions and hashes."]
     return "\n".join(rows) + "\n"
@@ -86,6 +96,9 @@ def main():
             r["gates"]["G07 review"], r["review"] = review(number, head, base)
         except (subprocess.SubprocessError, KeyError, ValueError):
             r["review"] = "Review metadata unavailable"
+    r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"])
+    if r["history"]["status"] != "PASS":
+        r["gates"]["G08 evidence"] = "BLOCKED"
     r["decision"] = ("FAIL" if "FAIL" in r["gates"].values() else
                      "BLOCKED" if set(r["gates"].values()) != {"PASS"} or r["scope"]["owner_review"]
                      else "PASS")

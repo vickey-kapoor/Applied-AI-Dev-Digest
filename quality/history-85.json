@@ -5,7 +5,8 @@
       "test_memory::test_memory_model_identity": "failure",
       "test_memory::test_memory_release_paraphrase": "failure",
       "test_memory::test_memory_prerelease": "failure",
-      "test_memory::test_memory_context_window": "passed"
+      "test_memory::test_memory_context_window": "passed",
+      "test_memory::test_memory_version_adjective": "failure"
     },
     "command": [
       "-m",
@@ -14,7 +15,7 @@
       "--junitxml=cases.xml",
       "test_memory.py"
     ],
-    "test_sha256": "c4e9fb4c9435957906fd97c056c39aa9ccf2662e5e35066a32100bb6df270c50"
+    "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112"
   },
   {
     "sha": "2278c10df8b480d50ceb60632ea6d4cf3f75752b",
@@ -22,7 +23,8 @@
       "test_memory::test_memory_model_identity": "passed",
       "test_memory::test_memory_release_paraphrase": "failure",
       "test_memory::test_memory_prerelease": "passed",
-      "test_memory::test_memory_context_window": "failure"
+      "test_memory::test_memory_context_window": "failure",
+      "test_memory::test_memory_version_adjective": "failure"
     },
     "command": [
       "-m",
@@ -31,7 +33,7 @@
       "--junitxml=cases.xml",
       "test_memory.py"
     ],
-    "test_sha256": "c4e9fb4c9435957906fd97c056c39aa9ccf2662e5e35066a32100bb6df270c50"
+    "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112"
   },
   {
     "sha": "3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
@@ -39,7 +41,8 @@
       "test_memory::test_memory_model_identity": "passed",
       "test_memory::test_memory_release_paraphrase": "passed",
       "test_memory::test_memory_prerelease": "failure",
-      "test_memory::test_memory_context_window": "failure"
+      "test_memory::test_memory_context_window": "failure",
+      "test_memory::test_memory_version_adjective": "failure"
     },
     "command": [
       "-m",
@@ -48,7 +51,7 @@
       "--junitxml=cases.xml",
       "test_memory.py"
     ],
-    "test_sha256": "c4e9fb4c9435957906fd97c056c39aa9ccf2662e5e35066a32100bb6df270c50"
+    "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112"
   },
   {
     "sha": "6079c731db4411f7f602db9748ae3aead53664a1",
@@ -56,7 +59,8 @@
       "test_memory::test_memory_model_identity": "passed",
       "test_memory::test_memory_release_paraphrase": "passed",
       "test_memory::test_memory_prerelease": "passed",
-      "test_memory::test_memory_context_window": "passed"
+      "test_memory::test_memory_context_window": "passed",
+      "test_memory::test_memory_version_adjective": "failure"
     },
     "command": [
       "-m",
@@ -65,6 +69,24 @@
       "--junitxml=cases.xml",
       "test_memory.py"
     ],
-    "test_sha256": "c4e9fb4c9435957906fd97c056c39aa9ccf2662e5e35066a32100bb6df270c50"
+    "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112"
+  },
+  {
+    "sha": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+    "cases": {
+      "test_memory::test_memory_model_identity": "passed",
+      "test_memory::test_memory_release_paraphrase": "passed",
+      "test_memory::test_memory_prerelease": "passed",
+      "test_memory::test_memory_context_window": "passed",
+      "test_memory::test_memory_version_adjective": "passed"
+    },
+    "command": [
+      "-m",
+      "pytest",
+      "-q",
+      "--junitxml=cases.xml",
+      "test_memory.py"
+    ],
+    "test_sha256": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112"
   }
 ]

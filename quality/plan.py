@@ -20,4 +20,13 @@ def plan(paths):
 
 
 if __name__ == "__main__":
-    print(json.dumps(plan(sys.argv[1:]), indent=2))
+    from history import previous
+
+    checklist = plan(sys.argv[1:])
+    records = previous()
+    checklist["archive"] = "available" if records is not None else "unavailable"
+    checklist["prior_failed_runs"] = [
+        {"path": name, "pr": r["pr"], "head": r["head"], "cases": len(r["failed"])}
+        for name, r in (records or {}).items() if r["failed"] or "FAIL" in r["gates"].values()
+    ]
+    print(json.dumps(checklist, indent=2))

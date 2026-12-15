@@ -25,3 +25,9 @@ def test_memory_context_window():
     item = {"article_text": "Claude supports 200K context tokens."}
     assert verify_summary_grounding({"what_shipped": "Claude 200K context tokens."}, item)[0]
     assert not verify_summary_grounding({"what_shipped": "Claude 900K context tokens."}, item)[0]
+
+
+def test_memory_version_adjective():
+    item = {"article_text": "PyTorch 2.5.1"}
+    assert verify_summary_grounding({"what_shipped": "PyTorch 2.5.1-based serving."}, item)[0]
+    assert not verify_summary_grounding({"what_shipped": "PyTorch 2.5.1-rc1-based serving."}, item)[0]

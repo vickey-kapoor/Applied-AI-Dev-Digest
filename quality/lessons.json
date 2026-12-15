@@ -87,5 +87,49 @@
     "observation":"The verifier treated the adjective in PyTorch 2.5.1-based as a release suffix.",
     "invariant":"Accept prose modifiers while retaining prerelease identifiers.",
     "test":"test_memory_version_adjective"
+  },
+  {
+    "id": "88-reviews",
+    "pr": 88,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "96ecc09580162daba3cbacab4775dfa234b42f12",
+    "corrected": "f277222c4ed4269c09c75280669fbb7e3fee15ae",
+    "observation": "An old change request blocked a subsequent approval.",
+    "invariant": "Evaluate each reviewer’s effective decision.",
+    "test": "test_effective_reviews"
+  },
+  {
+    "id": "88-attempts",
+    "pr": 88,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "96ecc09580162daba3cbacab4775dfa234b42f12",
+    "corrected": "f277222c4ed4269c09c75280669fbb7e3fee15ae",
+    "observation": "A partial rerun lost the other side’s successful measurement.",
+    "invariant": "Bind each input to its latest successful job in this run.",
+    "test": "test_partial_rerun"
+  },
+  {
+    "id": "89-escalation",
+    "pr": 89,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "c18850be1ba1e6503a2c9d32760be4db5f9a47bf",
+    "corrected": "f277222c4ed4269c09c75280669fbb7e3fee15ae",
+    "observation": "Escalation ignored the current failed head.",
+    "invariant": "Count each failed revision once, including the current one.",
+    "test": "test_third_failure"
+  },
+  {
+    "id": "90-contracts",
+    "pr": 90,
+    "area": "governance",
+    "requirement": "G01",
+    "failed": "b0721044f54ece8421358defeb674e14f5523a54",
+    "corrected": "d81f6d11a0308fda2b455f5e4f5361e121aefa7f",
+    "observation": "Application-only measurements omitted governance tests.",
+    "invariant": "Require named governance outcomes for governance contracts.",
+    "test": "test_policy_evidence"
   }
 ]

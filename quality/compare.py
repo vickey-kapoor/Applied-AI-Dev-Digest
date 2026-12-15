@@ -94,7 +94,8 @@ def compare(base, head, candidate, a, b):
     scope = plan(paths)
     contract = contract_for(base, candidate)
     scope["owner_review"] = not routine(paths, contract)
-    lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"]) for row in LESSONS}
+    lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
+                                  governance=row["area"] == "governance") for row in LESSONS}
     mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
               for name in (contract or {}).get("tests", [])}
     green = {"PASS", "RED_TO_GREEN"}

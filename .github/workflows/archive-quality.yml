@@ -21,6 +21,6 @@ jobs:
           persist-credentials: false
       - name: Store a sanitized receipt without checking out the PR
         env:
-          QUALITY_MODE: ${{ vars.QUALITY_MODE }}
+          QUALITY_MODE: ${{ vars.QUALITY_MODE || 'check' }}
           GH_TOKEN: ${{ github.token }}
         run: python quality/archive.py

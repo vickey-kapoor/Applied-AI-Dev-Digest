@@ -1,11 +1,5 @@
 name: CI
 
-# Runs the Python test suite on every pull request and on main. The daily
-# digest workflow lives in daily-news.yml and is unaffected by this.
-#
-# There was a second job here for the Vercel dashboard (Node, tsc, ESLint,
-# Vitest). The dashboard is gone and so is the job.
-
 on:
   pull_request:
   push:
@@ -29,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0

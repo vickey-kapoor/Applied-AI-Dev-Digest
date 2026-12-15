@@ -191,7 +191,6 @@ jobs:
         if: steps.guard.outputs.daily == 'true' && steps.claim.outputs.claimed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK_PUBLICATION: ${{ vars.CHECK_PUBLICATION }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
@@ -207,13 +206,9 @@ jobs:
           # red run with a lost commit into a normal push.
           for attempt in 1 2 3 4; do
             revision=$(git rev-parse HEAD)
-            if [ "$CHECK_PUBLICATION" = true ]; then
-              python quality/publication.py
-            fi
+            python quality/publication.py
             if git push origin "$revision:refs/heads/$GITHUB_REF_NAME"; then
-              if [ "$CHECK_PUBLICATION" = true ]; then
-                git push origin --delete "digest-stage/$GITHUB_RUN_ID-$revision" || echo "::warning::Check staging branch"
-              fi
+              git push origin --delete "digest-stage/$GITHUB_RUN_ID-$revision" || echo "::warning::Check staging branch"
               exit 0
             fi
             if [ "$attempt" = 4 ]; then exit 1; fi

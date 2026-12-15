@@ -1,0 +1,1 @@
+{"kind":"governance","requirements":["G2","O1"],"acceptance":"Surface recurring failures in the next change, preserve sanitized evidence and stop after three failed attempts.","tests":["test_memory_prerelease","test_memory_context_window"],"lessons":["85-prerelease","85-context"],"budget_usd":0}

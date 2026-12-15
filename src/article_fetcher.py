@@ -167,7 +167,9 @@ def extract_text(markup: str) -> str:
 
 
 @retry_with_backoff(exceptions=(requests.RequestException,))
-def _get(url: str) -> requests.Response:
+def _get(
+    url: str, *, accept: str = "text/html,application/xhtml+xml"
+) -> requests.Response:
     """Fetch a URL, checking every hop, and return the final response.
 
     Redirects are followed here rather than by requests, because the guard has
@@ -187,7 +189,7 @@ def _get(url: str) -> requests.Response:
         response = requests.get(
             current,
             timeout=REQUEST_TIMEOUT,
-            headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+            headers={"User-Agent": USER_AGENT, "Accept": accept},
             stream=True,
             allow_redirects=False,
         )

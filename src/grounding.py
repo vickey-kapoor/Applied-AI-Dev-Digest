@@ -80,6 +80,7 @@ _MODEL_ID = re.compile(
     r"(?:[ \t-]+(?P<tier>opus|sonnet|haiku))?"
     r"(?:[ \t-]+(?:version|release)[ \t]+)?"
     r"[ \t-]*v?(?P<number>\d+(?:\.\d+)*[a-z]?)\b"
+    r"(?P<pre>-(?:rc|alpha|beta|preview|dev|nightly|pre|canary)[a-z0-9]*(?:[.-][a-z0-9]+)*)?"
     r"(?:[ \t-]+(?P<variant>mini|nano|pro|flash|ultra|turbo|opus|sonnet|haiku)\b)?",
     re.I,
 )
@@ -93,8 +94,17 @@ _RELEASE_ID = re.compile(
 def _version_claims(text: str):
     text = text.lower().translate(str.maketrans("‐‑–−", "----"))
     for match in _MODEL_ID.finditer(text):
-        family, tier, number, variant = match.groups()
-        yield "model_version", "-".join(filter(None, (family, number, tier or variant)))
+        family, tier, number, pre, variant = match.groups()
+        # Keep quantity validation separate from product identity.
+        if number.endswith(("k", "m", "b", "t")) and re.match(
+            r"[ \t-]+(?:context|input|output|tokens?|parameters?|params?)\b", text[match.end():]
+        ):
+            continue
+        # A release candidate must never imply the stable build. Keep the
+        # suffix in the number, separate from the optional model tier.
+        if pre:
+            number += pre
+        yield "model_version", f"{family}-{number}" + (f":{tier or variant}" if tier or variant else "")
         # A named release also supports the generic version claim extracted
         # from "PyTorch version 2.5". The family check above remains mandatory.
         if "." in number and number[-1].isdigit():
@@ -449,7 +459,7 @@ def _quantitative_claim_supported(
 
     if kind == "model_version":
         # A named variant also identifies the base family and version.
-        return any(k == kind and value.startswith(normalized_claim + "-")
+        return any(k == kind and value.startswith(normalized_claim + ":")
                    for k, value in evidence_claims)
 
     if kind == "score_value":

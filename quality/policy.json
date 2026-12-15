@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "mode": "report-only",
+  "max_fix_rounds": 3,
+  "changed_line_minimum": 90,
+  "coverage_delta_minimum": 0,
+  "required_suites": ["regression", "holdout"],
+  "metrics": ["candidate_gate_precision", "groundable_relevant_recall", "all_relevant_recall"],
+  "protected": [".github/*", "quality/*", "evals/*", "requirements*.txt", "tests/conftest.py", "pytest.ini", "AGENTS.md", "main.py", "src/digest_claim.py", "src/telegram_sender.py", "src/kv_client.py", "src/schedule_guard.py", "src/json_exporter.py", "data/*"],
+  "areas": {
+    "delivery": ["main.py", "src/digest_claim.py", "src/telegram_sender.py", "src/kv_client.py", "src/json_exporter.py", "src/schedule_guard.py", ".github/workflows/daily-news.yml"],
+    "selection": ["main.py", "src/news_ranker.py", "src/openai_call.py", "src/fetch*", "src/topic_config.py"],
+    "grounding": ["main.py", "src/news_summarizer.py", "src/grounding.py", "src/quantities.py", "src/article_fetcher.py", "src/openai_call.py"],
+    "governance": ["quality/*", ".github/*", "evals/*"]
+  }
+}

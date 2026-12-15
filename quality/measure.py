@@ -105,6 +105,13 @@ def measure(base, candidate, revision, tmp):
                   "--cov=src", "--cov=main", "--cov=preview", "--cov-report=json:coverage.json")
     evidence["pytest_exit"] = code
     evidence["cases"] = cases(work / "cases.xml")
+    policy_exit, _ = run("pytest", "quality", "-o", "addopts=", "-q", "--tb=no",
+                         "--junitxml=policy-cases.xml")
+    evidence["policy_exit"] = policy_exit
+    policy_cases = cases(work / "policy-cases.xml")
+    if not policy_cases:
+        raise ValueError("No governance tests collected")
+    evidence["cases"].update({"governance." + name: state for name, state in policy_cases.items()})
     cov = json.loads((work / "coverage.json").read_text())
     evidence["coverage"] = cov["totals"]["percent_covered"]
     evidence["lines"] = {name: [row["executed_lines"], row["missing_lines"]]

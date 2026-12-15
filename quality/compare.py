@@ -14,11 +14,14 @@ def selected(cases, name):
 
 def replay(before, after, name, *, governance=False):
     old, new = selected(before, name), selected(after, name)
-    if new and all(key.startswith("governance.") for key in new):
-        if not governance or not old.keys() <= new.keys():
-            return "BLOCKED"
-        return verdict(set(new.values()) == {"passed"})
-    if not new or new.keys() != old.keys():
+    if not new or not old.keys() <= new.keys():
+        return "BLOCKED"
+    # Only a governance contract may introduce policy-only cases. Keep
+    # baseline integration tests and policy units distinct even for one name.
+    added = new.keys() - old.keys()
+    if added and (not governance or any(not key.startswith("governance.") for key in added)):
+        return "BLOCKED"
+    if not governance and any(key.startswith("governance.") for key in new):
         return "BLOCKED"
     if set(new.values()) != {"passed"}:
         return "FAIL"

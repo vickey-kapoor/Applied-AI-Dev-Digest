@@ -31,3 +31,15 @@ def test_memory_version_adjective():
     item = {"article_text": "PyTorch 2.5.1"}
     assert verify_summary_grounding({"what_shipped": "PyTorch 2.5.1-based serving."}, item)[0]
     assert not verify_summary_grounding({"what_shipped": "PyTorch 2.5.1-rc1-based serving."}, item)[0]
+
+
+def test_memory_parameter_shorthand():
+    item = {"article_text": "Llama 3.1 70B is available."}
+    assert verify_summary_grounding({"what_shipped": "Llama 70B model is available."}, item)[0]
+    assert not verify_summary_grounding({"what_shipped": "Llama 80B model"}, item)[0]
+
+
+def test_memory_package_pin():
+    item = {"article_text": "pip install vllm==0.20.0"}
+    assert verify_summary_grounding({"what_shipped": "vLLM 0.20.0 is available."}, item)[0]
+    assert not verify_summary_grounding({"what_shipped": "Ray 0.20.0"}, item)[0]

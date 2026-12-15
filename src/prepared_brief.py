@@ -1,0 +1,86 @@
+"""Validate and render a single seven-field digest brief."""
+
+import hashlib
+import re
+from dataclasses import dataclass
+
+from src.constants import TELEGRAM_MAX_MESSAGE_LENGTH
+from src.grounding import verify_summary_grounding
+from src.telegram_sender import _escape_markdown
+from src.url_guard import check_url_shape
+
+_SECTIONS = (
+    ("what_changed", "What changed"),
+    ("how_it_works", "How it works"),
+    ("architecture", "Architecture"),
+    ("why_it_matters", "Why it matters"),
+    ("limitations", "Limitations"),
+    ("experiment", "Experiment to try (proposed)"),
+    ("primary_source", "Primary source"),
+)
+_REQUIRED_DETAIL = {"what_changed", "how_it_works", "why_it_matters", "experiment"}
+_PLACEHOLDERS = {"unknown", "not stated", "not available", "n/a"}
+
+
+@dataclass(frozen=True)
+class PreparedBrief:
+    """Exact Markdown payload and the immutable primary evidence it cites."""
+
+    payload: str
+    payload_sha256: str
+    primary_source: str
+    evidence_revision: str
+
+
+def prepare_brief(
+    draft: object,
+    *,
+    verified_primary_source: str,
+    evidence_revision: str,
+    evidence_text: str,
+) -> PreparedBrief:
+    """Prepare a draft from an already verified primary-source revision.
+
+    The caller supplies the URL and text from verified collection evidence.
+    The grounding verifier checks recognized artifacts against that text.
+    """
+    fields = {field for field, _ in _SECTIONS}
+    if not isinstance(draft, dict) or set(draft) != fields:
+        raise ValueError("A prepared brief requires exactly seven fields")
+    if any(not isinstance(value, str) or not value.strip() for value in draft.values()):
+        raise ValueError("Every prepared brief field must contain text")
+    brief = {field: value.strip() for field, value in draft.items()}
+    if any(
+        brief[field].casefold().rstrip(".") in _PLACEHOLDERS
+        for field in _REQUIRED_DETAIL
+    ):
+        raise ValueError("Required editorial detail is missing")
+    if (
+        not re.fullmatch(r"[a-f0-9]{64}", evidence_revision)
+        or not evidence_text.strip()
+    ):
+        raise ValueError("A stored evidence revision and source text are required")
+    source = verified_primary_source
+    if brief["primary_source"] != source or any(char.isspace() for char in source):
+        raise ValueError("The brief must cite the verified primary source URL")
+    check_url_shape(source)
+
+    ok, _ = verify_summary_grounding(
+        brief, {"url": source, "article_text": evidence_text}
+    )
+    if not ok:
+        raise ValueError(
+            "Prepared brief contains artifacts unsupported by its primary source"
+        )
+
+    payload = "\n\n".join(
+        f"*{label}*\n{_escape_markdown(brief[field])}" for field, label in _SECTIONS
+    )
+    if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
+        raise ValueError("Prepared brief exceeds Telegram's single-message limit")
+    return PreparedBrief(
+        payload=payload,
+        payload_sha256=hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        primary_source=source,
+        evidence_revision=evidence_revision,
+    )

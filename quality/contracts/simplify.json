@@ -1,0 +1,8 @@
+{
+  "kind": "governance",
+  "requirements": ["G07", "G08"],
+  "acceptance": "Summarize five gates, allow routine documentation without a contract, recognize independent current Codex evidence and one owner decision for protected changes, stop retries at three failed revisions and allow corrected revisions after replay. Preserve trusted archive and live merge checks.",
+  "tests": ["test_routine_without_contract", "test_codex_summary", "test_single_owner_decision", "test_retry_limit"],
+  "lessons": ["88-reviews", "89-escalation", "92-dismissal"],
+  "budget_usd": 0
+}

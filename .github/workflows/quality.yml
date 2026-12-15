@@ -72,6 +72,10 @@ jobs:
           if-no-files-found: error
   report:
     name: quality-gate (report only)
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     needs: [measure, security]
     if: always()
     runs-on: ubuntu-latest
@@ -87,11 +91,34 @@ jobs:
           path: revisions
           fetch-depth: 0
           persist-credentials: false
+      - name: Identify the latest successful jobs in this run
+        id: attempts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if grep -q '^def producers(' quality/report.py; then
+            PYTHONPATH=quality python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from report import api, producers
+          jobs = api("/actions/runs/" + os.environ["GITHUB_RUN_ID"] + "/jobs?filter=latest&per_page=100")
+          for side, attempt in producers(jobs["jobs"], int(os.environ["GITHUB_RUN_ATTEMPT"])).items():
+              print(f"{side}={attempt}")
+          PY
+          else
+            echo "base=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+            echo "candidate=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: measurement-*-${{ github.run_attempt }}
-          merge-multiple: true
-          path: proof
+          name: measurement-base-${{ steps.attempts.outputs.base }}
+          path: proof/base
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: measurement-candidate-${{ steps.attempts.outputs.candidate }}
+          path: proof/candidate
+      - run: |
+          mv proof/base/base.json proof/base.json
+          mv proof/candidate/candidate.json proof/candidate.json
       - name: Compare results from separate runners
         env:
           SECURITY_RESULT: ${{ needs.security.result }}

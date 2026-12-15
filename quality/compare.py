@@ -12,9 +12,16 @@ def selected(cases, name):
     return {k: v for k, v in cases.items() if k.split("::")[-1].split("[")[0] == name}
 
 
-def replay(before, after, name):
+def replay(before, after, name, *, governance=False):
     old, new = selected(before, name), selected(after, name)
-    if not new or new.keys() != old.keys():
+    if not new or not old.keys() <= new.keys():
+        return "BLOCKED"
+    # Only a governance contract may introduce policy-only cases. Keep
+    # baseline integration tests and policy units distinct even for one name.
+    added = new.keys() - old.keys()
+    if added and (not governance or any(not key.startswith("governance.") for key in added)):
+        return "BLOCKED"
+    if not governance and any(key.startswith("governance.") for key in new):
         return "BLOCKED"
     if set(new.values()) != {"passed"}:
         return "FAIL"
@@ -90,8 +97,10 @@ def compare(base, head, candidate, a, b):
     scope = plan(paths)
     contract = contract_for(base, candidate)
     scope["owner_review"] = not routine(paths, contract)
-    lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"]) for row in LESSONS}
-    mapped = {name: replay(a["cases"], b["cases"], name) for name in (contract or {}).get("tests", [])}
+    lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
+                                  governance=row["area"] == "governance") for row in LESSONS}
+    mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
+              for name in (contract or {}).get("tests", [])}
     green = {"PASS", "RED_TO_GREEN"}
     contract_ok = (contract and set(mapped.values()) <= green
                    and set(contract["lessons"]) <= lessons.keys()
@@ -104,12 +113,14 @@ def compare(base, head, candidate, a, b):
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate
-            and a["cases"].keys() == b["cases"].keys() and a["pytest_exit"] in (0, 1)
+            and a["cases"].keys() <= b["cases"].keys()
+            and all(k.startswith("governance.") for k in b["cases"].keys() - a["cases"].keys())
+            and a["pytest_exit"] in (0, 1) and a["policy_exit"] in (0, 1)
             and not (set(a["cases"].values()) - {"passed", "failure"}))
     gates = {
         "G01 requirements": verdict(bool(contract_ok)) if contract else "BLOCKED",
         "G02 static": verdict(not any(static.values())),
-        "G03 tests": verdict(b["pytest_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
+        "G03 tests": verdict(b["pytest_exit"] == b["policy_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
         "G04 evaluation": verdict(b["eval_exit"] == 0 and all(r[2] == "PASS" for r in results.values())),
         "G05 regression": verdict(set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
                                   and b["coverage"] - a["coverage"] >= POLICY["coverage_delta_minimum"]),

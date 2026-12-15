@@ -1,8 +1,20 @@
 {
   "kind": "governance",
-  "requirements": ["G07", "G08"],
-  "acceptance": "Summarize five gates, allow routine documentation without a contract, recognize independent current Codex evidence and one owner decision for protected changes, stop retries at three failed revisions and allow corrected revisions after replay. Preserve trusted archive and live merge checks.",
-  "tests": ["test_routine_without_contract", "test_codex_summary", "test_single_owner_decision", "test_retry_limit"],
-  "lessons": ["88-reviews", "89-escalation", "92-dismissal"],
+  "requirements": [
+    "G07",
+    "G08"
+  ],
+  "acceptance": "Use GitHub required checks and native auto-merge for routine changes. Never call the merge endpoint. Leave sensitive changes for a native owner decision. Remove mandatory contracts and comment approvals. Keep SHA-bound Codex review, archived evidence and prior failure replay.",
+  "tests": [
+    "test_routine_without_contract",
+    "test_codex_summary",
+    "test_single_owner_decision",
+    "test_retry_limit"
+  ],
+  "lessons": [
+    "88-reviews",
+    "89-escalation",
+    "92-dismissal"
+  ],
   "budget_usd": 0
 }

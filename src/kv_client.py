@@ -74,6 +74,14 @@ else
 end
 """
 
+_LUA_COMPARE_AND_SET_KEEP_TTL = """
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl > 0 and redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+end
+return nil
+"""
+
 _LUA_COMPARE_AND_DELETE = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -125,6 +133,12 @@ def kv_compare_and_set(key: str, expected_raw: str, value, ttl_seconds: int) -> 
     updated = _set_ack(res)
     logger.info("KV CAS SET %s → %s", key, "updated" if updated else "conflict")
     return updated
+
+
+def kv_compare_and_set_keep_ttl(key: str, expected_raw: str, value) -> bool:
+    """Replace a matching expiring value without extending its lifetime."""
+    result = kv_eval(_LUA_COMPARE_AND_SET_KEEP_TTL, [key], [expected_raw, json.dumps(value)])
+    return _set_ack(result)
 
 
 @retry_with_backoff(exceptions=(URLError, OSError))

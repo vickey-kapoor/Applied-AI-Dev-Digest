@@ -23,33 +23,45 @@ class Redis:
     def __init__(self):
         self.values = {}
         self.conflict = None
+        self.now = OBSERVED_AT
+        self.expirations = {}
 
     def get(self, key):
+        if key in self.values and self.now >= self.expirations[key]:
+            del self.values[key]
+            del self.expirations[key]
         return self.values.get(key)
 
     def put(self, key, value, ttl):
         assert ttl == 7 * 24 * 3600
-        if key in self.values:
+        if self.get(key) is not None:
             return False
         self.values[key] = json.dumps(value)
+        self.expirations[key] = self.now + timedelta(seconds=ttl)
         return True
 
-    def cas(self, key, expected, value, ttl):
+    def cas(self, key, expected, value, ttl=None):
         if self.conflict:
             return self.conflict(key, value)
-        assert ttl == 7 * 24 * 3600
-        if self.values[key] != expected:
+        if self.get(key) != expected:
             return False
         self.values[key] = json.dumps(value)
+        if ttl is not None:
+            self.expirations[key] = self.now + timedelta(seconds=ttl)
         return True
 
     def patch(self, module):
+        operation = (
+            "kv_compare_and_set_keep_ttl"
+            if hasattr(module, "kv_compare_and_set_keep_ttl")
+            else "kv_compare_and_set"
+        )
         return patch.multiple(
             module,
             kv_get_raw=self.get,
             kv_set_if_absent=self.put,
-            kv_compare_and_set=self.cas,
-            _now=lambda: OBSERVED_AT,
+            _now=lambda: self.now,
+            **{operation: self.cas},
         )
 
 
@@ -142,3 +154,42 @@ def test_unconfirmed_manifest_write_fails_visibly():
         assert module.read_run("shadow", "stalled")["observations"] == {}
         with pytest.raises(ValueError, match="timezone"):
             module.run_collection("shadow", "invalid", RUN_AT.replace(tzinfo=None), {})
+
+
+def test_retry_does_not_keep_confirmed_observations_past_the_original_expiry():
+    module = runner()
+    redis = Redis()
+    expected = ("early", "later")
+    adapters = {source: Mock() for source in expected}
+
+    def collect(namespace, source, observed_at, adapter):
+        if source == "later" and redis.now == OBSERVED_AT:
+            return module.CollectionResult(source, observed_at, "fetch_failed")
+        return module.CollectionResult(source, observed_at, "confirmed", (source,))
+
+    with (
+        redis.patch(module),
+        patch.object(module, "collect_source", side_effect=collect),
+    ):
+        original = module.run_collection("shadow", "retention", RUN_AT, adapters)
+        redis.now += timedelta(days=2)
+        resumed = module.run_collection("shadow", "retention", RUN_AT, adapters)
+        assert resumed["observations"]["early"] == original["observations"]["early"]
+        assert resumed["observations"]["later"]["status"] == "confirmed"
+        redis.now = OBSERVED_AT + timedelta(days=7) - timedelta(seconds=1)
+        assert module.read_run("shadow", "retention") == resumed
+        redis.now += timedelta(seconds=1)
+        assert module.read_run("shadow", "retention") is None
+
+
+def test_manifest_cas_requires_an_expiring_key_and_keeps_its_ttl():
+    runner()
+    from src import kv_client
+
+    assert hasattr(kv_client, "kv_compare_and_set_keep_ttl"), "Expiring CAS is missing"
+    with patch.object(kv_client, "kv_eval", side_effect=["OK", None]) as evaluate:
+        assert kv_client.kv_compare_and_set_keep_ttl("run", "original", {"new": 1})
+        assert not kv_client.kv_compare_and_set_keep_ttl("run", "changed", {})
+    script, keys, values = evaluate.call_args_list[0].args
+    assert "'PTTL'" in script and "'KEEPTTL'" in script
+    assert keys == ["run"] and values == ["original", '{"new": 1}']

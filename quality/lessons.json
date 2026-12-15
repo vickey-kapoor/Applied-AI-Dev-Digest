@@ -191,5 +191,15 @@
     "observation": "An older summary flag blocked a review after the final thread was resolved.",
     "invariant": "Use complete live thread evidence for resolution and block missing evidence.",
     "test": "test_resolved_summary"
+  },
+  {
+    "id": "98-manifest-expiry",
+    "pr": 98,
+    "area": "delivery",
+    "requirement": "O1",
+    "failed": "dca74950b476482d5f7960aead0a18035500f2f3",
+    "observation": "Retrying one source extended the collection run beyond the availability of previously confirmed evidence.",
+    "invariant": "Updating collection progress preserves the initial manifest expiration.",
+    "test": "test_retry_does_not_keep_confirmed_observations_past_the_original_expiry"
   }
 ]

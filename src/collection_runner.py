@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
-from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
+from src.kv_client import kv_compare_and_set_keep_ttl, kv_get_raw, kv_set_if_absent
 from src.source_collection import CollectionResult, SourcePage, collect_source
 
 SourceAdapter = Callable[[datetime, str | None], SourcePage]
@@ -41,7 +41,7 @@ def _persist(key: str, header: dict, result: CollectionResult) -> None:
         if observations.get(result.source, {}).get("status") == "confirmed":
             return
         observations[result.source] = observation
-        if kv_compare_and_set(key, raw, manifest, _RETENTION_SECONDS):
+        if kv_compare_and_set_keep_ttl(key, raw, manifest):
             return
     raise RuntimeError("Collection run changed during every write attempt")
 

@@ -4,7 +4,7 @@
     "G01",
     "G03"
   ],
-  "acceptance": "Measure governance tests separately on both revisions. Require named candidate checks to pass and retain baseline governance tests. Keep application comparisons and bug reproduction unchanged. Resolve effective review decisions, count failures immediately and recover successful measurement attempts on partial reruns.",
+  "acceptance": "Measure governance tests separately on both revisions. Require named candidate checks to pass and retain baseline governance tests. Keep application comparisons and bug reproduction unchanged. Resolve effective review decisions, count failures immediately and recover successful measurement attempts on partial reruns. Exercise all six requirements through the baseline pytest suite. When both suites have the same test name, require all outcomes and reject missing, skipped or failing cases.",
   "tests": [
     "test_policy_evidence",
     "test_publication_scope",

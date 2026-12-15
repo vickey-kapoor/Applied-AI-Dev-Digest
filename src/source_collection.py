@@ -33,7 +33,9 @@ class SourcePage:
 class CollectionResult:
     source: str
     observed_at: datetime
-    status: Literal["confirmed", "fetch_failed", "evidence_failed", "superseded"]
+    status: Literal[
+        "confirmed", "fetch_failed", "evidence_failed", "storage_failed", "superseded"
+    ]
     revision_ids: tuple[str, ...] = ()
     attempted: int = 0
     failed: int = 0

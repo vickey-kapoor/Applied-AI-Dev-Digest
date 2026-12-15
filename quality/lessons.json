@@ -179,5 +179,17 @@
     "observation": "The reporter blocked a passing new governance unit when an integration test shared its name.",
     "invariant": "Preserve every existing case and require all outcomes for a shared contract name.",
     "test": "test_cross_suite_outcomes"
+  },
+  {
+    "id": "93-resolved",
+    "pr": 93,
+    "area": "governance",
+    "requirement": "G07",
+    "related": "88-reviews",
+    "failed": "03ef56ffda1f2da2325896fc793ba3a6a212177a",
+    "corrected": "5ea26b860d10d9e974d13c0b4b7ad150212f6bc8",
+    "observation": "An older summary flag blocked a review after the final thread was resolved.",
+    "invariant": "Use complete live thread evidence for resolution and block missing evidence.",
+    "test": "test_resolved_summary"
   }
 ]

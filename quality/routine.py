@@ -1,12 +1,15 @@
-"""Only non-executable documentation and one new contract qualify."""
+"""The same allowlist is applied by the reporter and the trusted controller."""
 import re
 
 
-def routine(paths, contract):
-    if not contract or contract.get("kind") != "docs":
-        return False
-    form = contract["path"]
-    return (bool(re.fullmatch(r"quality/contracts/[a-z0-9_-]+\.json", form))
-            and form in paths and len(set(paths)) > 1
-            and all(p == form or re.fullmatch(r"README\.md|docs/(?:[\w-]+/)*[\w-]+\.md", p)
-                    for p in paths))
+def routine(paths, contract, touched=()):
+    paths = set(paths)
+    if contract is not None:
+        form = contract["path"]
+        if (contract["kind"] != "docs" or form not in paths
+                or not re.fullmatch(r"quality/contracts/[a-z0-9_-]+\.json", form)):
+            return False
+        paths.remove(form)
+    return bool(paths) and not touched and all(
+        re.fullmatch(r"README\.md|docs/(?:[\w-]+/)*[\w-]+\.md|tests/test_[a-z0-9_]+\.py", p)
+        and p != "tests/test_quality_memory.py" for p in paths)

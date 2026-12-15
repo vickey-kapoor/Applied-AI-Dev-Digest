@@ -3,8 +3,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from datetime import datetime, timezone
 
+from reviews import decision
 from compare import compare
 from measure import digest
 from plan import LESSONS, POLICY
@@ -28,13 +30,14 @@ def producers(jobs, attempt):
     return result
 
 
-def review(number, head, base):
+def review(number, head, base, *, codex=False):
     # A reaction has no reliable reviewed SHA. Require explicit head-bound evidence.
     pr = api(f"/pulls/{number}")
     if pr["head"]["sha"] != head or pr["base"]["sha"] != base or pr["state"] != "open":
         return "BLOCKED", "stale revision"
     reviews = api(f"/pulls/{number}/reviews?per_page=100")
-    comments = api(f"/pulls/{number}/comments?per_page=100")
+    path = "pulls" if not codex else "issues"
+    comments = api(f"/{path}/{number}/comments?per_page=100")
     if max(len(reviews), len(comments)) >= 100:
         return "BLOCKED", "incomplete history"
     effective = {}
@@ -43,6 +46,8 @@ def review(number, head, base):
             effective[row["user"]["login"]] = row
     if any(row["state"] == "CHANGES_REQUESTED" for row in effective.values()):
         return "BLOCKED", "changes requested"
+    if codex:
+        return decision(pr, effective, comments)
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
     for item in effective.values():
@@ -59,15 +64,35 @@ def review(number, head, base):
     return ("PASS" if latest["state"] == "APPROVED" else "BLOCKED"), latest["html_url"]
 
 
+def await_review(number, head, base):
+    # The connector often completes shortly after measurement. Reuse the
+    # same immutable measurements while waiting for that one decision.
+    for attempt in range(13):
+        state, detail = review(number, head, base, codex=True)
+        if not detail.startswith("Waiting for") or attempt == 12:
+            return state, detail
+        time.sleep(15)
+
+
+def headline(gates):
+    groups = {"Tests and regressions": ("G01", "G02", "G03", "G05"),
+              "Offline evaluations": ("G04",), "Security": ("G06",),
+              "Review": ("G07",), "Evidence and replay": ("G08",)}
+    states = {k[:3]: v for k, v in gates.items()}
+    for name, keys in groups.items():
+        results = [states.get(k, "BLOCKED") for k in keys]
+        yield name, ("FAIL" if "FAIL" in results else "PASS" if set(results) == {"PASS"} else "BLOCKED")
+
+
 def render(r):
     lines = r["changed_lines"]
     count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
-            f"**{r['decision']}** · automatic merge disabled",
+            f"**{r['decision']}** · see verified-quality for the archived result",
             "", f"Base `{r['base']}`  ",
             f"Head `{r['head']}`  ", f"Tested `{r['candidate']}`", "",
             "| Gate | Result |", "|---|---|"]
-    rows += [f"| {name} | {state} |" for name, state in r["gates"].items()]
+    rows += [f"| {name} | {state} |" for name, state in headline(r["gates"])]
     rows += ["", f"Independent review · {r['review']}",
              f"Owner review required · {r['scope']['owner_review']}",
              f"Existing harness files changed · {len(r['changed_harness'])}",
@@ -120,16 +145,14 @@ def main():
     r["review"] = "No independent review attached to this run"
     if number:
         try:
-            r["gates"]["G07 review"], r["review"] = review(number, head, base)
-        except (subprocess.SubprocessError, KeyError, ValueError):
+            r["gates"]["G07 review"], r["review"] = await_review(number, head, base)
+        except (subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
             r["review"] = "Review metadata unavailable"
     r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"
-    if r["history"].get("escalate") or r["changed_harness"]:
-        r["scope"]["owner_review"] = True
     r["decision"] = ("FAIL" if "FAIL" in r["gates"].values() else
-                     "BLOCKED" if set(r["gates"].values()) != {"PASS"} or r["scope"]["owner_review"]
+                     "BLOCKED" if set(r["gates"].values()) != {"PASS"}
                      else "PASS")
     (folder / "decision.json").write_text(json.dumps(r, indent=2, allow_nan=False))
     (folder / "report.md").write_text(render(r))

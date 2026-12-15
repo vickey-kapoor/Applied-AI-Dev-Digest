@@ -131,5 +131,17 @@
     "observation": "Application-only measurements omitted governance tests.",
     "invariant": "Require named governance outcomes for governance contracts.",
     "test": "test_policy_evidence"
+  },
+  {
+    "id": "92-dismissal",
+    "pr": 92,
+    "area": "governance",
+    "requirement": "G07",
+    "related": "88-reviews",
+    "failed": "d78878f7dc4c0284aa5701a47439168d6a788bdf",
+    "corrected": "02ea81e79bb327c6da31bdc2b3cfb0ec4f7d0e32",
+    "observation": "The approval lookup accepted an older owner approval after a later dismissal.",
+    "invariant": "Only the effective decision can authorize the current head.",
+    "test": "test_dismissal_does_not_restore_an_older_approval"
   }
 ]

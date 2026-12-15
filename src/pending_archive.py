@@ -107,6 +107,8 @@ def pending_archive_events(namespace: str, day: date) -> list[DeliveryAuditEvent
                     record["attempt_id"],
                     cast(EventType, record["event_type"]),
                     datetime.fromisoformat(record["occurred_at"]),
+                    record.get("payload_sha256"),
+                    record.get("canonical_event_id"),
                 )
             )
     return events

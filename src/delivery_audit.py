@@ -24,6 +24,8 @@ class DeliveryAuditEvent:
     attempt_id: str
     event_type: EventType
     occurred_at: datetime
+    payload_sha256: str | None = None
+    canonical_event_id: str | None = None
 
     def _record(self) -> dict[str, str]:
         if (
@@ -35,13 +37,25 @@ class DeliveryAuditEvent:
             raise ValueError("Invalid delivery audit event")
         day = self.day.isoformat()
         identity = json.dumps([day, self.attempt_id, self.event_type])
-        return {
+        record = {
             "event_id": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
             "day": day,
             "attempt_id": self.attempt_id,
             "event_type": self.event_type,
             "occurred_at": self.occurred_at.astimezone(timezone.utc).isoformat(),
         }
+        if self.payload_sha256 is not None or self.canonical_event_id is not None:
+            if (
+                not isinstance(self.payload_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", self.payload_sha256)
+                or not isinstance(self.canonical_event_id, str)
+                or not self.canonical_event_id
+                or self.canonical_event_id != self.canonical_event_id.strip()
+            ):
+                raise ValueError("Invalid delivery intent audit metadata")
+            record["payload_sha256"] = self.payload_sha256
+            record["canonical_event_id"] = self.canonical_event_id
+        return record
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -63,6 +77,8 @@ def _read_record(line: str) -> dict[str, str]:
             record["attempt_id"],
             record["event_type"],
             timestamp,
+            record.get("payload_sha256"),
+            record.get("canonical_event_id"),
         )._record()
         record["occurred_at"] = expected["occurred_at"]
         if record != expected:

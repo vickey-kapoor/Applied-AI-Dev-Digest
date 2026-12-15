@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 
 from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
 
-_REVISION_TTL = 7 * 24 * 60 * 60
+# Leave a day of margin when a seven-day snapshot pins a revision.
+_REVISION_TTL = 8 * 24 * 60 * 60
 _CHECKPOINT_TTL = 30 * 24 * 60 * 60
 _EVIDENCE_LIMIT = 12 * 1024
 
@@ -52,9 +53,12 @@ def _revision_key(namespace: str, revision: str) -> str:
     return f"collection:{_hash(namespace)}:revision:{revision}"
 
 
-def read_revision(namespace: str, revision: str) -> dict[str, str | bool]:
+def read_revision(
+    namespace: str, revision: str, *, retain: bool = False
+) -> dict[str, str | bool]:
     """Load an immutable evidence record by ID. Missing evidence must fail replay."""
-    raw = kv_get_raw(_revision_key(namespace, revision))
+    key = _revision_key(namespace, revision)
+    raw = kv_get_raw(key)
     if raw is None:
         raise ValueError("Collection revision missing")
     record = json.loads(raw)
@@ -63,6 +67,8 @@ def read_revision(namespace: str, revision: str) -> dict[str, str | bool]:
         or _hash(json.dumps(record, sort_keys=True)) != revision
     ):
         raise ValueError("Collection revision inconsistent")
+    if retain and not kv_compare_and_set(key, raw, record, _REVISION_TTL):
+        raise RuntimeError("Collection revision expired while being retained")
     return record
 
 

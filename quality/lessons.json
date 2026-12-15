@@ -55,5 +55,37 @@
     "observation":"The first version fix rejected PyTorch version 2.5 for PyTorch 2.5.",
     "invariant":"Accept supported wording without accepting a different family.",
     "test":"test_memory_release_paraphrase"
+  },
+  {
+    "id": "85-prerelease",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
+    "corrected": "6079c731db4411f7f602db9748ae3aead53664a1",
+    "review": 4922848570,
+    "observation": "A release candidate substantiated an unsupported stable release.",
+    "invariant": "Keep release channels distinct.",
+    "test": "test_memory_prerelease"
+  },
+  {
+    "id": "85-context",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
+    "corrected": "6079c731db4411f7f602db9748ae3aead53664a1",
+    "review": 4922848576,
+    "observation": "Claude 200K context tokens was mistaken for a model identifier.",
+    "invariant": "Validate context size as a quantity.",
+    "test": "test_memory_context_window"
+  },
+  {
+    "id":"85-adjective", "pr":85, "area":"grounding", "requirement":"G2",
+    "failed":"6079c731db4411f7f602db9748ae3aead53664a1", "corrected":"c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+    "review":4922951468,
+    "observation":"The verifier treated the adjective in PyTorch 2.5.1-based as a release suffix.",
+    "invariant":"Accept prose modifiers while retaining prerelease identifiers.",
+    "test":"test_memory_version_adjective"
   }
 ]

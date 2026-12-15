@@ -1,6 +1,7 @@
 """Freeze the evidence available at a daily preparation cutoff."""
 
 import json
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -88,3 +89,67 @@ def freeze_snapshot(
     if winner is None:
         raise RuntimeError("Concurrent daily snapshot missing")
     return winner
+
+
+def freeze_from_collection_runs(
+    namespace: str,
+    cutoff: datetime,
+    manifests: Iterable[dict],
+    *,
+    expected_sources: Iterable[str],
+    policy_version: str,
+) -> dict:
+    """Freeze confirmed collection observations and source coverage as of cutoff.
+
+    Repeated reports of a revision keep the earliest confirmed observation.
+    Coverage reflects the latest run started by cutoff for each expected
+    source. The runner can rewrite a failed observation after a successful
+    retry, so a result observed too late counts as pending for this snapshot.
+    """
+    cutoff = datetime.fromisoformat(_utc(cutoff))
+    existing = read_snapshot(namespace, cutoff.astimezone(_CHICAGO).date())
+    if existing is not None:
+        return existing
+
+    coverage = dict.fromkeys(expected_sources, "pending")
+    if not coverage:
+        raise ValueError("Snapshot intake requires expected sources")
+    latest_runs: dict[str, tuple[datetime, str]] = {}
+    observations: dict[str, datetime] = {}
+    for manifest in manifests:
+        started_at = datetime.fromisoformat(
+            _utc(datetime.fromisoformat(manifest["run"]["started_at"]))
+        )
+        if started_at > cutoff:
+            continue
+        for source in manifest["run"]["sources"]:
+            if source not in coverage:
+                continue
+            result = manifest["observations"].get(source)
+            status = "pending"
+            if result is not None:
+                observed_at = datetime.fromisoformat(result["observed_at"])
+                if observed_at.utcoffset() is None or observed_at < started_at:
+                    raise ValueError("Invalid collection observation time")
+                if observed_at <= cutoff:
+                    status = result["status"]
+                    if status == "confirmed":
+                        for revision in result["revision_ids"]:
+                            observations[revision] = min(
+                                observations.get(revision, observed_at), observed_at
+                            )
+
+            latest = latest_runs.get(source)
+            if latest is None or started_at > latest[0]:
+                latest_runs[source] = (started_at, status)
+            elif started_at == latest[0]:
+                # Multiple reports at the same start time only establish
+                # coverage when they agree.
+                latest_runs[source] = (
+                    started_at,
+                    status if status == latest[1] else "pending",
+                )
+
+    for source, (_, status) in latest_runs.items():
+        coverage[source] = status
+    return freeze_snapshot(namespace, cutoff, observations, coverage, policy_version)

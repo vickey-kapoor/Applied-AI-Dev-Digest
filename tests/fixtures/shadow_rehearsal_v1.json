@@ -1,0 +1,62 @@
+{
+  "source": {
+    "url": "https://example.org/checkpoints",
+    "text": "Checkpoints record tool call identifiers. Storage uses 64 GB.",
+    "assessment": {
+      "index": 0,
+      "domain": "reliability",
+      "primary_evidence": true,
+      "substantive": true,
+      "experiment": 2,
+      "evidence": 2,
+      "project_fit": true
+    },
+    "draft": {
+      "what_changed": "A runtime now resumes from a checkpoint.",
+      "how_it_works": "The runtime reloads saved tool call identifiers.",
+      "architecture": "Not stated.",
+      "why_it_matters": "A replay can avoid resubmitting completed work.",
+      "limitations": "The checkpoint must be readable.",
+      "experiment": "Compare retries with and without the checkpoint."
+    },
+    "event_id": "fixture-event:checkpoints"
+  },
+  "expected": {
+    "ready": {
+      "source_status": "confirmed",
+      "preparation": "ready",
+      "reason": "verified",
+      "delivery_refusal": null,
+      "mock_model_calls": 2,
+      "candidates": 1
+    },
+    "quiet": {
+      "source_status": "confirmed",
+      "preparation": "skipped",
+      "reason": "empty_collection",
+      "delivery_refusal": "not_ready",
+      "mock_model_calls": 0,
+      "candidates": 0
+    },
+    "outage": {
+      "source_status": "fetch_failed",
+      "preparation": "failed",
+      "reason": "empty_collection",
+      "delivery_refusal": "not_ready",
+      "mock_model_calls": 0,
+      "candidates": 0
+    },
+    "previously-delivered": {
+      "source_status": "confirmed",
+      "preparation": "skipped",
+      "reason": "previously_delivered",
+      "delivery_refusal": "not_ready",
+      "mock_model_calls": 0,
+      "candidates": 1
+    }
+  },
+  "delivered_event_ids": [
+    "fixture-event:checkpoints",
+    "fixture-event:unrelated"
+  ]
+}

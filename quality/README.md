@@ -12,7 +12,7 @@ GitHub requires **Python tests** and **verified-quality**. The first runs the pr
 
 Before coding run `python quality/plan.py <paths>`. Keep failures as regression tests and record confirmed lessons. Contracts are optional. If supplied, one new contract must validate and its named tests must pass. Fix contracts require a reproduced failure.
 
-The base tools run the frozen tests plus new cases on both revisions. CI also runs the candidate suite. The eight detailed results, hashes, metrics and test outcomes remain in the Actions artifacts for 90 days. Compact receipts preserve failed test IDs as hashes. Missing or failing historical cases block verification. Stop remediation on the third distinct failed revision and involve the owner. A corrected revision can pass after successful replay.
+On each PR, the base tools run the frozen tests plus new cases and the governance suite on both revisions. CI runs the proposed application suite independently and repeats only that suite on main. Editing the PR title or description leaves the evidence intact. After retargeting a PR, reopen it or push a new commit to measure the new base. The eight detailed results, hashes, metrics and test outcomes remain in the Actions artifacts for 90 days. Compact receipts preserve failed test IDs as hashes. Missing or failing historical cases block verification. Stop remediation on the third distinct failed revision and involve the owner. A corrected revision can pass after successful replay.
 
 Reports wait up to three minutes for Codex. For late reviews or resolved threads, rerun the report job. After a base update, sync and rerun all checks. Only a current receipt and live review can pass verification.
 
@@ -46,7 +46,7 @@ This local example measures the head directly. For integration evidence use the 
 
 ## Daily publication
 
-Set the repository variable CHECK_PUBLICATION to `true` before applying required checks to main. Leave it unset to preserve the original push path during setup. Wait for a normal scheduled publication. Never force a delivery for testing. Inspect the step summary and the two commit statuses on the published data SHA.
+Publication checks run automatically before each data push. Neither CHECK_PUBLICATION nor QUALITY_MODE is needed. Wait for a normal scheduled publication. Never force a delivery for testing. Inspect the step summary and the two commit statuses on the published data SHA.
 
 The guarded publisher only accepts one commit directly on the fetched main tip, limited to the two existing regular JSON files under data/. It checks the schedule state and binds changed digest records to the current run, including quiet days. It runs pytest on a clean snapshot without the GitHub token in the child environment. It stages the tested SHA on a temporary digest-stage branch, records both results with links to the run and pushes that SHA without force. A rebase requires fresh verification. A rejected push may leave a staging branch for recovery. Inspect the durable claim and the staged data before any recovery. Never repeat a send to recover publication.
 

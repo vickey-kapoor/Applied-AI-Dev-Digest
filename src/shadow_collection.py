@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, time, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -23,7 +24,13 @@ _UTC_TRIGGERS = {
 
 
 def scheduled_shadow_slot(created_at: datetime, schedule: str) -> datetime | None:
-    """Resolve the nominal slot from a run's stable creation time and cron."""
+    """Infer a Chicago slot from the original run creation time and cron.
+
+    GitHub supplies the cron expression but no exact occurrence timestamp.
+    The result stays stable across retries and does not prove a heavily
+    delayed run's original intent. The collector records actual observation
+    times independently of the scheduled slot.
+    """
     if created_at.utcoffset() is None:
         raise ValueError("Workflow creation time must include a timezone")
     if schedule not in _UTC_TRIGGERS:
@@ -57,7 +64,11 @@ def _shadow_environment() -> dict[str, str]:
     }
 
 
-def main() -> int:
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def main(*, clock: Callable[[], datetime] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--created-at", required=True, help="GitHub run creation time")
     parser.add_argument(
@@ -75,6 +86,12 @@ def main() -> int:
         if slot is None:
             print(json.dumps({"status": "not_expected_slot"}))
             return 0
+        runtime = _now() if clock is None else clock()
+        if runtime.utcoffset() is None:
+            raise ValueError("Runtime clock must include a timezone")
+        if runtime > slot + _TRIGGER_DELAY:
+            print(json.dumps({"status": "stale_slot"}))
+            return 1
         environment = _shadow_environment()
         result = subprocess.run(
             [

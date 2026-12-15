@@ -60,7 +60,7 @@ def test_shadow_collection_is_disabled_by_default_and_requires_isolated_credenti
         assert module.main() == 0
         assert json.loads(capsys.readouterr().out) == {"status": "disabled"}
         os.environ["SHADOW_COLLECTION_ENABLED"] = "true"
-        assert module.main() == 1
+        assert module.main(clock=lambda: utc("2026-12-02T06:05:00")) == 1
         assert json.loads(capsys.readouterr().out) == {
             "status": "failed",
             "reason": "shadow_collection_unavailable",
@@ -94,8 +94,9 @@ def test_shadow_collection_passes_only_shadow_environment_and_reuses_run_time(ca
             ),
         ) as child,
     ):
-        assert module.main() == 1
-        assert module.main() == 1  # GitHub preserves created_at on reruns.
+        assert module.main(clock=lambda: utc("2026-12-02T06:04:00")) == 1
+        # The same inferred slot is usable through the deadline.
+        assert module.main(clock=lambda: utc("2026-12-02T08:00:00")) == 1
     captured = capsys.readouterr()
     assert captured.err == ""
     assert [json.loads(line) for line in captured.out.splitlines()] == [
@@ -148,8 +149,47 @@ def test_shadow_collection_redacts_invalid_child_output(capsys):
             return_value=CompletedProcess([], 1, "[]", "opaque error"),
         ),
     ):
-        assert module.main() == 1
+        assert module.main(clock=lambda: utc("2026-12-02T06:02:00")) == 1
     assert json.loads(capsys.readouterr().out) == {
         "status": "failed",
         "reason": "shadow_collection_unavailable",
     }
+
+
+@pytest.mark.parametrize("runtime", ["2026-12-02T08:00:01", "2026-12-15T08:00:00"])
+def test_shadow_collection_cannot_run_an_expired_slot_on_retry(capsys, runtime):
+    module = shadow()
+    with (
+        patch.object(module, "_now", return_value=utc(runtime), create=True),
+        patch.dict(os.environ, {"SHADOW_COLLECTION_ENABLED": "true"}, clear=True),
+        patch(
+            "sys.argv",
+            ["shadow", "--created-at", "2026-12-02T06:03:00Z", "--schedule", WINTER],
+        ),
+        patch.object(module, "_shadow_environment", return_value={}) as credentials,
+        patch.object(
+            module.subprocess,
+            "run",
+            return_value=CompletedProcess([], 0, '{"status": "confirmed"}', ""),
+        ) as child,
+    ):
+        assert module.main() == 1
+    credentials.assert_not_called()
+    child.assert_not_called()
+    assert json.loads(capsys.readouterr().out) == {"status": "stale_slot"}
+
+
+def test_shadow_collection_refuses_an_unzoned_runtime_clock():
+    module = shadow()
+    with (
+        patch.dict(os.environ, {"SHADOW_COLLECTION_ENABLED": "true"}, clear=True),
+        patch(
+            "sys.argv",
+            ["shadow", "--created-at", "2026-12-02T06:01:00Z", "--schedule", WINTER],
+        ),
+        patch.object(module, "_shadow_environment") as credentials,
+        patch.object(module.subprocess, "run") as child,
+    ):
+        assert module.main(clock=lambda: datetime(2026, 12, 2, 6, 1)) == 1
+    credentials.assert_not_called()
+    child.assert_not_called()

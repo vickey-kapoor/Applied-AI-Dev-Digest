@@ -1,8 +1,8 @@
 {
   "kind": "fix",
   "requirements": ["G2"],
-  "acceptance": "Reject unsupported model comparisons in generated fields, preserve supported comparisons, and keep versions, release channels and context quantities distinct. This contract documents the pre-policy #85 changes retrospectively and precedes the fixture replay.",
-  "tests": ["test_comparison_requires_evidence", "test_memory_model_identity", "test_memory_release_paraphrase", "test_memory_prerelease", "test_memory_context_window", "test_memory_version_adjective"],
+  "acceptance": "Reject unsupported model comparisons in generated fields, preserve supported comparisons, and keep versions, release channels and context quantities distinct. This contract documents the pre-policy #85 changes retrospectively and precedes the fixture replay. Treat model sizes as quantities and require exact package pins to match the named release. The owner approved the positive fixture correction with paired comparison tests.",
+  "tests": ["test_parameter_shorthand", "test_exact_package_pin", "test_comparison_requires_evidence", "test_memory_model_identity", "test_memory_release_paraphrase", "test_memory_prerelease", "test_memory_context_window", "test_memory_version_adjective"],
   "lessons": ["85-version", "85-paraphrase", "85-prerelease", "85-context", "85-adjective"],
   "budget_usd": 0
 }

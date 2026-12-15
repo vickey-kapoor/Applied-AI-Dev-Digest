@@ -71,8 +71,57 @@ _QUANT_SPEC_PATTERNS = [
             re.IGNORECASE,
         ),
     ),
-    ("version", re.compile(r"\b(v\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)\b", re.IGNORECASE)),
 ]
+
+# Keep the family attached to its version. A Claude version cannot substantiate
+# a GPT claim with the same digits. Never join separate fields across newlines.
+_MODEL_ID = re.compile(
+    r"\b(?P<family>gpt|claude|gemini|llama|qwen|deepseek|mistral|grok|vllm|sglang|pytorch|ray)"
+    r"(?:[ \t-]+(?P<tier>opus|sonnet|haiku))?"
+    r"(?:[ \t-]+(?:version|release)[ \t]+)?"
+    r"[ \t-]*v?(?P<number>\d+(?:\.\d+)*[a-z]?)\b"
+    r"(?P<pre>-(?:rc|alpha|beta|preview|dev|nightly|pre|canary)[a-z0-9]*(?:[.-][a-z0-9]+)*)?"
+    r"(?:[ \t-]+(?P<variant>mini|nano|pro|flash|ultra|turbo|opus|sonnet|haiku)\b)?",
+    re.I,
+)
+# Convert complete numeric equality pins to prose before pairing a family
+# with a release. Do not truncate wildcards, ranges or release suffixes.
+_EXACT_PIN = re.compile(
+    r"(?<![\w.-])(?P<package>vllm|sglang|pytorch|ray)[ \t]*==[ \t]*"
+    r"(?P<release>v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev)\d+)?)"
+    r"(?=$|[\s,;\"'\x60)\]]|\.(?=\s|$))"
+)
+# A two-part number needs a release cue to distinguish it from a decimal.
+_RELEASE_ID = re.compile(
+    r"\b(?:(?:version|release)[ \t]+v?|v|(?=\d+\.\d+\.\d+))"
+    r"(?P<number>\d+(?:\.\d+)+(?:-[a-z0-9]+(?:[.-][a-z0-9]+)*)?)\b", re.I,
+)
+
+
+def _version_claims(text: str):
+    text = text.lower().translate(str.maketrans("‐‑–−", "----"))
+    # Strip only a terminal prose modifier. Preserve the full release suffix
+    # in e.g. 2.5.1-rc1-based and never promote it to a stable release.
+    text = re.sub(r"(?<=\d)-(?:based|compatible|powered|specific|only)(?=$|[ \t\n,;:!?]|\.(?!\w))", "", text)
+    text = _EXACT_PIN.sub(r"\g<package> \g<release>", text)
+    for match in _MODEL_ID.finditer(text):
+        family, tier, number, pre, variant = match.groups()
+        # Separated magnitudes are checked by the quantity verifier even
+        # without a following unit noun. Attached identifiers stay bound.
+        if number.endswith(("k", "m", "b", "t")) and text[match.start("number") - 1] in " \t-":
+            continue
+        # A release candidate must never imply the stable build. Keep the
+        # suffix in the number, separate from the optional model tier.
+        if pre:
+            number += pre
+        yield "model_version", f"{family}-{number}" + (f":{tier or variant}" if tier or variant else "")
+        # A named release also supports the generic version claim extracted
+        # from "PyTorch version 2.5". The family check above remains mandatory.
+        if "." in number and number[-1].isdigit():
+            yield "version", number
+    for match in _RELEASE_ID.finditer(text):
+        yield "version", match["number"]
+
 
 # Prose-word quantitative claims (e.g. "nine hundred percent", "tenfold", "triple")
 _PROSE_NUM_WORD_RE = re.compile(
@@ -376,14 +425,13 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
     # Remove URLs first so numeric path segments / dates inside URLs aren't treated as metrics
     text_no_urls = _URL_RE.sub(" ", text)
 
+    claims.extend(_version_claims(text_no_urls))
     for kind, regex in _QUANT_SPEC_PATTERNS:
         for match in regex.finditer(text_no_urls):
             if kind == "percent":
                 claims.append((kind, f"{_normalize_number(match.group(1))}%"))
             elif kind == "multiplier":
                 claims.append((kind, f"{_normalize_number(match.group(1))}x"))
-            elif kind == "version":
-                claims.append((kind, match.group(1).lower()))
 
     for match in _PROSE_NUM_WORD_RE.finditer(text_no_urls):
         phrase = " ".join(match.group(0).lower().split())
@@ -418,6 +466,11 @@ def _quantitative_claim_supported(
     """Check whether a normalized quantitative/spec claim is supported by source evidence."""
     if (kind, normalized_claim) in evidence_claims:
         return True
+
+    if kind == "model_version":
+        # A named variant also identifies the base family and version.
+        return any(k == kind and value.startswith(normalized_claim + ":")
+                   for k, value in evidence_claims)
 
     if kind == "score_value":
         return any(k == "benchmark_score" and v.endswith(":" + normalized_claim)

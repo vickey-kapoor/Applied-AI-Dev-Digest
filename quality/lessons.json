@@ -1,5 +1,29 @@
 [
   {
+    "id": "85-parameter-size",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "9cec6c57e3acea9841ecac9557fb0c2e2f412589",
+    "corrected": "07aa74c1dba32dea83d52f8d0e48e159c4e9f9a1",
+    "review": 4923608137,
+    "observation": "A model noun after 70B made a supported parameter count look like a release.",
+    "invariant": "Validate separated size shorthand as a quantity regardless of the following noun.",
+    "test": "test_memory_parameter_shorthand"
+  },
+  {
+    "id": "85-package-pin",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "9cec6c57e3acea9841ecac9557fb0c2e2f412589",
+    "corrected": "07aa74c1dba32dea83d52f8d0e48e159c4e9f9a1",
+    "review": 4923608145,
+    "observation": "An exact vLLM dependency pin supplied only generic version evidence.",
+    "invariant": "Bind exact numeric package pins to their package without treating ranges as exact.",
+    "test": "test_memory_package_pin"
+  },
+  {
     "id":"83-redis", "pr":83, "area":"delivery", "requirement":"D1",
     "failed":"562804f3b79f9165069883f6a54785f5092d2359", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
     "observation":"With Redis unconfigured, a simulated direct run reached Telegram without a claim.",

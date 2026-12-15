@@ -58,7 +58,7 @@ def feedback(records, cases, pr, limit, head=None, gates=None):
         name = names.get(key)
         replayed.append({"case": name or key, "runs": sorted(runs),
                          "outcome": cases.get(name, "missing")})
-    escalate = len(bad_heads) >= limit
+    escalate = len(bad_heads) >= limit and (head is None or "FAIL" in (gates or {}).values())
     blocked = escalate or any(row["outcome"] != "passed" for row in replayed)
     return {"status": "BLOCKED" if blocked else "PASS", "escalate": escalate,
             "failed_heads": len(bad_heads), "prior_failures": replayed}

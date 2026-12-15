@@ -8,6 +8,7 @@ permissions:
   actions: read
   statuses: write
   pull-requests: read
+  issues: write
 jobs:
   archive:
     if: contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.head_repository.full_name == github.repository

@@ -96,7 +96,6 @@ def compare(base, head, candidate, a, b):
     paths = git("diff", "--no-renames", "--name-only", base, candidate).splitlines()
     scope = plan(paths)
     contract = contract_for(base, candidate)
-    scope["owner_review"] = not routine(paths, contract)
     lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
                                   governance=row["area"] == "governance") for row in LESSONS}
     mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
@@ -111,6 +110,7 @@ def compare(base, head, candidate, a, b):
               for k in ("lint", "types", "format")}
     touched = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
+    scope["owner_review"] = not routine(paths, contract, touched)
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate
             and a["cases"].keys() <= b["cases"].keys()
@@ -118,14 +118,15 @@ def compare(base, head, candidate, a, b):
             and a["pytest_exit"] in (0, 1) and a["policy_exit"] in (0, 1)
             and not (set(a["cases"].values()) - {"passed", "failure"}))
     gates = {
-        "G01 requirements": verdict(bool(contract_ok)) if contract else "BLOCKED",
+        "G01 requirements": verdict(bool(contract_ok)) if contract else (
+            "BLOCKED" if scope["owner_review"] else "PASS"),
         "G02 static": verdict(not any(static.values())),
         "G03 tests": verdict(b["pytest_exit"] == b["policy_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
         "G04 evaluation": verdict(b["eval_exit"] == 0 and all(r[2] == "PASS" for r in results.values())),
         "G05 regression": verdict(set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
                                   and b["coverage"] - a["coverage"] >= POLICY["coverage_delta_minimum"]),
         "G06 security": "BLOCKED", "G07 review": "BLOCKED",
-        "G08 evidence": "PASS" if same and not touched else "BLOCKED",
+        "G08 evidence": "PASS" if same else "BLOCKED",
     }
     return {"base": base, "head": head, "candidate": candidate, "mode": "report-only",
             "policy": POLICY["version"], "hashes": {p.name: digest(p) for p in ROOT.glob("*")

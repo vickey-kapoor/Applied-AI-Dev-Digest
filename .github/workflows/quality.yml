@@ -74,6 +74,7 @@ jobs:
     name: quality-gate (report only)
     permissions:
       actions: read
+      issues: read
       contents: read
       pull-requests: read
     needs: [measure, security]

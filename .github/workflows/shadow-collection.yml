@@ -1,0 +1,72 @@
+name: Shadow digest collection
+
+on:
+  schedule:
+    # Every four hours on Chicago's wall clock. The entrypoint chooses the
+    # applicable UTC expression and keeps retries on the same nominal slot.
+    - cron: '0 1,5,9,13,17,21 * * *'
+    - cron: '0 2,6,10,14,18,22 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  collect:
+    if: ${{ vars.SHADOW_COLLECTION_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: digest-shadow
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Read the original GitHub run timestamp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq '.created_at' > shadow-created-at.txt
+
+      - name: Collect into isolated shadow state
+        id: collect
+        env:
+          SHADOW_COLLECTION_ENABLED: ${{ vars.SHADOW_COLLECTION_ENABLED }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+          SHADOW_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          python -m src.shadow_collection \
+            --created-at "$(cat shadow-created-at.txt)" \
+            --schedule "$SHADOW_SCHEDULE" > shadow-collection.json
+
+      - name: Summarize the redacted collection result
+        if: ${{ !cancelled() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') }}
+        run: |
+          {
+            echo '## Shadow collection'
+            echo
+            echo 'The report contains source status and counts for the isolated shadow slot.'
+            echo
+            echo '```json'
+            cat shadow-collection.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the redacted report
+        if: ${{ !cancelled() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-collection
+          path: shadow-collection.json
+          if-no-files-found: error

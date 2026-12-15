@@ -1,6 +1,6 @@
 """Prepare one digest from a frozen set of primary evidence revisions."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
@@ -18,6 +18,8 @@ class PreparationEvidence:
     source_url: str
     published_at: datetime
     text: str
+    canonical_id: str | None = None
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,44 @@ def _load_evidence(namespace: str, revision: str) -> PreparationEvidence:
     timestamp = datetime.fromisoformat(published_at)
     if not text.strip() or timestamp.utcoffset() is None:
         raise ValueError("Missing evidence or publication timezone")
-    return PreparationEvidence(revision, source_url, timestamp, text)
+    canonical_id = record.get("canonical_id")
+    truncated = record.get("truncated", False)
+    if canonical_id is not None and (
+        not isinstance(canonical_id, str)
+        or not canonical_id
+        or canonical_id != canonical_id.strip()
+    ):
+        raise ValueError("Invalid canonical event identity")
+    if not isinstance(truncated, bool):
+        raise ValueError("Invalid stored truncation flag")
+    return PreparationEvidence(
+        revision, source_url, timestamp, text, canonical_id, truncated
+    )
+
+
+def _undelivered(
+    evidence: dict[str, PreparationEvidence], delivered: Collection[str]
+) -> dict[str, PreparationEvidence]:
+    if isinstance(delivered, (str, bytes, dict)) or any(
+        not isinstance(event_id, str) or not event_id or event_id != event_id.strip()
+        for event_id in delivered
+    ):
+        raise ValueError("Invalid delivered event history")
+    delivered_ids = set(delivered)
+    representatives: dict[str, PreparationEvidence] = {}
+    # All revisions come from the primary-source collection path. Prefer
+    # untruncated evidence, then fuller text and a stable revision tie-break.
+    for source in sorted(
+        evidence.values(),
+        key=lambda item: (item.truncated, -len(item.text), item.revision),
+    ):
+        if source.canonical_id is None:
+            raise ValueError(
+                "A canonical event identity is required when using history"
+            )
+        if source.canonical_id not in delivered_ids:
+            representatives.setdefault(source.canonical_id, source)
+    return {source.revision: source for source in representatives.values()}
 
 
 def prepare_snapshot(
@@ -56,12 +95,15 @@ def prepare_snapshot(
     collection_complete: bool,
     assess: Callable[[tuple[PreparationEvidence, ...]], Sequence[EditorialAssessment]],
     draft: Callable[[PreparationEvidence], object],
+    read_delivered_identities: Callable[[str], Collection[str]] | None = None,
 ) -> PreparationResult:
     """Assess the frozen pool and verify no more than two ranked drafts.
 
     Model adapters must validate completion and schema before returning. They
     raise an exception on failed calls or malformed responses. The collection
     owner supplies completeness from source health for this frozen snapshot.
+    With an archive reader, assess one representative per undelivered event and
+    fail when history or a canonical identity is unavailable.
     """
     try:
         snapshot = read_snapshot(namespace, day)
@@ -79,6 +121,15 @@ def prepare_snapshot(
     if not evidence:
         status = "skipped" if collection_complete else "failed"
         return PreparationResult(status, "empty_collection", snapshot_id)
+
+    if read_delivered_identities is not None:
+        try:
+            evidence = _undelivered(evidence, read_delivered_identities(namespace))
+        except Exception:
+            return PreparationResult("failed", "event_history_unavailable", snapshot_id)
+        if not evidence:
+            status = "skipped" if collection_complete else "failed"
+            return PreparationResult(status, "previously_delivered", snapshot_id)
 
     try:
         assessments = assess(tuple(evidence.values()))

@@ -1,8 +1,18 @@
 {
-  "kind":"governance",
-  "requirements":["G01","G03"],
-  "acceptance":"Measure governance tests separately on both revisions. Require named candidate checks to pass and retain baseline governance tests. Keep application comparisons and bug reproduction unchanged.",
-  "tests":["test_policy_evidence","test_publication_scope","test_merge_guards"],
-  "lessons":[],
-  "budget_usd":0
+  "kind": "governance",
+  "requirements": [
+    "G01",
+    "G03"
+  ],
+  "acceptance": "Measure governance tests separately on both revisions. Require named candidate checks to pass and retain baseline governance tests. Keep application comparisons and bug reproduction unchanged. Resolve effective review decisions, count failures immediately and recover successful measurement attempts on partial reruns.",
+  "tests": [
+    "test_policy_evidence",
+    "test_publication_scope",
+    "test_merge_guards",
+    "test_third_failure",
+    "test_effective_reviews",
+    "test_partial_rerun"
+  ],
+  "lessons": [],
+  "budget_usd": 0
 }

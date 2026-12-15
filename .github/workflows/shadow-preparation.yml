@@ -1,0 +1,100 @@
+name: Prepare digest in shadow
+
+on:
+  workflow_dispatch:
+    inputs:
+      cutoff:
+        description: Chicago cutoff in ISO 8601 with its local UTC offset
+        required: true
+        type: string
+      fixtures:
+        description: Name of a committed shadow response fixture
+        required: true
+        type: string
+      history:
+        description: Name of a committed, verified shadow history fixture
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: ${{ github.ref == 'refs/heads/main' && vars.SHADOW_PREPARATION_ENABLED == 'true' }}
+    environment: digest-shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the trusted main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Resolve committed shadow inputs
+        id: inputs
+        env:
+          RESPONSE_FIXTURE: ${{ inputs.fixtures }}
+          HISTORY_FIXTURE: ${{ inputs.history }}
+        run: |
+          invalid_input() {
+            printf '%s\n' '{"status":"failed","reason":"shadow_fixture_missing_or_invalid"}' > shadow-preparation.json
+            exit 1
+          }
+
+          if [[ ! "$RESPONSE_FIXTURE" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ||
+                ! "$HISTORY_FIXTURE" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+            invalid_input
+          fi
+          root=tests/fixtures/shadow-preparation
+          git cat-file blob "HEAD:$root/responses/$RESPONSE_FIXTURE.json" > "$RUNNER_TEMP/shadow-responses.json" 2>/dev/null ||
+            invalid_input
+          git cat-file blob "HEAD:$root/history/$HISTORY_FIXTURE.json" > "$RUNNER_TEMP/shadow-history.json" 2>/dev/null ||
+            invalid_input
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Prepare from isolated collection state
+        id: prepare
+        env:
+          SHADOW_CUTOFF: ${{ inputs.cutoff }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+        run: |
+          python -m src.shadow_preparation \
+            --cutoff "$SHADOW_CUTOFF" \
+            --fixtures "$RUNNER_TEMP/shadow-responses.json" \
+            --history "$RUNNER_TEMP/shadow-history.json" \
+            --lease-minutes 5 > shadow-preparation.json
+
+      - name: Summarize the redacted preparation result
+        if: ${{ !cancelled() && (steps.inputs.outcome == 'failure' || steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        run: |
+          if [[ ! -s shadow-preparation.json ]]; then
+            printf '%s\n' '{"status":"failed","reason":"shadow_preparation_unavailable"}' > shadow-preparation.json
+          fi
+          {
+            echo '## Shadow preparation'
+            echo
+            echo 'The report contains preparation status and fixture call counts.'
+            echo
+            echo '```json'
+            cat shadow-preparation.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the redacted report
+        if: ${{ !cancelled() && (steps.inputs.outcome == 'failure' || steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-preparation
+          path: shadow-preparation.json
+          if-no-files-found: error

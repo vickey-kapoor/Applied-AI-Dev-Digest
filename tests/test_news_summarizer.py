@@ -80,7 +80,7 @@ class TestSummarizeRelease:
             "what_shipped": "OpenAI released GPT-4o mini in the API.",
             "capabilities": "128K context with function calling and JSON mode, benchmarked close to GPT-4o.",
             "availability": "Generally available in the API at $0.15 per 1M input tokens.",
-            "why_it_matters": "Drops the price floor for GPT-4-class quality on high-volume workloads.",
+            "why_it_matters": "The listed input price helps estimate GPT-4o mini costs.",
             "caveats": "Benchmark numbers are self-reported with no independent evaluation.",
             "release_type": "model",
         })
@@ -99,7 +99,7 @@ class TestSummarizeRelease:
             assert result["what_shipped"] == "OpenAI released GPT-4o mini in the API."
             assert result["capabilities"].startswith("128K context")
             assert result["availability"].startswith("Generally available")
-            assert result["why_it_matters"].startswith("Drops the price floor")
+            assert result["why_it_matters"].startswith("The listed input price")
             assert result["caveats"].startswith("Benchmark numbers")
             assert result["release_type"] == "model"
             assert "summary" in result

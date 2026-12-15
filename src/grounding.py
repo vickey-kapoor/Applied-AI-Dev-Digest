@@ -71,8 +71,32 @@ _QUANT_SPEC_PATTERNS = [
             re.IGNORECASE,
         ),
     ),
-    ("version", re.compile(r"\b(v\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.]+)?)\b", re.IGNORECASE)),
 ]
+
+# Keep the family attached to its version. A Claude version cannot substantiate
+# a GPT claim with the same digits. Never join separate fields across newlines.
+_MODEL_ID = re.compile(
+    r"\b(?P<family>gpt|claude|gemini|llama|qwen|deepseek|mistral|grok|vllm|sglang|pytorch|ray)"
+    r"(?:[ \t-]+(?P<tier>opus|sonnet|haiku))?"
+    r"[ \t-]*v?(?P<number>\d+(?:\.\d+)*[a-z]?)\b"
+    r"(?:[ \t-]+(?P<variant>mini|nano|pro|flash|ultra|turbo|opus|sonnet|haiku)\b)?",
+    re.I,
+)
+# A two-part number needs a release cue to distinguish it from a decimal.
+_RELEASE_ID = re.compile(
+    r"\b(?:(?:version|release)[ \t]+v?|v|(?=\d+\.\d+\.\d+))"
+    r"(?P<number>\d+(?:\.\d+)+(?:-[a-z0-9]+(?:[.-][a-z0-9]+)*)?)\b", re.I,
+)
+
+
+def _version_claims(text: str):
+    text = text.lower().translate(str.maketrans("‐‑–−", "----"))
+    for match in _MODEL_ID.finditer(text):
+        family, tier, number, variant = match.groups()
+        yield "model_version", "-".join(filter(None, (family, number, tier or variant)))
+    for match in _RELEASE_ID.finditer(text):
+        yield "version", match["number"]
+
 
 # Prose-word quantitative claims (e.g. "nine hundred percent", "tenfold", "triple")
 _PROSE_NUM_WORD_RE = re.compile(
@@ -376,14 +400,13 @@ def _extract_quantitative_claims(text: str) -> list[tuple[str, str]]:
     # Remove URLs first so numeric path segments / dates inside URLs aren't treated as metrics
     text_no_urls = _URL_RE.sub(" ", text)
 
+    claims.extend(_version_claims(text_no_urls))
     for kind, regex in _QUANT_SPEC_PATTERNS:
         for match in regex.finditer(text_no_urls):
             if kind == "percent":
                 claims.append((kind, f"{_normalize_number(match.group(1))}%"))
             elif kind == "multiplier":
                 claims.append((kind, f"{_normalize_number(match.group(1))}x"))
-            elif kind == "version":
-                claims.append((kind, match.group(1).lower()))
 
     for match in _PROSE_NUM_WORD_RE.finditer(text_no_urls):
         phrase = " ".join(match.group(0).lower().split())
@@ -418,6 +441,11 @@ def _quantitative_claim_supported(
     """Check whether a normalized quantitative/spec claim is supported by source evidence."""
     if (kind, normalized_claim) in evidence_claims:
         return True
+
+    if kind == "model_version":
+        # A named variant also identifies the base family and version.
+        return any(k == kind and value.startswith(normalized_claim + "-")
+                   for k, value in evidence_claims)
 
     if kind == "score_value":
         return any(k == "benchmark_score" and v.endswith(":" + normalized_claim)

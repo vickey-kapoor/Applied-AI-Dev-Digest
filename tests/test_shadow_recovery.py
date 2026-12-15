@@ -1,17 +1,15 @@
 import importlib.util
+import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
-from src.recovery_decision import Delivery, Preparation, RecoveryAction, RecoveryState
-from src.recovery_lease import RecoveryLease
 
 START = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 CUTOFF = START + timedelta(hours=1)
 DAY = date(2026, 12, 15)
-MISSING = RecoveryState(False, False)
 NAMESPACE = "shadow-fixture"
 
 
@@ -24,10 +22,15 @@ def recovery():
     return shadow_recovery
 
 
-def _adapters(recovery, action=RecoveryAction.COLLECT):
+def _adapters(recovery, action=None):
+    from src.recovery_decision import RecoveryAction, RecoveryState
+    from src.recovery_lease import RecoveryLease
+
+    if action is None:
+        action = RecoveryAction.COLLECT
     lease = RecoveryLease("isolated", "record", action, START + timedelta(minutes=5))
     return recovery.ShadowRecoveryAdapters(
-        read_state=Mock(return_value=MISSING),
+        read_state=Mock(return_value=RecoveryState(False, False)),
         claim=Mock(return_value=lease),
         release=Mock(return_value=True),
         collect=Mock(return_value=True),
@@ -49,12 +52,15 @@ def _run(recovery, adapters, namespace=NAMESPACE, retry_budget=1):
 
 def test_shadow_recovery_runs_only_one_eligible_retry(recovery):
     assert recovery is not None
+    from src.recovery_decision import RecoveryAction, RecoveryState
+
+    missing = RecoveryState(False, False)
     for action, state, after_claim in (
-        (RecoveryAction.COLLECT, MISSING, replace(MISSING, collection_retries=1)),
+        (RecoveryAction.COLLECT, missing, replace(missing, collection_retries=1)),
         (
             RecoveryAction.PREPARE,
-            replace(MISSING, frozen_snapshot=True),
-            replace(MISSING, frozen_snapshot=True, preparation_retries=1),
+            replace(missing, frozen_snapshot=True),
+            replace(missing, frozen_snapshot=True, preparation_retries=1),
         ),
     ):
         adapters = _adapters(recovery, action)
@@ -79,11 +85,19 @@ def test_shadow_recovery_runs_only_one_eligible_retry(recovery):
 
 def test_shadow_recovery_observes_closed_recovery_and_lost_leases(recovery):
     assert recovery is not None
+    from src.recovery_decision import (
+        Delivery,
+        Preparation,
+        RecoveryAction,
+        RecoveryState,
+    )
+
+    missing = RecoveryState(False, False)
     for state, action in (
-        (replace(MISSING, delivery=Delivery.AMBIGUOUS), RecoveryAction.HOLD),
-        (replace(MISSING, preparation=Preparation.READY), RecoveryAction.NONE),
-        (replace(MISSING, collection_retries=1), RecoveryAction.NONE),
-        (replace(MISSING, archive_pending=True), RecoveryAction.RECONCILE_ARCHIVE),
+        (replace(missing, delivery=Delivery.AMBIGUOUS), RecoveryAction.HOLD),
+        (replace(missing, preparation=Preparation.READY), RecoveryAction.NONE),
+        (replace(missing, collection_retries=1), RecoveryAction.NONE),
+        (replace(missing, archive_pending=True), RecoveryAction.RECONCILE_ARCHIVE),
     ):
         adapters = _adapters(recovery)
         adapters.read_state.return_value = state
@@ -103,8 +117,8 @@ def test_shadow_recovery_observes_closed_recovery_and_lost_leases(recovery):
         adapters = _adapters(recovery)
         if changed == "ready":
             adapters.read_state.side_effect = [
-                MISSING,
-                replace(MISSING, preparation=Preparation.READY),
+                missing,
+                replace(missing, preparation=Preparation.READY),
             ]
         if changed == "expired":
             adapters.clock.side_effect = [START, START + timedelta(minutes=5)]
@@ -146,3 +160,42 @@ def test_shadow_recovery_returns_redacted_faults_and_always_releases(recovery):
     adapters.clock.return_value = START.replace(tzinfo=None)
     with pytest.raises(ValueError, match="timezone"):
         _run(recovery, adapters)
+
+
+def test_shadow_recovery_uses_real_lease_budget_without_network(recovery):
+    assert recovery is not None
+    from src import recovery_lease
+
+    records = {}
+
+    def insert(key, value, ttl):
+        if key in records:
+            return False
+        records[key] = json.dumps(value)
+        return True
+
+    def compare_and_set(key, expected, value, ttl):
+        if records.get(key) != expected:
+            return False
+        records[key] = json.dumps(value)
+        return True
+
+    adapters = replace(
+        _adapters(recovery),
+        claim=recovery_lease.claim_recovery,
+        release=recovery_lease.release_recovery,
+    )
+    with (
+        patch.object(recovery_lease, "kv_get_raw", side_effect=records.get),
+        patch.object(recovery_lease, "kv_set_if_absent", side_effect=insert),
+        patch.object(recovery_lease, "kv_compare_and_set", side_effect=compare_and_set),
+    ):
+        assert _run(recovery, adapters).outcome == "completed"
+        # The stage remains missing. The durable budget prevents another run
+        # even when the stage reader does not know about the lease counter.
+        assert _run(recovery, adapters).outcome == "not_acquired"
+    adapters.collect.assert_called_once()
+    adapters.prepare.assert_not_called()
+    ledger = json.loads(next(iter(records.values())))
+    assert ledger["lease"] is None
+    assert ledger["collection_retries"] == 1

@@ -6,13 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from src.recovery_decision import Delivery, Preparation, RecoveryAction, RecoveryState
 
 DAY = date(2026, 12, 15)
 START = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 CUTOFF = START + timedelta(hours=1)
 LEASE = timedelta(minutes=5)
-MISSING = RecoveryState(False, False)
 
 
 @pytest.fixture
@@ -51,7 +49,11 @@ def redis(lease_store):
         yield records
 
 
-def _claim(lease_store, state=MISSING, **overrides):
+def _claim(lease_store, state=None, **overrides):
+    from src.recovery_decision import RecoveryState
+
+    if state is None:
+        state = RecoveryState(False, False)
     options = dict(now=START, window_start=START, cutoff=CUTOFF, lease_for=LEASE)
     options.update(overrides)
     return lease_store.claim_recovery("shadow", DAY, state, **options)
@@ -59,6 +61,8 @@ def _claim(lease_store, state=MISSING, **overrides):
 
 def test_recovery_lease_claim_race_and_per_stage_limit(lease_store, redis):
     assert lease_store is not None
+    from src.recovery_decision import RecoveryAction, RecoveryState
+
     first = _claim(lease_store)
     assert first.action == RecoveryAction.COLLECT
     normal = lease_store.kv_get_raw.side_effect
@@ -69,7 +73,7 @@ def test_recovery_lease_claim_race_and_per_stage_limit(lease_store, redis):
     assert _claim(lease_store, retry_budget=2) is None
     assert lease_store.release_recovery(first)
     assert _claim(lease_store) is None
-    prepared_path = replace(MISSING, frozen_snapshot=True)
+    prepared_path = RecoveryState(False, True)
     second = _claim(lease_store, prepared_path)
     assert second.action == RecoveryAction.PREPARE
     assert not lease_store.release_recovery(first)
@@ -96,10 +100,13 @@ def test_recovery_lease_keeps_closed_delivery_and_invalid_inputs_read_only(
     lease_store, redis
 ):
     assert lease_store is not None
+    from src.recovery_decision import Delivery, Preparation, RecoveryState
+
+    missing = RecoveryState(False, False)
     for state in (
-        replace(MISSING, delivery=Delivery.AMBIGUOUS),
-        replace(MISSING, delivery=Delivery.DELIVERED, archive_pending=True),
-        replace(MISSING, preparation=Preparation.READY),
+        replace(missing, delivery=Delivery.AMBIGUOUS),
+        replace(missing, delivery=Delivery.DELIVERED, archive_pending=True),
+        replace(missing, preparation=Preparation.READY),
     ):
         assert _claim(lease_store, state) is None
     for options, error in (

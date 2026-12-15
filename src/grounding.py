@@ -84,6 +84,13 @@ _MODEL_ID = re.compile(
     r"(?:[ \t-]+(?P<variant>mini|nano|pro|flash|ultra|turbo|opus|sonnet|haiku)\b)?",
     re.I,
 )
+# Convert complete numeric equality pins to prose before pairing a family
+# with a release. Do not truncate wildcards, ranges or release suffixes.
+_EXACT_PIN = re.compile(
+    r"(?<![\w.-])(?P<package>vllm|sglang|pytorch|ray)[ \t]*==[ \t]*"
+    r"(?P<release>v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev)\d+)?)"
+    r"(?=$|[\s,;\"'\x60)\]]|\.(?=\s|$))"
+)
 # A two-part number needs a release cue to distinguish it from a decimal.
 _RELEASE_ID = re.compile(
     r"\b(?:(?:version|release)[ \t]+v?|v|(?=\d+\.\d+\.\d+))"
@@ -96,12 +103,12 @@ def _version_claims(text: str):
     # Strip only a terminal prose modifier. Preserve the full release suffix
     # in e.g. 2.5.1-rc1-based and never promote it to a stable release.
     text = re.sub(r"(?<=\d)-(?:based|compatible|powered|specific|only)(?=$|[ \t\n,;:!?]|\.(?!\w))", "", text)
+    text = _EXACT_PIN.sub(r"\g<package> \g<release>", text)
     for match in _MODEL_ID.finditer(text):
         family, tier, number, pre, variant = match.groups()
-        # Keep quantity validation separate from product identity.
-        if number.endswith(("k", "m", "b", "t")) and re.match(
-            r"[ \t-]+(?:context|input|output|tokens?|parameters?|params?)\b", text[match.end():]
-        ):
+        # Separated magnitudes are checked by the quantity verifier even
+        # without a following unit noun. Attached identifiers stay bound.
+        if number.endswith(("k", "m", "b", "t")) and text[match.start("number") - 1] in " \t-":
             continue
         # A release candidate must never imply the stable build. Keep the
         # suffix in the number, separate from the optional model tier.

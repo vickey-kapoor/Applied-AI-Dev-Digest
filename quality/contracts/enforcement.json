@@ -1,0 +1,8 @@
+{
+  "kind": "governance",
+  "requirements": ["G06", "G07", "G08"],
+  "acceptance": "Check secrets and dependencies independently. Require archived passing evidence, current independent approval and strict branch checks before any routine merge. Reject missing, stale and high-risk evidence.",
+  "tests": ["test_missing_evidence", "test_routine_scope", "test_merge_guards"],
+  "lessons": [],
+  "budget_usd": 0
+}

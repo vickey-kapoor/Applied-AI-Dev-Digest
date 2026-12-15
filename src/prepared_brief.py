@@ -18,6 +18,7 @@ _SECTIONS = (
     ("experiment", "Experiment to try (proposed)"),
     ("primary_source", "Primary source"),
 )
+DRAFT_FIELDS = tuple(field for field, _ in _SECTIONS if field != "primary_source")
 _REQUIRED_DETAIL = {"what_changed", "how_it_works", "why_it_matters", "experiment"}
 _PLACEHOLDERS = {"unknown", "not stated", "not available", "n/a"}
 
@@ -48,7 +49,7 @@ def prepare_brief(
     The caller supplies the URL and text from verified collection evidence.
     The grounding verifier checks recognized artifacts against that text.
     """
-    fields = {field for field, _ in _SECTIONS}
+    fields = {*DRAFT_FIELDS, "primary_source"}
     if not isinstance(draft, dict) or set(draft) != fields:
         raise ValueError("A prepared brief requires exactly seven fields")
     if any(not isinstance(value, str) or not value.strip() for value in draft.values()):

@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, get_args
 
 EventType = Literal[
@@ -44,6 +44,34 @@ class DeliveryAuditEvent:
         }
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("Duplicate delivery audit JSON key")
+    return record
+
+
+def _read_record(line: str) -> dict[str, str]:
+    """Validate stored identity and normalize equivalent UTC timestamps."""
+    try:
+        record = json.loads(line, object_pairs_hook=_unique_keys)
+        timestamp = datetime.fromisoformat(record["occurred_at"])
+        if timestamp.utcoffset() != timedelta(0):
+            raise ValueError("Archived timestamp must be UTC")
+        expected = DeliveryAuditEvent(
+            date.fromisoformat(record["day"]),
+            record["attempt_id"],
+            record["event_type"],
+            timestamp,
+        )._record()
+        record["occurred_at"] = expected["occurred_at"]
+        if record != expected:
+            raise ValueError("Archived event has unexpected fields or identity")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("Invalid archived delivery audit record") from error
+    return expected
+
+
 def reconcile_delivery_audit(history: str, pending: list[DeliveryAuditEvent]) -> str:
     """Append missing events to current history, without changing existing lines.
 
@@ -53,9 +81,7 @@ def reconcile_delivery_audit(history: str, pending: list[DeliveryAuditEvent]) ->
     """
     records: dict[str, dict[str, str]] = {}
     for line in history.splitlines():
-        record = json.loads(line)
-        if not isinstance(record, dict) or not isinstance(record.get("event_id"), str):
-            raise ValueError("Invalid archived delivery audit record")
+        record = _read_record(line)
         event_id = record["event_id"]
         if event_id in records:
             raise ValueError("Duplicate archived delivery audit identity")

@@ -1,10 +1,10 @@
 import importlib.util
+import json
 import subprocess
+from datetime import date, datetime, timezone
 from unittest.mock import patch
 
 import pytest
-
-from src.archive_replay import AuditRevision
 
 
 def _git(repo, *args):
@@ -83,6 +83,8 @@ def test_git_archive_loses_a_racing_push_instead_of_replacing_it(adapter, remote
 
 def test_git_archive_rejects_bad_branch_inputs_and_no_ack(adapter, remote):
     assert adapter is not None
+    from src.archive_replay import AuditRevision
+
     origin, source = remote
     with pytest.raises(ValueError, match="GitHub HTTPS"):
         adapter.GitAuditArchive("ext::unexpected")
@@ -122,3 +124,57 @@ def test_git_archive_fails_on_server_rejection_and_never_creates_missing_branch(
     _git(origin, "update-ref", "-d", "refs/heads/digest-state")
     with pytest.raises(subprocess.CalledProcessError):
         archive.write_history(before.commit, "not written\n")
+
+
+def test_git_archive_replays_redis_queue_through_durable_readback(adapter, remote):
+    assert adapter is not None
+    from src import pending_archive
+    from src.archive_replay import replay_delivery_audit
+    from src.delivery_audit import DeliveryAuditEvent
+
+    origin, _ = remote
+    archive = adapter.GitAuditArchive(origin)
+    day = date(2026, 12, 15)
+    event = DeliveryAuditEvent(
+        day, "a" * 32, "delivered", datetime(2026, 12, 15, 13, 30, tzinfo=timezone.utc)
+    )
+    memory = {}
+
+    def insert(key, entries):
+        if key in memory:
+            return False
+        memory[key] = json.dumps(entries)
+        return True
+
+    def confirm(script, keys, args):
+        (key,) = keys
+        before, after, ttl = args
+        assert ttl == str(pending_archive.CONFIRMED_TTL_SECONDS)
+        assert (
+            archive.read_history().commit
+            == json.loads(after)[event._record()["event_id"]]["commit"]
+        )
+        if memory.get(key) != before:
+            return 0
+        memory[key] = after
+        return 1
+
+    with (
+        patch.object(pending_archive, "kv_get_raw", side_effect=memory.get),
+        patch.object(pending_archive, "kv_set_if_absent", side_effect=insert),
+        patch.object(pending_archive, "kv_eval", side_effect=confirm),
+    ):
+        pending_archive.enqueue_archive_event("shadow", event)
+        commit = replay_delivery_audit(
+            "shadow", day, archive.read_history, archive.write_history
+        )
+        assert commit
+        assert pending_archive.pending_archive_events("shadow", day) == []
+        assert (
+            replay_delivery_audit(
+                "shadow", day, archive.read_history, archive.write_history
+            )
+            is None
+        )
+        assert json.loads(archive.read_history().content) == event._record()
+        assert archive.read_history().commit == commit

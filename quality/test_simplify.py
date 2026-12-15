@@ -124,3 +124,12 @@ class SimplifyTests(unittest.TestCase):
         for _ in range(2):
             with self.assertRaises(ValueError):
                 contract_for("base", "head")
+
+    @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo")
+    @patch("reviews.subprocess.check_output")
+    def test_resolved_summary(self, fetch):
+        thread = dict(isResolved=True, comments=dict(nodes=[dict(body="P1")]))
+        for nodes, expected in [([], False), ([thread], True), ([dict(thread, isResolved=False)], False)]:
+            threads = dict(pageInfo=dict(hasNextPage=False), nodes=nodes)
+            fetch.return_value = json.dumps(dict(data=dict(repository=dict(pullRequest=dict(reviewThreads=threads)))))
+            self.assertEqual(reviews.threads_clear(7, True), expected)

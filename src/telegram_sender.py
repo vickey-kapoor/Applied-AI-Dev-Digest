@@ -1,8 +1,8 @@
 """Send Telegram messages using the Bot API."""
 
-import os
 import re
 import socket
+from collections.abc import Callable
 from urllib.parse import urlparse
 
 import requests
@@ -263,9 +263,17 @@ def format_quiet_day_message(reason: str) -> str:
 
 
 @retry_with_backoff(exceptions=(_SafeConnectRetryError,))
-def _post_telegram_once(url: str, payload: dict, claim: SendingClaim) -> dict:
+def _post_telegram_once(
+    url: str,
+    payload: dict,
+    claim: SendingClaim,
+    *,
+    before_attempt: Callable[[], None] | None = None,
+) -> dict:
     """POST to Telegram Bot API, retrying ONLY proven pre-connect failures."""
     validate_attempt(claim, payload["text"])
+    if before_attempt is not None:
+        before_attempt()
     try:
         resp = requests.post(url, json=payload, allow_redirects=False, timeout=(10, 30))
     except requests.ReadTimeout as exc:
@@ -325,9 +333,19 @@ def _post_telegram_once(url: str, payload: dict, claim: SendingClaim) -> dict:
     raise PreDeliveryError(f"Telegram API rejected request ({error_code})")
 
 
-def send_telegram_message(bot_token: str, chat_id: str, message: str, *, claim: SendingClaim) -> bool:
+def send_telegram_message(
+    bot_token: str,
+    chat_id: str,
+    message: str,
+    *,
+    claim: SendingClaim,
+    before_attempt: Callable[[], None] | None = None,
+) -> bool:
     """
     Send a single-topic message via Telegram Bot API.
+
+    The optional gate may refuse a request by raising before any I/O. It runs
+    after claim validation and immediately before each POST, including retries.
 
     Delivery safety guarantees:
     - Retries automatically ONLY on proven connection-establishment failures
@@ -348,6 +366,6 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str, *, claim: 
         "disable_web_page_preview": False,
     }
 
-    _post_telegram_once(url, payload, claim)
+    _post_telegram_once(url, payload, claim, before_attempt=before_attempt)
     logger.info("Telegram accepted message")
     return True

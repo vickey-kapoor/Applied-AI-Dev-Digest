@@ -1,0 +1,217 @@
+{
+  "head": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+  "base": "165ddfdb116e559a0a2afc33525296321229b92d",
+  "candidate": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+  "tree": "07fd1d936036900cd6627cb5f72e2945547980d2",
+  "pr": 85,
+  "policy": 1,
+  "advisory": true,
+  "gates": {
+    "G01": "BLOCKED",
+    "G02": "PASS",
+    "G03": "FAIL",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "BLOCKED",
+    "G07": "BLOCKED",
+    "G08": "BLOCKED"
+  },
+  "failed": [
+    "d2df2d8a7d91c668ec553ac66d5065ea325a21d5b95e5ed9a266e0e147fcc3ec"
+  ],
+  "fixed": [
+    "03e38eb84029543f605dd3395dba90407456c04956372eb98284ca4609fbfd39",
+    "03f421dceaffdf44aff7a8977d61893ac6baaeb6a82457c574cab99ecde60ebc",
+    "16d3a55e997bd2c0c478811d52a6d92379413380031c9653729d9c9343201db0",
+    "178dc6c7a87e71effa8d70b8f2f6bf32500d9fe3cb68dc76fd6d84d75f161ee1",
+    "191df6fa3a1a8cc0b4bc9a0aee770495dfc62b8358ffea2f022a8943946683d7",
+    "222365587181551ec1688fe8d05e587e5d53bd1276213c463eceebc019f16831",
+    "279204b9454fb04177c0e1d0e9d824932c0aa8661e2830c4c1354ec9bd8b3ca4",
+    "2d093e7a4328d88a6c172a3bb2e1c30384e53f2084e0e79edfbfe970515f0a91",
+    "32789000404c83cb9d955dbfeeb2ec758cd9a2ec7b1df6146f6f89f3482bc098",
+    "42e5948e7cba03915f726a51254358a4a96d806eb7663fce4b0f627c56cbe166",
+    "439547b86fad7729d7a79c5e150d8680c8fe29466a4a518c315241543328b90c",
+    "462a211acfd68d63ca61042901ce3678d0e84083b12c40bf8b53febc5ff1b090",
+    "4722764f55af661d23dae89bf582d7494632cd0cd115cf221388a192068a2665",
+    "4c0ccf4ba1587e6136d507d7bd10d8ffd2c4bffc37fe699e5eebb41607ac755a",
+    "4ec0bff296dd797d8b183f3974e01f8d0211958dc5a5f5d7e72fe91a487f366d",
+    "57a044d7187f7ea44704119f189453ea886e05a4c11817cdb3f6a73e2143b4b3",
+    "58874996dd9cd5a7e6018cb0d2d7f50648d59700b154c66cf6d9debba1f54f82",
+    "5c3253471de8f1d96e7996c0aad9c7bd09478114a9cb9ffd4560aafb1dabd724",
+    "610e247adabf154b74279de79d7b4f3fff32c706d1cea9f3ac46b2794f205cf1",
+    "7c73af299f6d6b713552e354886876b72198608b6e62b2966b68c687486c9f2f",
+    "7e63a2735a0fecab15bb66d722320ae1942cace5558d0cf8088bd19f2dc59ca4",
+    "836505505b8297afb923fa78da1ea9ef2a5aa9417924df832ea5267bd3eb7211",
+    "851478981f960301e134ed237202e3657a0d5b8b1b9fe39784a9c52b7e5a8719",
+    "963457891c4cae5e47a52c1344753b07acd387da736f525843c4f331ac8d3896",
+    "9b0095addb013b92da25ec8a8be55c6d6f740b16a01a7a0dd39033703eddce05",
+    "9b313f54f06012d422933da49503220d70f2f5605032d6cc9fffaf5c0fdc539b",
+    "af3d8e9939ff8b2bc202cf94d28ee6c30e6627f41500c632e196003004c3ac1b",
+    "c59db2c93981ea0dd81e13a265ca51ae8a2c04b02c270b1ac84b0ebe9b84c79f",
+    "d049f7c07a88f55f4c35ade42348a1d3a8e43dd83065e237ec27b9e4739f5b4e",
+    "e0591a96172307bacac147c4d916c8b03a71867f16bfe0ada64207dc37704499",
+    "f5119907bbf28f65c25f104134c9d19c4ba42d77c0d2a458b98fddebdb7c0fae",
+    "fdbd73ef78e8107d30c40166af12c725dffd628757579293d2d45f5155cc027e"
+  ],
+  "counts": [
+    {
+      "passed": 813,
+      "failure": 32,
+      "skipped": 0,
+      "error": 0
+    },
+    {
+      "passed": 844,
+      "failure": 1,
+      "skipped": 0,
+      "error": 0
+    }
+  ],
+  "coverage": [
+    90.10545905707195,
+    90.31163221228016
+  ],
+  "metrics": {
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "digests": {
+    "archive.py": "740bb8e04d78466b14ab059ea31db02ff4283e68ca2e6c1d8709f788602d41b8",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "measure.py": "4fdced783aa42fb32f422fc96606b05b85d31ac5e5488757037a52dcb3ca282a",
+    "policy.json": "758a01c2548234f44a912015b0965e60ccee66ba0f1cda70b7c9bb29c3e5056e",
+    "test_policy.py": "1b41b6c6a1b6c99b9c3dd851dd46d6dea53c2f736e0848434c0ecd6309f4efe8",
+    "test_archive.py": "ca15c380ea5037682d3a69f93f3f62595fc8355cefba28286c2bf657f7830f2d",
+    "plan.py": "32e5ac4d6463173d6d114463cff9106fc566ee868607f9e6667ae1f00bb09157",
+    "report.py": "8584f24e9e7a726386b811758992c6df893db0ef86340f88800ecad948b21f22",
+    "replay.py": "12d859b79153767d6388b5ba07f2ec2345a379d4e976de965e8bba4ca5224112",
+    "lessons.json": "7c037d0506fd758817bde214c63b8e304262b74a5c16405de23bbcccf113c734",
+    "compare.py": "1a3307d3c3cd71cdba147d5595c9008cd84862af6baed3a9ba12f5aa82e9cae0",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "f0d617c7975d7664429a59fa406451194120e184085b3099efd9967c2f0ee3b3",
+    "base.json": "ed4a74d8945fb4301e26c8d5d46f5f65b2c104cb7ad331f6c8f8b2e54b359a64",
+    "candidate.json": "ff374bcab3c6fb0630e1c4f0fd1dd2232f97ec08e2e2816f5c18192babeb7ccb"
+  },
+  "scope": "Local comparison with main, not a GitHub merge run",
+  "tools": "c18850be1ba1e6503a2c9d32760be4db5f9a47bf",
+  "timestamp": "2026-12-15T01:39:58.719082+00:00",
+  "lessons": {
+    "83-redis": "PASS",
+    "83-outage": "PASS",
+    "84-midnight": "PASS",
+    "84-receipt": "PASS",
+    "84-length": "PASS",
+    "84-units": "PASS",
+    "85-version": "RED_TO_GREEN",
+    "85-paraphrase": "RED_TO_GREEN",
+    "85-prerelease": "RED_TO_GREEN",
+    "85-context": "PASS",
+    "85-adjective": "RED_TO_GREEN"
+  },
+  "changed_lines": {
+    "hit": 19,
+    "total": 19,
+    "status": "PASS"
+  },
+  "changed_harness": [
+    "tests/test_news_summarizer.py"
+  ],
+  "commands": [
+    [
+      "pip",
+      "list",
+      "--format=json",
+      "--disable-pip-version-check"
+    ],
+    [
+      "ruff",
+      "check",
+      "--isolated",
+      "--output-format=json",
+      "src",
+      "main.py",
+      "preview.py"
+    ],
+    [
+      "ruff",
+      "format",
+      "--isolated",
+      "--check",
+      "--diff",
+      "src",
+      "main.py",
+      "preview.py"
+    ],
+    [
+      "mypy",
+      "--ignore-missing-imports",
+      "--no-error-summary",
+      "--config-file=/dev/null",
+      "src",
+      "main.py",
+      "preview.py"
+    ],
+    [
+      "pytest",
+      "-o",
+      "addopts=",
+      "-q",
+      "--tb=no",
+      "--junitxml=cases.xml",
+      "--cov=src",
+      "--cov=main",
+      "--cov=preview",
+      "--cov-report=json:coverage.json"
+    ],
+    [
+      "evals.run_eval",
+      "--mode",
+      "deterministic"
+    ]
+  ],
+  "python": "3.12.14",
+  "datasets": {
+    "evals/adversarial_dataset.json": "aaaf5ef1d1796c720d517162197ca6f9618c2d7587238b6ba75929f144cf7f36",
+    "evals/dataset.json": "39173cc593b2ed661df70cac73b54607b8a0f7d0c6ecfb9270b7b1f925cc5154",
+    "evals/holdout_dataset.json": "fb1706d6af0c5e3bd84d030763f74a5465b4197f034b8f158c0c17d348347fdd",
+    "evals/run_eval.py": "3cdf9ccfb1748168806e15533ac94ea485b82f171d1268db9edf11b9c3458b96"
+  }
+}

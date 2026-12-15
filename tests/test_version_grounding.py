@@ -63,3 +63,27 @@ def test_generated_brief_version(version, passed):
     if not passed:
         assert result["grounding_status"] == "failed_grounding"
         assert "what_shipped" not in result
+
+
+@pytest.mark.parametrize("plain,explicit", [
+    ("PyTorch 2.5", "PyTorch version 2.5"),
+    ("PyTorch 2.5", "PyTorch release v2.5"),
+    ("PyTorch 2.5", "PyTorch v2.5"),
+    ("Claude Sonnet 4.5", "Claude Sonnet version 4.5"),
+    ("Gemini 2.5 Pro", "Gemini release 2.5 Pro"),
+    ("vLLM 0.20.1", "vLLM version 0.20.1"),
+])
+def test_explicit_release_wording_is_interchangeable(plain, explicit):
+    for source, claim in [(plain, explicit), (explicit, plain)]:
+        assert verify_summary_grounding({"what_shipped": claim}, {"article_text": source}) == (True, [])
+
+
+@pytest.mark.parametrize("source,claim", [
+    ("PyTorch 2.5 and Ray 2.6", "PyTorch version 2.6"),
+    ("PyTorch version 2.5", "Ray version 2.5"),
+    ("Gemini 2.5 Pro", "Gemini version 2.5 Flash"),
+    ("Release 2.5", "PyTorch release 2.5"),
+    ("PyTorch 2.5", "PyTorch version 2.5-rc1"),
+])
+def test_explicit_release_still_requires_matching_identity(source, claim):
+    assert not verify_summary_grounding({"what_shipped": claim}, {"article_text": source})[0]

@@ -78,6 +78,7 @@ _QUANT_SPEC_PATTERNS = [
 _MODEL_ID = re.compile(
     r"\b(?P<family>gpt|claude|gemini|llama|qwen|deepseek|mistral|grok|vllm|sglang|pytorch|ray)"
     r"(?:[ \t-]+(?P<tier>opus|sonnet|haiku))?"
+    r"(?:[ \t-]+(?:version|release)[ \t]+)?"
     r"[ \t-]*v?(?P<number>\d+(?:\.\d+)*[a-z]?)\b"
     r"(?:[ \t-]+(?P<variant>mini|nano|pro|flash|ultra|turbo|opus|sonnet|haiku)\b)?",
     re.I,
@@ -94,6 +95,10 @@ def _version_claims(text: str):
     for match in _MODEL_ID.finditer(text):
         family, tier, number, variant = match.groups()
         yield "model_version", "-".join(filter(None, (family, number, tier or variant)))
+        # A named release also supports the generic version claim extracted
+        # from "PyTorch version 2.5". The family check above remains mandatory.
+        if "." in number and number[-1].isdigit():
+            yield "version", number
     for match in _RELEASE_ID.finditer(text):
         yield "version", match["number"]
 

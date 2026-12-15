@@ -1,0 +1,1 @@
+{"kind":"fix","requirements":["G2"],"acceptance":"Accept the supported release wording and reject cross-family substitutions.","tests":["test_memory_release_paraphrase"],"lessons":["85-paraphrase"],"budget_usd":0}

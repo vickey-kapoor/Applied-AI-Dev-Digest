@@ -1,0 +1,59 @@
+[
+  {
+    "id":"83-redis", "pr":83, "area":"delivery", "requirement":"D1",
+    "failed":"562804f3b79f9165069883f6a54785f5092d2359", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"With Redis unconfigured, a simulated direct run reached Telegram without a claim.",
+    "invariant":"Missing credentials prevent transmission.",
+    "test":"test_direct_production_execution_without_kv_refuses_delivery"
+  },
+  {
+    "id":"83-outage", "pr":83, "area":"selection", "requirement":"R1",
+    "failed":"562804f3b79f9165069883f6a54785f5092d2359", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"A total collection failure exited successfully.",
+    "invariant":"An outage must fail visibly and remain retryable.",
+    "test":"test_total_outage_writes_step_summary_diagnostics_and_exits_nonzero"
+  },
+  {
+    "id":"84-midnight", "pr":84, "area":"delivery", "requirement":"D1",
+    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"At midnight an owner lost its original key and a second runner acquired a claim.",
+    "invariant":"Suppress duplicates despite rollover or failed persistence.",
+    "test":"test_no_resend_after_uncertain_persistence"
+  },
+  {
+    "id":"84-receipt", "pr":84, "area":"delivery", "requirement":"D2",
+    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"Conflicting Telegram success and rejection evidence released the lock.",
+    "invariant":"Quarantine contradictory responses.",
+    "test":"test_contradiction_stays_locked"
+  },
+  {
+    "id":"84-length", "pr":84, "area":"selection", "requirement":"R1",
+    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"Parseable JSON from a truncated response selected a candidate.",
+    "invariant":"Incomplete model verdicts fail closed.",
+    "test":"test_incomplete_verdict"
+  },
+  {
+    "id":"84-units", "pr":84, "area":"grounding", "requirement":"G2",
+    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation":"64 GB supported an incorrect 999 GiB claim.",
+    "invariant":"Verify values, units and complete arguments.",
+    "test":"test_artifacts"
+  },
+  {
+    "id":"85-version", "pr":85, "area":"grounding", "requirement":"G2",
+    "failed":"165ddfdb116e559a0a2afc33525296321229b92d", "corrected":"2278c10df8b480d50ceb60632ea6d4cf3f75752b",
+    "observation":"A GPT-5.4 source allowed a GPT-5.5 brief.",
+    "invariant":"Reject unsupported model identifiers.",
+    "test":"test_memory_model_identity"
+  },
+  {
+    "id":"85-paraphrase", "pr":85, "area":"grounding", "requirement":"G2",
+    "failed":"2278c10df8b480d50ceb60632ea6d4cf3f75752b", "corrected":"3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
+    "review":4922816457,
+    "observation":"The first version fix rejected PyTorch version 2.5 for PyTorch 2.5.",
+    "invariant":"Accept supported wording without accepting a different family.",
+    "test":"test_memory_release_paraphrase"
+  }
+]

@@ -1,5 +1,6 @@
 """Check prepared delivery inputs before acquiring a claim."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -40,14 +41,72 @@ def preflight_prepared_delivery(
     namespace: str, now: datetime, *, verifier_version: str
 ) -> PreparedDelivery | DeliveryRefusal:
     """Load and verify today's ready payload and frozen evidence before claim acquisition."""
+    return _evaluate(
+        _local_day(now),
+        verifier_version,
+        load_preparation=lambda day: read_preparation(namespace, day),
+        load_snapshot=lambda day: read_snapshot(namespace, day),
+        load_revision=lambda revision: read_revision(namespace, revision),
+    )
+
+
+@dataclass(frozen=True)
+class ShadowDeliveryReport:
+    """A metadata-only result. A missing refusal means preflight would allow sending."""
+
+    day: date
+    refusal: DeliveryRefusal | None
+    payload_sha256: str | None = None
+    evidence_revision: str | None = None
+
+
+def evaluate_shadow_delivery(
+    now: datetime,
+    *,
+    verifier_version: str,
+    preparations: dict[date, dict],
+    snapshots: dict[date, dict],
+    revisions: dict[str, dict[str, str | bool]],
+) -> ShadowDeliveryReport:
+    """Replay delivery preflight with supplied data and return an audit-safe result.
+
+    Only in-memory lookups are used. A successful report represents preflight
+    eligibility and leaves time-window and claim acquisition to later stages.
+    """
+    day = _local_day(now)
+    result = _evaluate(
+        day,
+        verifier_version,
+        load_preparation=preparations.get,
+        load_snapshot=snapshots.get,
+        load_revision=revisions.__getitem__,
+    )
+    if isinstance(result, DeliveryRefusal):
+        return ShadowDeliveryReport(day, result)
+    return ShadowDeliveryReport(
+        day, None, result.payload_sha256, result.evidence_revision
+    )
+
+
+def _local_day(now: datetime) -> date:
     if now.utcoffset() is None:
         raise ValueError("Delivery time must include a timezone")
+    return now.astimezone(_CHICAGO).date()
+
+
+def _evaluate(
+    day: date,
+    verifier_version: str,
+    *,
+    load_preparation: Callable[[date], dict | None],
+    load_snapshot: Callable[[date], dict | None],
+    load_revision: Callable[[str], dict[str, str | bool]],
+) -> PreparedDelivery | DeliveryRefusal:
     if not verifier_version.strip():
         raise ValueError("A trusted verifier version is required")
 
-    day = now.astimezone(_CHICAGO).date()
     try:
-        prepared = read_preparation(namespace, day)
+        prepared = load_preparation(day)
     except (OSError, RuntimeError):
         return DeliveryRefusal.STORAGE_UNAVAILABLE
     except (KeyError, TypeError, ValueError):
@@ -72,7 +131,7 @@ def preflight_prepared_delivery(
 
     revision = prepared.get("evidence_revision")
     try:
-        snapshot = read_snapshot(namespace, day)
+        snapshot = load_snapshot(day)
         if (
             not isinstance(revision, str)
             or snapshot is None
@@ -80,7 +139,7 @@ def preflight_prepared_delivery(
             or revision not in snapshot["inputs"]["revisions"]
         ):
             return DeliveryRefusal.INVALID_EVIDENCE
-        evidence = read_revision(namespace, revision)
+        evidence = load_revision(revision)
         primary = evidence["source_url"]
         evidence_text = evidence["evidence"]
         if (

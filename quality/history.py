@@ -1,0 +1,62 @@
+"""Compact public receipts. Treat reports as untrusted data."""
+import hashlib
+import json
+import re
+import subprocess
+
+
+def fingerprint(name):
+    return hashlib.sha256(name.encode()).hexdigest()
+
+
+def receipt(report):
+    row = {k: report[k] for k in ("head", "base", "candidate", "tree")}
+    if not all(re.fullmatch("[0-9a-f]{40}", v) for v in row.values()):
+        raise ValueError("Invalid revision")
+    gates = {k[:3]: v for k, v in report["gates"].items()
+             if re.fullmatch("G0[1-8]", k[:3]) and v in {"PASS", "BLOCKED", "FAIL"}}
+    if len(gates) != 8:
+        raise ValueError("Incomplete gate set")
+    row.update(pr=int(report["pr"]), policy=int(report["policy"]), advisory=True, gates=gates,
+               failed=sorted({fingerprint(k) for k in report["failed"]}),
+               fixed=sorted({fingerprint(k) for k in report["red_to_green"]}),
+               counts=[{k: int(c.get(k, 0)) for k in ("passed", "failure", "skipped", "error")}
+                       for c in report["counts"]],
+               coverage=[float(n) for n in report["coverage"]],
+               metrics={k: [float(a), float(b)] for k, (a, b, _) in report["metrics"].items()
+                        if re.fullmatch("[a-z_.]{1,60}", k)},
+               digests={k: v for k, v in {**report["hashes"], **report["inputs"]}.items()
+                        if re.fullmatch("[a-z_.]{1,50}", k) and re.fullmatch("[a-f0-9]{64}", v)})
+    return row
+
+
+def previous():
+    ref = "origin/quality-evidence"
+    result = subprocess.run(["git", "ls-tree", "-r", "--name-only", ref, "runs", "historical"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        return None
+    return {name: json.loads(subprocess.check_output(["git", "show", f"{ref}:{name}"]))
+            for name in result.stdout.splitlines() if re.fullmatch(r"(?:runs/\d+-\d+|historical/[a-f0-9]{40})\.json", name)}
+
+
+def feedback(records, cases, pr, limit):
+    if records is None:
+        return {"status": "BLOCKED", "reason": "archive unavailable"}
+    names = {fingerprint(k): k for k in cases}
+    failed = {}
+    bad_heads = set()
+    for run, record in records.items():
+        if pr and record["pr"] == pr and "FAIL" in record["gates"].values():
+            bad_heads.add(record["head"])
+        for key in record["failed"]:
+            failed.setdefault(key, []).append(run)
+    replayed = []
+    for key, runs in failed.items():
+        name = names.get(key)
+        replayed.append({"case": name or key, "runs": sorted(runs),
+                         "outcome": cases.get(name, "missing")})
+    escalate = len(bad_heads) >= limit
+    blocked = escalate or any(row["outcome"] != "passed" for row in replayed)
+    return {"status": "BLOCKED" if blocked else "PASS", "escalate": escalate,
+            "failed_heads": len(bad_heads), "prior_failures": replayed}

@@ -1,0 +1,1 @@
+{"kind":"governance","requirements":["O1"],"acceptance":"Surface past delivery, ranking and model verification failures before edits.","tests":["test_memory_model_identity","test_memory_release_paraphrase"],"lessons":["85-version","85-paraphrase"],"budget_usd":0}

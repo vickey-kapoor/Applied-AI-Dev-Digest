@@ -1,0 +1,42 @@
+# Five-day digest shadow run
+
+Collect real public-source evidence into isolated shadow Redis for five consecutive America/Chicago dates. Prepare with reviewed, recorded model replies and observe delivery eligibility. Keep the daily production workflow and external dispatcher on their existing schedule.
+
+## Before starting
+
+- Confirm the workflows and fixtures are on `main`. Offline digest rehearsal, Shadow digest collection, Prepare digest in shadow, Recover digest in shadow, and Observe shadow digest delivery are available.
+- Provision a dedicated shadow Redis instance for namespace `digest-shadow-v1`. Verify that the provider permits the needed reads, atomic NX and Lua compare-and-set operations, and TTLs. Confirm usable memory and request quotas, retention, eviction policy, persistence, backups and failover in the provider dashboard. Size headroom against observed candidate counts and retained evidence. A short isolated probe can check command and TTL behavior. Provider facts it cannot confirm remain open.
+- Restrict both GitHub environments to `main`. Use only the dedicated shadow endpoint and scoped tokens. Keep Telegram credentials, production Redis credentials, and paid model credentials out of both environments.
+
+| GitHub environment | Environment secrets | Used by |
+| --- | --- | --- |
+| `digest-shadow` | `SHADOW_KV_REST_API_URL`, `SHADOW_KV_REST_API_TOKEN` | Collection, preparation, recovery and the readiness probe |
+| `digest-shadow` | `SHADOW_REDIS_EXPECTED_IDENTITY` | Readiness probe only |
+| `digest-shadow-readonly` | `SHADOW_KV_REST_API_URL`, `SHADOW_KV_REST_READ_ONLY_TOKEN` | Delivery observation, using read-only GET requests to the same shadow Redis |
+
+Keep `SHADOW_COLLECTION_ENABLED`, `SHADOW_PREPARATION_ENABLED`, `SHADOW_RECOVERY_ENABLED`, `SHADOW_DELIVERY_OBSERVATION_ENABLED`, and `SHADOW_REDIS_PROBE_ENABLED` unset or `false` during setup. Run **Offline digest rehearsal** on `main` and review its fixture JSON.
+
+### Verify shadow Redis
+
+Once **Check shadow Redis readiness** is on `main`, provision the marker key `digest-shadow-v1:readiness:identity` as a string on the confirmed dedicated instance. Store its matching value in the `SHADOW_REDIS_EXPECTED_IDENTITY` environment secret. Set only the repository variable `SHADOW_REDIS_PROBE_ENABLED` to `true`, dispatch the workflow on `main`, and supply the approved minimum headroom as `required_free_bytes`.
+
+The probe reads the marker before any write. Its allowlisted HTTPS transport checks NX and compare-and-set on one random key under `digest-shadow-v1:readiness:probe:`, reads back the value and 30-second TTL, and attempts ownership-checked cleanup. The other reads are limited to `INFO memory` and `INFO persistence`. Review the redacted `shadow-redis-readiness` artifact for identity, NX/CAS, TTL, cleanup, eviction, headroom and persistence observations. Investigate unsafe checks, and verify unreported provider requirements in the provider dashboard before proceeding. Set `SHADOW_REDIS_PROBE_ENABLED` back to `false` after the check.
+
+After isolation, evidence inputs, and the five-day window are confirmed, set only the flags needed for the current shadow stage to `true`.
+
+## Daily procedure
+
+1. **Collect.** Enable **Shadow digest collection** for the run window. It uses Chicago slots at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00. Check the `shadow-collection` artifacts for nominal slot, per-source status and counts. The unused UTC trigger can report `not_expected_slot`. Investigate missing slots, partial coverage or stale runs before declaring a day healthy.
+2. **Freeze and prepare.** Agree and record one explicit Chicago preparation cutoff per date before collection. Use an ISO 8601 timestamp with Chicago's offset for that instant. The proposed 05:00 Central cutoff would be `2026-12-15T05:00:00-06:00` in standard time. Daylight time normally uses `-05:00`. Dispatch **Prepare digest in shadow** at or after the cutoff with `cutoff`, `fixtures` and `history`. The workflow looks back 72 hours across the expected slots and freezes what was confirmed by the cutoff. Keep the same cutoff on retries.
+3. **Recover only when indicated.** Dispatch **Recover digest in shadow** with `prepare_cutoff`, `recovery_start`, `delivery_cutoff`, `fixtures`, `history`, and `history_sha256`. Supply the day's recorded Chicago window and the verified recovery history. An 08:00 Central delivery cutoff is the hard stop for the target morning window. Inspect the `shadow-recovery` report for the chosen action and attempt result. Collection retries must happen before the preparation cutoff to contribute to that day's snapshot. Let the workflow enforce its lease and retry budget. Resolve unreadable history, unresolved intent or archive work before further recovery.
+4. **Observe at 07:30 Central.** Dispatch **Observe shadow digest delivery** on `main` with that date's 07:30 timestamp including its offset as `expected_at`. Save the `shadow-delivery-observation` artifact with the expected and actual time, eligibility and refusal reason. A late eligible observation is late evidence. Confirm readiness at the target from the actual preparation evidence. Observation reads shadow state and has no send step.
+
+Use reviewed fixture filename stems for the preparation and recovery inputs. Response fixtures belong under `tests/fixtures/shadow-preparation/responses/` and must cover exact collected revision IDs, including recorded rejects. Use a verified, committed preparation history under `tests/fixtures/shadow-preparation/history/`. Recovery additionally needs its own verified history under `tests/fixtures/shadow-recovery/history/` and the verified SHA-256 of that file. Use an explicit empty history only after checking the isolated history. The rehearsal checkpoint fixture covers its single demo revision. Inspect [the fixture format](../tests/fixtures/shadow-preparation/README.md) before preparing real collected inputs.
+
+## Evidence and stop conditions
+
+Save the GitHub run links and redacted artifacts for all five dates. Record coverage, the cutoff, frozen snapshot ID, preparation status and time, retry outcomes, mock call counts, and actual observation time. Count verified ready days separately from justified quiet days and late, failed or missed days. Compare each prepared brief with its primary evidence through authorized read-only shadow access. Report the verification outcome in the shared evidence. Exercise rare failure paths with fixtures.
+
+Treat missing or inconsistent inputs, unresolved delivery evidence, missing storage or quota proof, or suspected cross-environment access as issues to investigate before continuing. A refused observation can be expected on a verified quiet day. Confirm the preparation and refusal reason together. Use the reviewed fixture replies throughout the run with zero paid model calls. Leave all production sends with the existing dispatcher.
+
+To halt the shadow run, unset or set all five flags to `false` and cancel in-progress shadow jobs. Preserve the reports and reconcile outstanding shadow state. Submit the five-day evidence for separate go-live approval before changing any production setting. At cutover, the operator must verify scheduler ownership and dispatch authorization, reconcile the day's history, and disable the old sender before enabling a new path. Keep exactly one production sender enabled.

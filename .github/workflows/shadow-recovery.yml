@@ -1,0 +1,110 @@
+name: Recover digest in shadow
+
+on:
+  workflow_dispatch:
+    inputs:
+      prepare_cutoff:
+        description: Fixed preparation cutoff in ISO 8601 with the Chicago offset
+        required: true
+        type: string
+      recovery_start:
+        description: Recovery window start in ISO 8601 with the Chicago offset
+        required: true
+        type: string
+      delivery_cutoff:
+        description: Recovery deadline in ISO 8601 with the Chicago offset
+        required: true
+        type: string
+      fixtures:
+        description: Name of a committed shadow response fixture
+        required: true
+        type: string
+      history:
+        description: Name of the verified, committed shadow recovery history fixture for this day
+        required: true
+        type: string
+      history_sha256:
+        description: SHA-256 of the verified shadow history file
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    if: ${{ github.ref == 'refs/heads/main' && vars.SHADOW_RECOVERY_ENABLED == 'true' }}
+    environment: digest-shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Resolve committed shadow inputs
+        id: inputs
+        env:
+          RESPONSE_FIXTURE: ${{ inputs.fixtures }}
+          HISTORY_FIXTURE: ${{ inputs.history }}
+        run: |
+          invalid_input() {
+            printf '%s\n' '{"outcome":"shadow_fixture_missing_or_invalid"}' > shadow-recovery.json
+            exit 1
+          }
+
+          if [[ ! "$RESPONSE_FIXTURE" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ||
+                ! "$HISTORY_FIXTURE" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+            invalid_input
+          fi
+          git cat-file blob "HEAD:tests/fixtures/shadow-preparation/responses/$RESPONSE_FIXTURE.json" > "$RUNNER_TEMP/shadow-responses.json" 2>/dev/null ||
+            invalid_input
+          git cat-file blob "HEAD:tests/fixtures/shadow-recovery/history/$HISTORY_FIXTURE.json" > "$RUNNER_TEMP/shadow-history.json" 2>/dev/null ||
+            invalid_input
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+
+      - name: Recover one stage with isolated leases
+        id: recover
+        env:
+          SHADOW_RECOVERY_ENABLED: ${{ vars.SHADOW_RECOVERY_ENABLED }}
+          SHADOW_PREPARE_CUTOFF: ${{ inputs.prepare_cutoff }}
+          SHADOW_RECOVERY_START: ${{ inputs.recovery_start }}
+          SHADOW_DELIVERY_CUTOFF: ${{ inputs.delivery_cutoff }}
+          SHADOW_HISTORY_SHA: ${{ inputs.history_sha256 }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+        run: |
+          python -m src.shadow_recovery_dispatch \
+            --prepare-cutoff "$SHADOW_PREPARE_CUTOFF" \
+            --window-start "$SHADOW_RECOVERY_START" \
+            --delivery-cutoff "$SHADOW_DELIVERY_CUTOFF" \
+            --fixtures "$RUNNER_TEMP/shadow-responses.json" \
+            --history "$RUNNER_TEMP/shadow-history.json" \
+            --history-sha256 "$SHADOW_HISTORY_SHA" > shadow-recovery.json
+
+      - name: Summarize redacted recovery
+        if: ${{ !cancelled() && (steps.inputs.outcome == 'failure' || steps.recover.outcome == 'success' || steps.recover.outcome == 'failure') }}
+        run: |
+          if [[ ! -s shadow-recovery.json ]]; then
+            printf '%s\n' '{"outcome":"recovery_unavailable"}' > shadow-recovery.json
+          fi
+          {
+            echo '## Shadow recovery'
+            echo
+            echo '```json'
+            cat shadow-recovery.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && (steps.inputs.outcome == 'failure' || steps.recover.outcome == 'success' || steps.recover.outcome == 'failure') }}
+        with:
+          name: shadow-recovery
+          path: shadow-recovery.json
+          if-no-files-found: error

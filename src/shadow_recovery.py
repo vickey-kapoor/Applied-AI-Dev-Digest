@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 from src.recovery_decision import RecoveryAction, RecoveryState, decide_recovery
 from src.recovery_lease import RecoveryLease
 
+_SHADOW_NAMESPACE = "digest-shadow-v1"
+
 _CHICAGO = ZoneInfo("America/Chicago")
 _RETRY = {RecoveryAction.COLLECT, RecoveryAction.PREPARE}
 
@@ -70,7 +72,9 @@ def run_shadow_recovery(
     cutoff decisions are reported for other stages. This function has no
     delivery, archive writer or default operational adapter.
     """
-    if not re.fullmatch(r"shadow-[a-z0-9][a-z0-9-]{0,63}", namespace):
+    if namespace != _SHADOW_NAMESPACE and not re.fullmatch(
+        r"shadow-[a-z0-9][a-z0-9-]{0,63}", namespace
+    ):
         raise ValueError("An explicit shadow namespace is required")
     now = adapters.clock()
     if now.utcoffset() is None:

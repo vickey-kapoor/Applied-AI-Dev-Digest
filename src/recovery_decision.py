@@ -40,6 +40,7 @@ class RecoveryState:
     archive_pending: bool = False
     collection_retries: int = 0
     preparation_retries: int = 0
+    collection_retry_allowed: bool = True
 
 
 def decide_recovery(
@@ -85,7 +86,11 @@ def decide_recovery(
         return RecoveryAction.NONE
     if now_at >= cutoff_at:
         return RecoveryAction.MARK_MISSED
-    if not state.frozen_snapshot and not state.collection_complete:
+    if (
+        state.collection_retry_allowed
+        and not state.frozen_snapshot
+        and not state.collection_complete
+    ):
         if state.collection_retries < retry_budget:
             return RecoveryAction.COLLECT
         return RecoveryAction.NONE

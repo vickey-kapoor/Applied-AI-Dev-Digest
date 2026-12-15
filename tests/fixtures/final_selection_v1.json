@@ -1,0 +1,204 @@
+[
+  {
+    "id": "qualified-agent-harnesses",
+    "candidate_ids": ["resume-without-replay", "progressive-tool-recovery"],
+    "expected": ["resume-without-replay", "progressive-tool-recovery"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "resume-without-replay", "domain": "agent-harnesses", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "progressive-tool-recovery", "domain": "agent-harnesses", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-context-memory",
+    "candidate_ids": ["shorter-transcript", "citation-preserving-memory"],
+    "expected": ["shorter-transcript", "citation-preserving-memory"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "shorter-transcript", "domain": "context-memory", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "citation-preserving-memory", "domain": "context-memory", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-infrastructure",
+    "candidate_ids": ["gpu-isolation", "job-scheduling-benchmark"],
+    "expected": ["gpu-isolation", "job-scheduling-benchmark"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "gpu-isolation", "domain": "infrastructure", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "job-scheduling-benchmark", "domain": "infrastructure", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-evaluation",
+    "candidate_ids": ["hidden-failure-slices", "evaluation-leakage-check"],
+    "expected": ["hidden-failure-slices", "evaluation-leakage-check"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "hidden-failure-slices", "domain": "evaluation", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "evaluation-leakage-check", "domain": "evaluation", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-reliability",
+    "candidate_ids": ["reproducible-postmortem", "trace-validation"],
+    "expected": ["reproducible-postmortem", "trace-validation"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "reproducible-postmortem", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "trace-validation", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-inference",
+    "candidate_ids": ["serving-tradeoff", "kv-cache-benchmark"],
+    "expected": ["serving-tradeoff", "kv-cache-benchmark"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "serving-tradeoff", "domain": "inference", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "kv-cache-benchmark", "domain": "inference", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "qualified-research-tools",
+    "candidate_ids": ["reproducible-method", "runtime-debugging-tool"],
+    "expected": ["reproducible-method", "runtime-debugging-tool"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "reproducible-method", "domain": "research-tools", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "runtime-debugging-tool", "domain": "research-tools", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "postmortem-beats-launch",
+    "candidate_ids": ["launch", "postmortem"],
+    "expected": ["postmortem"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "launch", "domain": "reliability", "primary_evidence": false, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"},
+      {"candidate_id": "postmortem", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "silence-without-substance",
+    "candidate_ids": ["funding", "routine-bump", "unsupported", "no-decision"],
+    "expected": [],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "funding", "domain": null, "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "routine-bump", "domain": "reliability", "primary_evidence": true, "substantive": false, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "unsupported", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 0, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "no-decision", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 0, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "healthy-empty",
+    "candidate_ids": [],
+    "expected": [],
+    "collection_complete": true,
+    "assessments": [
+
+    ]
+  },
+  {
+    "id": "degraded-empty",
+    "candidate_ids": [],
+    "expected": null,
+    "collection_complete": false,
+    "error": "incomplete collection",
+    "assessments": [
+
+    ]
+  },
+  {
+    "id": "degraded-with-eligible",
+    "candidate_ids": ["postmortem"],
+    "expected": ["postmortem"],
+    "collection_complete": false,
+    "assessments": [
+      {"candidate_id": "postmortem", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "missing-assessment",
+    "candidate_ids": ["unjudged"],
+    "expected": null,
+    "collection_complete": true,
+    "error": "one assessment",
+    "assessments": [
+
+    ]
+  },
+  {
+    "id": "unexpected-assessment",
+    "candidate_ids": [],
+    "expected": null,
+    "collection_complete": true,
+    "error": "one assessment",
+    "assessments": [
+      {"candidate_id": "unrequested", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "duplicate-input",
+    "candidate_ids": ["x", "x"],
+    "expected": null,
+    "collection_complete": true,
+    "error": "one assessment",
+    "assessments": [
+      {"candidate_id": "x", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "duplicate-assessment",
+    "candidate_ids": ["x"],
+    "expected": null,
+    "collection_complete": true,
+    "error": "one assessment",
+    "assessments": [
+      {"candidate_id": "x", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "x", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "evidence-before-relevance",
+    "candidate_ids": ["evidence", "project"],
+    "expected": ["evidence", "project"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "evidence", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 2, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "project", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": true, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "project-before-recency",
+    "candidate_ids": ["project", "newer"],
+    "expected": ["project", "newer"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "project", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": true, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "newer", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "recency-then-stable-id",
+    "candidate_ids": ["z", "newer", "a"],
+    "expected": ["newer", "a"],
+    "collection_complete": true,
+    "assessments": [
+      {"candidate_id": "z", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"},
+      {"candidate_id": "newer", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-02T12:00:00Z"},
+      {"candidate_id": "a", "domain": "reliability", "primary_evidence": true, "substantive": true, "experiment": 1, "evidence": 1, "project_fit": false, "published_at": "2026-12-01T12:00:00Z"}
+    ]
+  },
+  {
+    "id": "fall-back-recency",
+    "expected": ["later", "earlier"],
+    "collection_complete": true,
+    "candidate_ids": ["earlier", "later"],
+    "assessments": [
+      {"candidate_id": "earlier", "domain": "agent-harnesses", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-11-01T01:45:00-05:00"},
+      {"candidate_id": "later", "domain": "agent-harnesses", "primary_evidence": true, "substantive": true, "experiment": 2, "evidence": 1, "project_fit": false, "published_at": "2026-11-01T01:15:00-06:00"}
+    ]
+  }
+]

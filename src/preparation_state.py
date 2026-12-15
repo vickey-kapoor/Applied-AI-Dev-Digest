@@ -41,11 +41,12 @@ def _load(raw: str, day: date) -> dict:
         or state["attempts"] < 1
     ):
         raise ValueError("Preparation state inconsistent")
-    if (
-        state["status"] == "ready"
-        and _hash(state["payload"]) != state["payload_sha256"]
-    ):
-        raise ValueError("Prepared payload hash mismatch")
+    if state["status"] == "ready":
+        payload = state.get("payload")
+        if not isinstance(payload, str):
+            raise ValueError("Invalid prepared payload type")
+        if _hash(payload) != state.get("payload_sha256"):
+            raise ValueError("Prepared payload hash mismatch")
     return state
 
 

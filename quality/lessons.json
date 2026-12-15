@@ -201,5 +201,16 @@
     "observation": "Retrying one source extended the collection run beyond the availability of previously confirmed evidence.",
     "invariant": "Updating collection progress preserves the initial manifest expiration.",
     "test": "test_retry_does_not_keep_confirmed_observations_past_the_original_expiry"
+  },
+  {
+    "id": "110-malformed-prepared-payload",
+    "pr": 110,
+    "area": "delivery",
+    "requirement": "O1",
+    "failed": "f13252f3783159781bf46577bbe3541f6d5aeee8",
+    "corrected": "decaf8627f28556b12102dd7aca0acc8892c4215",
+    "observation": "A stored ready record with a non-string payload raised during hashing instead of producing a typed preflight refusal.",
+    "invariant": "Validate the persisted payload type before hashing and refuse malformed ready records explicitly.",
+    "test": "test_malformed_ready_payload_is_refused"
   }
 ]

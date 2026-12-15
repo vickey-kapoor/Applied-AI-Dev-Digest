@@ -40,12 +40,14 @@ def previous():
             for name in result.stdout.splitlines() if re.fullmatch(r"(?:runs/\d+-\d+|historical/[a-f0-9]{40})\.json", name)}
 
 
-def feedback(records, cases, pr, limit):
+def feedback(records, cases, pr, limit, head=None, gates=None):
     if records is None:
         return {"status": "BLOCKED", "reason": "archive unavailable"}
     names = {fingerprint(k): k for k in cases}
     failed = {}
     bad_heads = set()
+    if pr and head and "FAIL" in (gates or {}).values():
+        bad_heads.add(head)
     for run, record in records.items():
         if pr and record["pr"] == pr and "FAIL" in record["gates"].values():
             bad_heads.add(record["head"])

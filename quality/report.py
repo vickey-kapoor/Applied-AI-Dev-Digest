@@ -17,6 +17,17 @@ def api(path):
     return json.loads(result.stdout)
 
 
+def producers(jobs, attempt):
+    result = {}
+    for side in ("base", "candidate"):
+        job, = [j for j in jobs if j["name"] == f"measure ({side})"]
+        number = int(job["run_attempt"])
+        if job["conclusion"] != "success" or not 1 <= number <= attempt:
+            raise ValueError("Missing successful measurement")
+        result[side] = number
+    return result
+
+
 def review(number, head, base):
     # A reaction has no reliable reviewed SHA. Require explicit head-bound evidence.
     pr = api(f"/pulls/{number}")
@@ -26,7 +37,11 @@ def review(number, head, base):
     comments = api(f"/pulls/{number}/comments?per_page=100")
     if max(len(reviews), len(comments)) >= 100:
         return "BLOCKED", "incomplete history"
-    if any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
+    effective = {}
+    for row in reviews:
+        if row["state"] in ("CHANGES_REQUESTED", "APPROVED", "DISMISSED"):
+            effective[row["user"]["login"]] = row["state"]
+    if "CHANGES_REQUESTED" in effective.values():
         return "BLOCKED", "changes requested"
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
@@ -108,7 +123,7 @@ def main():
             r["gates"]["G07 review"], r["review"] = review(number, head, base)
         except (subprocess.SubprocessError, KeyError, ValueError):
             r["review"] = "Review metadata unavailable"
-    r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"])
+    r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"
     if r["history"].get("escalate") or r["changed_harness"]:

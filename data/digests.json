@@ -1,6 +1,15 @@
 {
   "digests": [
     {
+      "date": "2099-01-01",
+      "run_at": "2099-01-01T18:00:00Z",
+      "top_paper_id": null,
+      "papers_fetched": 0,
+      "telegram_sent": false,
+      "workflow_run_id": "49723566484",
+      "dry_run": true
+    },
+    {
       "date": "2026-12-14",
       "run_at": "2026-12-14T18:01:50.318864Z",
       "top_paper_id": "6657bf2b-33c4-51ae-8706-dc5e8184c356",

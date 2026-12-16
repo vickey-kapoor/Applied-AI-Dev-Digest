@@ -272,5 +272,44 @@
     "observation": "The verifier treated the complete purpose clause after python serve.py as arguments.",
     "invariant": "Recognize bounded terminal purpose clauses and preserve quoted or extended argument lists.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-date-modifiers",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-symbol",
+    "review": 4940106035,
+    "failed": "c08f6e2005ebdc521a6913bbdf0f9383d7e0f7da",
+    "corrected": "6248887377293ce42f48f0761811674eaf858fe2",
+    "observation": "An ISO date followed by UTC and a hyphenated REST modifier were flagged as measurements.",
+    "invariant": "Preserve date suffixes and hyphenated prose modifiers while rejecting unsupported unit symbols.",
+    "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-metric-modifiers",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-metric-unit",
+    "review": 4940106041,
+    "failed": "c08f6e2005ebdc521a6913bbdf0f9383d7e0f7da",
+    "corrected": "6248887377293ce42f48f0761811674eaf858fe2",
+    "observation": "Capacity followed by a count of API endpoints triggered the metric fallback.",
+    "invariant": "Decide uppercase modifier status before the metric fallback and preserve unknown rate checks.",
+    "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-quoted-purpose",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-purpose",
+    "review": 4940106047,
+    "failed": "c08f6e2005ebdc521a6913bbdf0f9383d7e0f7da",
+    "corrected": "6248887377293ce42f48f0761811674eaf858fe2",
+    "observation": "Quoted positional arguments were dropped as purpose prose, allowing a shortened command.",
+    "invariant": "Tokenize explicitly quoted spans in full and reject unclosed spans.",
+    "test": "test_grounding_followup"
   }
 ]

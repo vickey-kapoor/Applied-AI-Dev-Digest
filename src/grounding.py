@@ -93,7 +93,7 @@ _MODEL_ID = re.compile(
 _EXACT_PIN = re.compile(
     r"(?<![\w.-])(?P<package>vllm|sglang|pytorch|ray)[ \t]*==[ \t]*"
     r"(?P<release>v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev)\d+)?)"
-    r"(?=$|[\s,;\"'`)\]]|\.(?=\s|$))"
+    r"(?=$|[\s,;\"'\x60)\]]|\.(?=\s|$))"
 )
 # A two-part number needs a release cue to distinguish it from a decimal.
 _RELEASE_ID = re.compile(

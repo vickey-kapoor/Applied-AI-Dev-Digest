@@ -93,8 +93,28 @@ def _suffix(text: str, pos: int) -> tuple[str, str, int]:
     return "", "", pos
 
 
-def _specs(text: str):
+_SYMBOL = re.compile(r"[ \t]*([a-zA-Z\u00b5\u03bc]{1,16})\b")
+_ENGINEERING = re.compile(r"\b(?:latency|memory|throughput|bandwidth|capacity)\s*[:=]?\s*$", re.I)
+
+
+def _unknown_unit(text: str, number: re.Match) -> bool:
+    """Recognize compact engineering symbols without treating every noun as a unit."""
+    if not any(c.isdigit() for c in number["number"]) or not (symbol := _SYMBOL.match(text, number.end())):
+        return False
+    name = symbol[1]
+    if re.fullmatch(r"[a-z]{1,8}(?:bps|hz|flops|bytes|bits)", name, re.I):
+        return True
+    # Uppercase modifiers in prose ("3 API calls") need more evidence.
+    if name.isupper() and len(name) >= 2 and not re.match(r"\s+[a-zA-Z]", text[symbol.end():]):
+        return True
+    prefix = text[max(0, number.start() - 40):number.start()]
+    return bool(_ENGINEERING.search(prefix) and len(name) <= 5
+                and name.lower() not in {"is", "was", "in", "on", "at", "for", "to", "with", "per"})
+
+
+def _specs(original: str):
     """Yield complete spans, including optional rates and price denominators."""
+    text = original.lower()
     pos = 0
     while number := _NUMBER.search(text, pos):
         pos = number.end()
@@ -116,6 +136,8 @@ def _specs(text: str):
                     continue
                 denominator = divisor, basis
         if not unit:
+            if _unknown_unit(original, number):
+                yield number.start(), pos, None
             continue
         value = _value(number["number"], scale)
         pos = end
@@ -133,10 +155,11 @@ def quantities(clause: str):
     """Each qualifier belongs to at most one span. Reject uncertain bindings."""
     # Preserve the bit/byte distinction before case folding unit symbols.
     text = re.sub(r"(?<![a-zA-Z])([kKMGTPE]i?)b\b", r"\1bit", clause)
-    text = text.lower().replace("\u00a0", " ").replace("\u202f", " ")
+    text = text.replace("\uff0d", "-").replace("\ufe63", "-").replace("\u00a0", " ").replace("\u202f", " ")
     text = re.sub(r"([+−-])\s*\$\s*(?=\d)", r"$\1", text)
     text = re.sub(r"([+−-])\s*(?=\d)", lambda m: "+" if m[1] == "+" else "-", text)
     spans = list(_specs(text))
+    text = text.lower()
     left = 0
     for index, (start, end, spec) in enumerate(spans):
         right = len(text)

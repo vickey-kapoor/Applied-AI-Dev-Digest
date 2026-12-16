@@ -379,6 +379,12 @@ def _inline_command(prefix: str, tail: str) -> tuple[str, ...] | None:
             # "from <source URL>" is a citation. Ordinary English words
             # (e.g. "test", "in", "a") can be positional arguments.
             rest = tail[lexer.instream.tell():].strip()
+            # Require a complete purpose clause. Quoted tokens, filenames
+            # and trailing arguments remain part of the command.
+            if raw == "to" and re.fullmatch(
+                r"(?:start|run|launch|stop) the (?:server|service|application)\.", rest
+            ):
+                break
             if raw.lower() == "from" and re.fullmatch(r"https?://\S+", rest):
                 break
             if raw.lower() == "and" and re.fullmatch(r"(?:see|review)\s+https?://\S+", rest, re.I):

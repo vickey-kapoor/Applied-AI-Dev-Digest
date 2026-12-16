@@ -1,0 +1,58 @@
+"""Validate generated artifacts before approving the real summary."""
+import json
+from unittest.mock import Mock, patch
+
+import pytest
+
+from src import news_summarizer as summary
+from src.grounding import verify_summary_grounding
+
+
+@pytest.mark.parametrize("source,claim,expected", [
+    ("64 GB memory", "999 GiB memory", False),
+    ("64 GiB memory", "64 Gib memory", False),
+    ("Latency 64 ms", "Latency 123 xyz", False),
+    ("Latency 1 ms", "Latency 1 us", False),
+    ("API release", "3 examples illustrate the API.", True),
+    ("GPT-4o release", "GPT-4o release", True),
+    ("Runtime v1.2.3", "Runtime v1.2.3", True),
+    ("64 GB memory", "64 GiB memory", False),
+    ("64 GiB memory", "64 GiB memory", True),
+    ("2 MiB", "2 KiB", False), ("2 TiB", "2 TiB", True),
+    ("Latency 10 ms", "Latency 900 \u00b5s", False),
+    ("Latency 10 ms", "Latency 900 \u03bcs", False),
+    ("Latency 900 \u00b5s", "Latency 900 us", True),
+    ("Latency 900 \u00b5s", "Latency 900 \u03bcs", True),
+    ("1M tokens", "\u22121M tokens", False),
+    ("1M tokens", "\uff0d1M tokens", False),
+    ("1M tokens", "\u2212 1M tokens", False),
+    ("10 ms", "900 XYZ", False), ("64 GB", "3 zbps", False),
+    ("Runtime v1.2.3", "Runtime v1.2.3 on 2026-12-15", True),
+    ("API documentation https://example.org/test", "See https://example.org/test", True),
+    ("python serve.py", "python serve.py with invented.yaml", False),
+    ("python serve.py", "python serve.py test settings.json", False),
+    ("python serve.py", "python serve.py for --verbose", False),
+    ("python serve.py", "Run python serve.py to start the server.", True),
+    ("python serve.py", "Run python serve.py. See the instructions.", True),
+    ("python serve.py with config.yaml", "python serve.py with config.yaml", True),
+    ("python serve.py", "Run python serve.py to start the server --debug.", False),
+    ("python serve.py", 'python serve.py "to" start the server.', False),
+    ("python serve.py", "python serve.py to start custom.yaml", False),
+    ("Latency 64 ms", "Latency 64 ms", True),
+    ("-1M tokens", "\uff0d1M tokens", True),
+    ("API release", "3 API calls", True),
+    ("Latency 64 ms", "Latency -123 xyz", False),
+    ("10 ms", "10 ms", True), ("64 GB", "64 GB", True),
+])
+def test_grounding_followup(sample_paper, source, claim, expected):
+    item = {**sample_paper, "article_text": sample_paper["summary"] + " Documented API. " + source}
+    body = dict.fromkeys(summary.SUMMARY_FIELDS, "Documented API")
+    body.update(capabilities=claim, release_type="api")
+    verified = verify_summary_grounding(body, item)[0]
+    with patch.object(summary, "OpenAI"), patch.object(summary, "call_json") as call:
+        choice = Mock(finish_reason="stop")
+        call.return_value.choices = [choice]
+        choice.message.content = json.dumps(body)
+        result = summary.summarize_release(item, "fake")
+        call.assert_called_once()
+    assert (verified, result["grounding_passed"]) == (expected, expected)

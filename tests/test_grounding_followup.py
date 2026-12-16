@@ -57,6 +57,19 @@ from src.grounding import verify_summary_grounding
     ("python serve.py", 'Use "python serve.py to start the server."', False),
     ('Use "python serve.py to start the server."', '"python serve.py to start the server."', True),
     ('Use "python serve.py" to start the server.', "python serve.py", True),
+    ("Capacity: 3 nodes.", "Capacity: 3 nodes.", True),
+    ("Capacity: 3 racks.", "Capacity: 3 racks.", True),
+    ("Memory: 3 pages.", "Memory: 3 pages.", True),
+    ("Throughput: 3 tasks.", "Throughput: 3 tasks.", True),
+    ("Capacity: 1 node.", "Capacity: 1 node.", True),
+    ("Capacity: 4 jobs.", "Capacity: 4 jobs.", True),
+    ("Throughput: 3 tasks per second.", "Throughput: 3 tasks per second.", True),
+    ("Capacity: 3 nodes.", "Capacity: 4 nodes.", False),
+    ("Capacity: 3 nodes.", "Capacity: 3 racks.", False),
+    ("Throughput: 3 tasks.", "Throughput: 3 tasks per second.", False),
+    ("Memory: 3 pages.", "Throughput: 3 pages.", False),
+    ("Capacity: 3 nodes.", "Capacity: 3 xyz.", False),
+    ("Throughput: 3 tasks.", "Throughput: 3 zbps.", False),
 ])
 def test_grounding_followup(sample_paper, source, claim, expected):
     item = {**sample_paper, "article_text": sample_paper["summary"] + " Documented API. " + source}

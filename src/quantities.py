@@ -102,7 +102,13 @@ _ENGINEERING = re.compile(r"\b(latency|memory|throughput|bandwidth|capacity)\s*[
 
 def _unrecognized_suffix(text: str, number: re.Match) -> tuple[str, int] | None:
     """Return a literal count, an ambiguous symbol (empty unit), or no claim."""
-    if not any(c.isdigit() for c in number["number"]) or not (symbol := _SYMBOL.match(text, number.end())):
+    symbol = _SYMBOL.match(text, number.end())
+    if not symbol:
+        return None
+    prefix = text[max(0, number.start() - 40):number.start()]
+    metric = _ENGINEERING.search(prefix)
+    # Number words outside metric counts also introduce ordinary prose.
+    if not metric and not any(c.isdigit() for c in number["number"]):
         return None
     name = symbol[1]
     if re.fullmatch(r"[a-z]{1,8}(?:bps|hz|flops|bytes|bits)", name, re.I):
@@ -115,17 +121,18 @@ def _unrecognized_suffix(text: str, number: re.Match) -> tuple[str, int] | None:
         # modifying a noun ("Capacity: 3 API endpoints") as a unit.
         if re.match(r"(?:\s+|-)(?!per\b)[a-zA-Z]", text[symbol.end():], re.I):
             return None
-        return "", symbol.end()
-    prefix = text[max(0, number.start() - 40):number.start()]
-    metric = _ENGINEERING.search(prefix)
+        if not metric or len(name) > 5:
+            return "", symbol.end()
     if not metric or len(name) > 5 or name.lower() in {
         "is", "was", "in", "on", "at", "for", "to", "with", "per"
     }:
         return None
-    # A short lowercase word can be a count noun ("3 nodes"). Require
-    # the same metric and literal noun in evidence, without guessing units.
-    if symbol.start(1) > number.end() and re.fullmatch(r"[a-z]+", name):
-        return f"literal:{metric[1].lower()}:{name}", symbol.end()
+    # Match separated nouns including title case and plural acronyms.
+    # Keep opaque uppercase symbols case-sensitive. Known units were
+    # already parsed by _suffix, and _value normalizes numbers on both sides.
+    if symbol.start(1) > number.end() and name.isascii():
+        noun = name.lower() if name.istitle() else name
+        return f"literal:{metric[1].lower()}:{noun}", symbol.end()
     return "", symbol.end()
 
 

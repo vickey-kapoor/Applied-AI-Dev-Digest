@@ -104,9 +104,13 @@ def _unknown_unit(text: str, number: re.Match) -> bool:
     name = symbol[1]
     if re.fullmatch(r"[a-z]{1,8}(?:bps|hz|flops|bytes|bits)", name, re.I):
         return True
-    # Uppercase modifiers in prose ("3 API calls") need more evidence.
-    if name.isupper() and len(name) >= 2 and not re.match(r"\s+[a-zA-Z]", text[symbol.end():]):
-        return True
+    # A timezone following an ISO date does not qualify its day as a measurement.
+    if re.search(r"\b\d{4}-\d{2}-\d{2}$", text[max(0, number.end() - 11):number.end()]):
+        return False
+    if name.isupper() and len(name) >= 2:
+        # Decide here so the metric fallback cannot reinterpret an acronym
+        # modifying a noun ("Capacity: 3 API endpoints") as a unit.
+        return not re.match(r"(?:\s+|-)(?!per\b)[a-zA-Z]", text[symbol.end():], re.I)
     prefix = text[max(0, number.start() - 40):number.start()]
     return bool(_ENGINEERING.search(prefix) and len(name) <= 5
                 and name.lower() not in {"is", "was", "in", "on", "at", "for", "to", "with", "per"})

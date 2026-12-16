@@ -54,6 +54,10 @@ _SCRIPT_EXEC_RE = re.compile(
     re.IGNORECASE,
 )
 _BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]+)`")
+_QUOTED_COMMAND = {
+    '"': re.compile(r'((?:\\[^\r\n]|[^"\\\r\n])*)"'),
+    "'": re.compile(r"((?:\\[^\r\n]|[^'\\\r\n])*)'"),
+}
 _SHELL_CHAIN_RE = re.compile(r"(?:&&|\|\||;|\|)")
 _SUSPICIOUS_BACKTICK_CLI_RE = re.compile(
     r"(?:\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?|pytest|uvicorn|node|npx|ollama|vllm|sglang)\b|"
@@ -89,7 +93,7 @@ _MODEL_ID = re.compile(
 _EXACT_PIN = re.compile(
     r"(?<![\w.-])(?P<package>vllm|sglang|pytorch|ray)[ \t]*==[ \t]*"
     r"(?P<release>v?\d+(?:\.\d+)+(?:-(?:rc|alpha|beta|dev)\d+)?)"
-    r"(?=$|[\s,;\"'\x60)\]]|\.(?=\s|$))"
+    r"(?=$|[\s,;\"'`)\]]|\.(?=\s|$))"
 )
 # A two-part number needs a release cue to distinguish it from a decimal.
 _RELEASE_ID = re.compile(
@@ -414,10 +418,14 @@ def _extract_commands(text: str) -> list[tuple[str, ...] | None]:
     for pattern in (_SCRIPT_EXEC_RE, _COMMAND_START_RE):
         for match in pattern.finditer(text):
             prefix = match.group(0).strip()
-            tail = re.split(r"[\r\n`]", text[match.end():], maxsplit=1)[0]
             before = text[match.start() - 1] if match.start() else ""
-            if before in ('"', "'"):
-                tail = tail.split(before, 1)[0]
+            if before in _QUOTED_COMMAND:
+                # The script regex may already have consumed the closing
+                # quote. Read from the start and preserve all literal tokens.
+                quoted = _QUOTED_COMMAND[before].match(text, match.start())
+                commands.append(_tokenize_command_conservative(quoted[1]) if quoted else None)
+                continue
+            tail = re.split(r"[\r\n`]", text[match.end():], maxsplit=1)[0]
             commands.append(_inline_command(prefix, tail))
     return list(dict.fromkeys(commands))
 

@@ -311,5 +311,18 @@
     "observation": "Quoted positional arguments were dropped as purpose prose, allowing a shortened command.",
     "invariant": "Tokenize explicitly quoted spans in full and reject unclosed spans.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-metric-counts",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-metric-modifiers",
+    "review": 4940770519,
+    "failed": "dbf7f13782d61b1f0697d7dca5ce54767370bb21",
+    "corrected": "5d9f9ebf987ca23452be8c84e87d3f927e408079",
+    "observation": "The metric fallback rejected verbatim counts of nodes, racks, pages and tasks as ambiguous units.",
+    "invariant": "Check short lowercase count nouns against the same source metric, value, literal noun and rate. Reject unsupported changes.",
+    "test": "test_grounding_followup"
   }
 ]

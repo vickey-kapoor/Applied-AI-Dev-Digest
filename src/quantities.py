@@ -87,7 +87,7 @@ def _suffix(text: str, pos: int) -> tuple[str, str, int]:
     if percent := _PERCENT.match(text, pos):
         return "", "percent", percent.end()
     match = _SUFFIX.match(text, pos) or _BARE_UNIT.match(text, pos)
-    if match:
+    if match and match.lastgroup is not None:
         unit, end = _with_rate(text, match.lastgroup, match.end())
         return match.groupdict().get("scale") or "", unit, end
     magnitude = _MAGNITUDE.match(text, pos)

@@ -324,5 +324,31 @@
     "observation": "The metric fallback rejected verbatim counts of nodes, racks, pages and tasks as ambiguous units.",
     "invariant": "Check short lowercase count nouns against the same source metric, value, literal noun and rate. Reject unsupported changes.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-count-case",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-metric-counts",
+    "review": 4940862285,
+    "failed": "32075a5af8988f3ccf7e7afba377b8607f4ed9b6",
+    "corrected": "65421ea475fe18dc59d48869076df064a2409aa2",
+    "observation": "The literal count parser discarded supported Nodes and CPUs because they contained uppercase letters.",
+    "invariant": "Match title-case nouns and plural acronyms against source evidence while preserving the metric, count and rate.",
+    "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-count-words",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-metric-counts",
+    "review": 4940862290,
+    "failed": "32075a5af8988f3ccf7e7afba377b8607f4ed9b6",
+    "corrected": "65421ea475fe18dc59d48869076df064a2409aa2",
+    "observation": "Spelled-out metric counts disappeared from evidence and from generated claims.",
+    "invariant": "Normalize supported number words and digits on both sides and reject changed counts, nouns, metrics and rates.",
+    "test": "test_grounding_followup"
   }
 ]

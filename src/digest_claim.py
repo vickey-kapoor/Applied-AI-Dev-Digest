@@ -18,7 +18,7 @@ runners, manual workflow dispatches, and direct production executions:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import logging
@@ -26,6 +26,7 @@ import os
 import sys
 import uuid
 
+from src.json_exporter import _entry_local_date, load_json
 from src.kv_client import (
     kv_compare_and_delete,
     kv_compare_and_set,
@@ -34,7 +35,7 @@ from src.kv_client import (
     kv_set_if_absent,
 )
 from src.logger import get_logger
-from src.schedule_guard import now_local
+from src.schedule_guard import DIGEST_TIMEZONE, now_local
 
 logger = get_logger(__name__)
 
@@ -98,6 +99,40 @@ def _owner_matches(claim_obj: dict, owner: str) -> bool:
     return stored_owner == owner
 
 
+def _completed_previous_legacy_claim(claim: dict, day: str) -> bool:
+    """Recognize the old timestamp-only lock with a confirmed same-day receipt."""
+    if claim.keys() != {"at"} or not isinstance(claim["at"], str):
+        return False
+    try:
+        began = datetime.fromisoformat(claim["at"])
+        if (
+            began.utcoffset() is None
+            or began.astimezone(DIGEST_TIMEZONE).date().isoformat() != day
+        ):
+            return False
+        matching = [
+            entry
+            for entry in load_json("digests.json").get("digests", [])
+            if _entry_local_date(entry) == day
+        ]
+        if len(matching) != 1:
+            return False
+        receipt = matching[0]
+        sent = datetime.fromisoformat(receipt["run_at"])
+        run_id = receipt.get("workflow_run_id")
+        return (
+            receipt.get("telegram_sent") is True
+            and receipt.get("delivery_status") in (None, "delivered")
+            and isinstance(run_id, str)
+            and run_id.isdecimal()
+            and sent.utcoffset() is not None
+            and sent.astimezone(DIGEST_TIMEZONE).date().isoformat() == day
+            and began.astimezone(timezone.utc) <= sent.astimezone(timezone.utc)
+        )
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 def _previous_attempt_blocks(day: str) -> bool:
     # A sender may still be waiting for Telegram across midnight. Check the
     # original lock even if its terminal write or Git export never happened.
@@ -107,6 +142,10 @@ def _previous_attempt_blocks(day: str) -> bool:
         return False
     prior = _parse_claim_raw(raw)
     if not prior or prior.get("status") not in KNOWN_STATUSES:
+        # Older runs left a 48-hour timestamp-only claim after delivery.
+        # Only yesterday's confirmed normal delivery can be recognized.
+        if prior and _completed_previous_legacy_claim(prior, previous):
+            return False
         raise ClaimAcquisitionError("Unreadable previous delivery claim")
     return prior["status"] == STATUS_SENDING or prior.get("crossed_midnight") is True
 

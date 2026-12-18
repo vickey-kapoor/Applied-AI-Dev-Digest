@@ -52,6 +52,10 @@ def _history(
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("Shadow history hash mismatch")
+    return parse_history(raw, day)
+
+
+def parse_history(raw: bytes, day: date) -> tuple[Delivery, frozenset[str]]:
     record = json.loads(raw, object_pairs_hook=unique_fields)
     if (
         not isinstance(record, dict)

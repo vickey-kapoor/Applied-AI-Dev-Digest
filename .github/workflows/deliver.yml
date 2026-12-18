@@ -1,0 +1,64 @@
+name: Phase 4 shadow deliver
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 12 * * *'
+    - cron: '30 13 * * *'
+    - cron: '45 12 * * *'
+    - cron: '45 13 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deliver:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: digest-shadow-readonly
+    concurrency:
+      group: phase4-deliver
+      cancel-in-progress: false
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Read the original GitHub run timestamp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq '.created_at' > shadow-created-at.txt
+
+      - name: Run isolated deliver
+        env:
+          DELIVERY_DRY_RUN: 'true'
+          SHADOW_SCHEDULE: ${{ github.event.schedule }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          SHADOW_KV_REST_READ_ONLY_TOKEN: ${{ secrets.SHADOW_KV_REST_READ_ONLY_TOKEN }}
+          PHASE4_SHADOW_ENABLED: ${{ vars.PHASE4_SHADOW_ENABLED }}
+          PHASE4_START_DATE: ${{ vars.PHASE4_START_DATE }}
+          PHASE4_HISTORY: ${{ vars.PHASE4_HISTORY }}
+          PHASE4_HISTORY_SHA256: ${{ vars.PHASE4_HISTORY_SHA256 }}
+        run: python -m src.phase4 deliver "$(cat shadow-created-at.txt)" > phase4-deliver.json
+
+      - name: Preserve redacted observation
+        if: ${{ !cancelled() && hashFiles('phase4-deliver.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phase4-deliver-${{ github.run_attempt }}
+          path: phase4-deliver.json
+          if-no-files-found: error

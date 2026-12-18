@@ -1,0 +1,62 @@
+name: Phase 4 shadow collect
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 1,5,9,13,17,21 * * *'
+    - cron: '0 2,6,10,14,18,22 * * *'
+    - cron: '30 9 * * *'
+    - cron: '30 10 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  collect:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: digest-shadow
+    concurrency:
+      group: phase4-collect
+      cancel-in-progress: false
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Read the original GitHub run timestamp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq '.created_at' > shadow-created-at.txt
+
+      - name: Run isolated collect
+        env:
+          DELIVERY_DRY_RUN: 'true'
+          SHADOW_SCHEDULE: ${{ github.event.schedule }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+          PHASE4_SHADOW_ENABLED: ${{ vars.PHASE4_SHADOW_ENABLED }}
+          PHASE4_START_DATE: ${{ vars.PHASE4_START_DATE }}
+        run: python -m src.phase4 collect "$(cat shadow-created-at.txt)" > phase4-collect.json
+
+      - name: Preserve redacted observation
+        if: ${{ !cancelled() && hashFiles('phase4-collect.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phase4-collect-${{ github.run_attempt }}
+          path: phase4-collect.json
+          if-no-files-found: error

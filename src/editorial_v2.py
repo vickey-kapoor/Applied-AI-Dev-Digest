@@ -8,7 +8,7 @@ from openai import OpenAI
 
 from src.brief_model import draft_candidate
 from src.editorial_model import assess_editorial_pool
-from src.editorial_scope import VERSION
+from src.editorial_scope import VERSION, VERIFIER_VERSION
 from src.preparation_stage import PreparationStageResult, run_preparation
 
 
@@ -30,7 +30,7 @@ def run_editorial_preparation(
         collection_slots=collection_slots,
         expected_sources=expected_sources,
         policy_version=VERSION,
-        verifier_version="v2_scope_artifacts_v1",
+        verifier_version=VERIFIER_VERSION,
         lease_for=lease_for,
         clock=clock,
         read_delivered_identities=read_delivered_identities,

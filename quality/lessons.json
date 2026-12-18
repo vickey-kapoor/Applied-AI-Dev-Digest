@@ -413,5 +413,38 @@
     "observation": "A page count consumed the memory qualifier from the total byte measurement.",
     "invariant": "Bind the literal count independently of the total measurement and verify both.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "126-empty-ledger",
+    "pr": 126,
+    "area": "archive",
+    "requirement": "3C",
+    "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
+    "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",
+    "observation": "A reset ledger returned empty exclusions and accepted new days.",
+    "invariant": "Reject empty persisted history on reads and writes. Validate unstored bundles separately.",
+    "test": "test_reset_ledger_blocks_selection_and_writes"
+  },
+  {
+    "id": "126-audit-lag",
+    "pr": 126,
+    "area": "archive",
+    "requirement": "3C",
+    "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
+    "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",
+    "observation": "Confirmed and reconciled deliveries were eligible while ledger updates lagged.",
+    "invariant": "Block selection until the delivered day and canonical ID agree with audit evidence.",
+    "test": "test_confirmed_audit_requires_consistent_sent_history"
+  },
+  {
+    "id": "126-winner",
+    "pr": 126,
+    "area": "archive",
+    "requirement": "3C",
+    "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
+    "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",
+    "observation": "Missing or unrelated candidates could be committed alongside a delivered brief.",
+    "invariant": "Require the winning evidence revision in candidate metadata before enqueue and publication.",
+    "test": "test_winning_revision_must_be_archived"
   }
 ]

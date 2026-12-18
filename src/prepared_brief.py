@@ -80,11 +80,7 @@ def prepare_brief(
             "Prepared brief contains artifacts unsupported by its primary source"
         )
 
-    payload = "\n\n".join(
-        f"*{label}*\n{_escape_markdown(brief[field])}" for field, label in _SECTIONS
-    )
-    if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
-        raise ValueError("Prepared brief exceeds Telegram's single-message limit")
+    payload = render_brief(brief)
     return PreparedBrief(
         payload=payload,
         payload_sha256=hashlib.sha256(payload.encode("utf-8")).hexdigest(),
@@ -99,3 +95,13 @@ def payload_cites_primary_source(payload: str, primary_source: str) -> bool:
     return payload.count(footer_header) == 1 and payload.endswith(
         footer_header + _escape_markdown(primary_source)
     )
+
+
+def render_brief(brief: dict[str, str]) -> str:
+    """Serialize validated sections identically for transport and audit."""
+    payload = "\n\n".join(
+        f"*{label}*\n{_escape_markdown(brief[field])}" for field, label in _SECTIONS
+    )
+    if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
+        raise ValueError("Prepared brief exceeds Telegram's single-message limit")
+    return payload

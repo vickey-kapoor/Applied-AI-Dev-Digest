@@ -361,5 +361,31 @@
     "observation": "Spelled-out metric counts disappeared from evidence and from generated claims.",
     "invariant": "Normalize supported number words and digits on both sides and reject changed counts, nouns, metrics and rates.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-links",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-count-words",
+    "review": 4982092892,
+    "failed": "fbf8cbb2924f2162475c3b926972cbc8f19c1411",
+    "corrected": "309489b7f57843c3323507357a5e6bef1203c1fa",
+    "observation": "A capacity expressed with of lost its count during verification.",
+    "invariant": "Compare counts across ordinary metric linking words while retaining the metric, noun and rate.",
+    "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-interface",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "85-version",
+    "review": 4982092899,
+    "failed": "fbf8cbb2924f2162475c3b926972cbc8f19c1411",
+    "corrected": "309489b7f57843c3323507357a5e6bef1203c1fa",
+    "observation": "An API label after GPT-5.5 was treated as an unknown unit.",
+    "invariant": "Treat interface labels immediately after recognized versions as prose while retaining version and unit checks.",
+    "test": "test_grounding_followup"
   }
 ]

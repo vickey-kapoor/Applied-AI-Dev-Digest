@@ -417,7 +417,7 @@
   {
     "id": "126-empty-ledger",
     "pr": 126,
-    "area": "archive",
+    "area": "delivery",
     "requirement": "3C",
     "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
     "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",
@@ -428,7 +428,7 @@
   {
     "id": "126-audit-lag",
     "pr": 126,
-    "area": "archive",
+    "area": "delivery",
     "requirement": "3C",
     "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
     "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",
@@ -439,7 +439,7 @@
   {
     "id": "126-winner",
     "pr": 126,
-    "area": "archive",
+    "area": "delivery",
     "requirement": "3C",
     "failed": "989f85e053fec86116b0fa7f23269860f0a4a85c",
     "corrected": "7e7ab28fb61cb1ff622469a20be17734bc9addbe",

@@ -97,7 +97,10 @@ def _suffix(text: str, pos: int) -> tuple[str, str, int]:
 
 
 _SYMBOL = re.compile(r"[ \t]*([a-zA-Z\u00b5\u03bc]{1,16})\b")
-_ENGINEERING = re.compile(r"\b(latency|memory|throughput|bandwidth|capacity)\s*[:=]?\s*$", re.I)
+_ENGINEERING = re.compile(
+    r"\b(latency|memory|throughput|bandwidth|capacity)\b"
+    r"(?:\s+(?:of|is|was|equals|reaches|reached))?\s*[:=]?\s*$", re.I,
+)
 
 
 def _unrecognized_suffix(text: str, number: re.Match) -> tuple[str, int] | None:

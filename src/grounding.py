@@ -102,6 +102,19 @@ _RELEASE_ID = re.compile(
 )
 
 
+_INTERFACE_LABEL = re.compile(r"[ \t]+(?:API|SDK|CLI|UI)s?\b")
+
+
+def _quantity_clauses(text: str) -> list[str]:
+    """Keep interface labels after recognized versions out of unit detection."""
+    text = _URL_RE.sub(" ", text)
+    ends = {m.end() for pattern in (_MODEL_ID, _RELEASE_ID) for m in pattern.finditer(text)}
+    # Normalize only the adjacent interface label in the quantity pass.
+    # Keep clause boundaries, real units and the independent version check intact.
+    text = _INTERFACE_LABEL.sub(lambda m: m[0].lower() if m.start() in ends else m[0], text)
+    return _split_sentences(text)
+
+
 def _version_claims(text: str):
     text = text.lower().translate(str.maketrans("‐‑–−", "----"))
     # Strip only a terminal prose modifier. Preserve the full release suffix
@@ -632,8 +645,8 @@ def verify_summary_grounding(
 
     # 3. Verify quantitative claims, technical specs, prose percents, and version numbers
     violations.extend(unsupported_quantities(
-        _split_sentences(_URL_RE.sub(" ", combined_generated)),
-        _split_sentences(_URL_RE.sub(" ", evidence_text)),
+        _quantity_clauses(combined_generated),
+        _quantity_clauses(evidence_text),
     ))
     evidence_claims = set(_extract_quantitative_claims(evidence_text))
     for kind, norm_claim in _extract_quantitative_claims(combined_generated):

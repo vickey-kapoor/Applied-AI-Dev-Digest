@@ -88,6 +88,17 @@ from src.grounding import verify_summary_grounding
     ("Capacity: 3 CPUs.", "Capacity: three zbps.", False),
     ("Capacity: 3 CPUs.", "Capacity: 3CPUs.", False),
     ("API examples", "Three API examples", True),
+    ("Capacity of three nodes.", "Capacity: 3 nodes.", True),
+    ("Capacity is 3 nodes.", "Capacity of three nodes.", True),
+    ("Capacity: 3 nodes.", "Capacity of four nodes.", False),
+    ("Capacity of three nodes.", "Capacity of three racks.", False),
+    ("Throughput of 3 tasks/s.", "Throughput: three tasks per second.", True),
+    ("OpenAI released GPT-5.5 API.", "OpenAI released GPT-5.5 API.", True),
+    ("GPT-5.5", "GPT-5.5 SDK", True),
+    ("PyTorch version 2.5 SDK", "PyTorch 2.5 SDK", True),
+    ("GPT-5.5 API", "GPT-5.6 API", False),
+    ("GPT-5.5 API", "GPT-5.5 API with 900 XYZ", False),
+    ("GPT-5.5 API", "GPT-5.5 GB", False),
 ])
 def test_grounding_followup(sample_paper, source, claim, expected):
     item = {**sample_paper, "article_text": sample_paper["summary"] + " Documented API. " + source}

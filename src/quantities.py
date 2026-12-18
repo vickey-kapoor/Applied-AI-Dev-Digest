@@ -29,7 +29,14 @@ _UNIT = "|".join(f"(?P<{name}>{pattern})" for name, pattern in _UNITS.items())
 # Consume the entire numeral before validation. A malformed group must never
 # become evidence via a valid-looking suffix (e.g. 1,00,000 or 1e6).
 _WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
-_WORD = "|".join(_WORDS + "thirty forty fifty sixty seventy eighty ninety hundred".split())
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORD = "|".join(_WORDS + _TENS[1:] + ["hundred"])
+_COUNT_WORDS = {word: i for i, word in enumerate(_WORDS)}
+for tens, word in enumerate(_TENS, start=2):
+    for ones in range(10):
+        phrase = word if not ones else f"{word} {_WORDS[ones]}"
+        _COUNT_WORDS[phrase] = tens * 10 + ones
+
 _NUMBER = re.compile(
     r"(?<![\w.])(?P<money>\$\s*)?(?P<number>[+-]?(?:\d+(?:[.,_]\d+)*|\.\d+)"
     rf"(?:e[+-]?\d+)?|a(?=\s+(?:thousand|million|billion|trillion)\b)|(?:{_WORD})\b(?:[ -]+(?:{_WORD})\b)*)", re.I)
@@ -68,24 +75,27 @@ def _value(raw: str, scale: str) -> Decimal | None:
     return Decimal((sign, digits, exp + _POWERS[scale]))
 
 
+def _with_rate(text: str, unit: str, end: int) -> tuple[str, int]:
+    rate = _RATE.match(text, end)
+    if rate:
+        basis = rate[1]
+        if basis.startswith("s"):
+            basis = "s"
+        elif basis.startswith("min"):
+            basis = "min"
+        else:
+            basis = basis.rstrip("s")
+        unit += "/" + basis
+        end = rate.end()
+    return unit, end
+
+
 def _suffix(text: str, pos: int) -> tuple[str, str, int]:
     if percent := _PERCENT.match(text, pos):
         return "", "percent", percent.end()
     match = _SUFFIX.match(text, pos) or _BARE_UNIT.match(text, pos)
-    if match:
-        unit = match.lastgroup
-        end = match.end()
-        rate = _RATE.match(text, end)
-        if rate:
-            basis = rate[1]
-            if basis.startswith("s"):
-                basis = "s"
-            elif basis.startswith("min"):
-                basis = "min"
-            else:
-                basis = basis.rstrip("s")
-            unit += "/" + basis
-            end = rate.end()
+    if match and match.lastgroup is not None:
+        unit, end = _with_rate(text, match.lastgroup, match.end())
         return match.groupdict().get("scale") or "", unit, end
     magnitude = _MAGNITUDE.match(text, pos)
     if magnitude:
@@ -93,8 +103,66 @@ def _suffix(text: str, pos: int) -> tuple[str, str, int]:
     return "", "", pos
 
 
-def _specs(text: str):
+_SYMBOL = re.compile(r"[ \t]*([a-zA-Z\u00b5\u03bc]{1,16})\b")
+_ENGINEERING = re.compile(
+    r"\b(latency|memory|throughput|bandwidth|capacity)\b"
+    r"(?:\s+(?:of|is|was|equals|reaches|reached))?\s*[:=]?\s*$", re.I,
+)
+
+
+def _unrecognized_suffix(text: str, number: re.Match) -> tuple[str, int] | None:
+    """Return a literal count, an ambiguous symbol (empty unit), or no claim."""
+    symbol = _SYMBOL.match(text, number.end())
+    if not symbol:
+        return None
+    prefix = text[max(0, number.start() - 40):number.start()]
+    metric = _ENGINEERING.search(prefix)
+    # Number words outside metric counts also introduce ordinary prose.
+    if not metric and not any(c.isdigit() for c in number["number"]):
+        return None
+    name = symbol[1]
+    if re.fullmatch(r"[a-z]{1,8}(?:bps|hz|flops|bytes|bits)", name, re.I):
+        return "", symbol.end()
+    # A timezone following an ISO date does not qualify its day as a measurement.
+    if re.search(r"\b\d{4}-\d{2}-\d{2}$", text[max(0, number.end() - 11):number.end()]):
+        return None
+    if name.isupper() and len(name) >= 2:
+        # Decide here so the metric fallback cannot reinterpret an acronym
+        # modifying a noun ("Capacity: 3 API endpoints") as a unit.
+        if re.match(r"(?:\s+|-)(?!per\b)[a-zA-Z]", text[symbol.end():], re.I):
+            return None
+        if not metric or len(name) > 5:
+            return "", symbol.end()
+    if not metric or len(name) > 5 or name.lower() in {
+        "is", "was", "in", "on", "at", "for", "to", "with", "per"
+    }:
+        return None
+    # Match separated nouns including title case and plural acronyms.
+    # Keep opaque uppercase symbols case-sensitive. Known units were
+    # already parsed by _suffix, and _value normalizes numbers on both sides.
+    if symbol.start(1) > number.end() and name.isascii():
+        noun = name.lower() if name.istitle() else name
+        return f"literal:{metric[1].lower()}:{noun}", symbol.end()
+    return "", symbol.end()
+
+
+def _count_value(raw: str) -> Decimal | None:
+    """Parse only complete English count phrases through 999."""
+    phrase = " ".join(raw.replace("-", " ").split())
+    prefix, hundred, rest = phrase.partition(" hundred")
+    if not hundred:
+        return Decimal(_COUNT_WORDS[phrase]) if phrase in _COUNT_WORDS else None
+    if prefix not in _WORDS[1:10]:
+        return None
+    remainder = _COUNT_WORDS.get(rest.strip()) if rest else 0
+    if remainder is None or (rest and not remainder):
+        return None
+    return Decimal(_WORDS.index(prefix) * 100 + remainder)
+
+
+def _specs(original: str):
     """Yield complete spans, including optional rates and price denominators."""
+    text = original.lower()
     pos = 0
     while number := _NUMBER.search(text, pos):
         pos = number.end()
@@ -116,8 +184,19 @@ def _specs(text: str):
                     continue
                 denominator = divisor, basis
         if not unit:
-            continue
-        value = _value(number["number"], scale)
+            suffix = _unrecognized_suffix(original, number)
+            if suffix is None:
+                continue
+            unit, end = suffix
+            if not unit:
+                yield number.start(), end, None
+                continue
+            unit, end = _with_rate(text, unit, end)
+        raw = number["number"]
+        if unit.startswith("literal:") and raw[0].isalpha():
+            value = _count_value(raw)
+        else:
+            value = _value(raw, scale)
         pos = end
         if (_PER.match(text, end) or _MAGNITUDE.match(text, end)
                 or re.search(r"\d\s*(?:-|to)\s*$", text[:number.start()])):
@@ -133,10 +212,20 @@ def quantities(clause: str):
     """Each qualifier belongs to at most one span. Reject uncertain bindings."""
     # Preserve the bit/byte distinction before case folding unit symbols.
     text = re.sub(r"(?<![a-zA-Z])([kKMGTPE]i?)b\b", r"\1bit", clause)
-    text = text.lower().replace("\u00a0", " ").replace("\u202f", " ")
+    text = text.replace("\uff0d", "-").replace("\ufe63", "-").replace("\u00a0", " ").replace("\u202f", " ")
     text = re.sub(r"([+−-])\s*\$\s*(?=\d)", r"$\1", text)
     text = re.sub(r"([+−-])\s*(?=\d)", lambda m: "+" if m[1] == "+" else "-", text)
-    spans = list(_specs(text))
+    # Literal counts carry their metric in the unit key. Check them
+    # independently so they cannot consume the context of a total
+    # measurement, as in "Memory: 3 pages totaling 12 KB".
+    spans = []
+    for start, end, spec in _specs(text):
+        if spec is not None and spec[1].startswith("literal:"):
+            value, unit, denominator = spec
+            yield Quantity(value, unit, frozenset(), denominator)
+        else:
+            spans.append((start, end, spec))
+    text = text.lower()
     left = 0
     for index, (start, end, spec) in enumerate(spans):
         right = len(text)

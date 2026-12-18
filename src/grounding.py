@@ -54,6 +54,10 @@ _SCRIPT_EXEC_RE = re.compile(
     re.IGNORECASE,
 )
 _BACKTICK_CODE_RE = re.compile(r"`([^`\r\n]+)`")
+_QUOTED_COMMAND = {
+    '"': re.compile(r'((?:\\[^\r\n]|[^"\\\r\n])*)"'),
+    "'": re.compile(r"((?:\\[^\r\n]|[^'\\\r\n])*)'"),
+}
 _SHELL_CHAIN_RE = re.compile(r"(?:&&|\|\||;|\|)")
 _SUSPICIOUS_BACKTICK_CLI_RE = re.compile(
     r"(?:\b(?:pip3?|uv|npm|pnpm|yarn|cargo|brew|conda|apt(?:-get)?|docker|git|curl|wget|bash|sh|python3?|pytest|uvicorn|node|npx|ollama|vllm|sglang)\b|"
@@ -96,6 +100,19 @@ _RELEASE_ID = re.compile(
     r"\b(?:(?:version|release)[ \t]+v?|v|(?=\d+\.\d+\.\d+))"
     r"(?P<number>\d+(?:\.\d+)+(?:-[a-z0-9]+(?:[.-][a-z0-9]+)*)?)\b", re.I,
 )
+
+
+_INTERFACE_LABEL = re.compile(r"[ \t]+(?:API|SDK|CLI|UI)s?\b")
+
+
+def _quantity_clauses(text: str) -> list[str]:
+    """Keep interface labels after recognized versions out of unit detection."""
+    text = _URL_RE.sub(" ", text)
+    ends = {m.end() for pattern in (_MODEL_ID, _RELEASE_ID) for m in pattern.finditer(text)}
+    # Normalize only the adjacent interface label in the quantity pass.
+    # Keep clause boundaries, real units and the independent version check intact.
+    text = _INTERFACE_LABEL.sub(lambda m: m[0].lower() if m.start() in ends else m[0], text)
+    return _split_sentences(text)
 
 
 def _version_claims(text: str):
@@ -379,6 +396,12 @@ def _inline_command(prefix: str, tail: str) -> tuple[str, ...] | None:
             # "from <source URL>" is a citation. Ordinary English words
             # (e.g. "test", "in", "a") can be positional arguments.
             rest = tail[lexer.instream.tell():].strip()
+            # Require a complete purpose clause. Quoted tokens, filenames
+            # and trailing arguments remain part of the command.
+            if raw == "to" and re.fullmatch(
+                r"(?:start|run|launch|stop) the (?:server|service|application)\.", rest
+            ):
+                break
             if raw.lower() == "from" and re.fullmatch(r"https?://\S+", rest):
                 break
             if raw.lower() == "and" and re.fullmatch(r"(?:see|review)\s+https?://\S+", rest, re.I):
@@ -408,10 +431,14 @@ def _extract_commands(text: str) -> list[tuple[str, ...] | None]:
     for pattern in (_SCRIPT_EXEC_RE, _COMMAND_START_RE):
         for match in pattern.finditer(text):
             prefix = match.group(0).strip()
-            tail = re.split(r"[\r\n`]", text[match.end():], maxsplit=1)[0]
             before = text[match.start() - 1] if match.start() else ""
-            if before in ('"', "'"):
-                tail = tail.split(before, 1)[0]
+            if before in _QUOTED_COMMAND:
+                # The script regex may already have consumed the closing
+                # quote. Read from the start and preserve all literal tokens.
+                quoted = _QUOTED_COMMAND[before].match(text, match.start())
+                commands.append(_tokenize_command_conservative(quoted[1]) if quoted else None)
+                continue
+            tail = re.split(r"[\r\n`]", text[match.end():], maxsplit=1)[0]
             commands.append(_inline_command(prefix, tail))
     return list(dict.fromkeys(commands))
 
@@ -618,8 +645,8 @@ def verify_summary_grounding(
 
     # 3. Verify quantitative claims, technical specs, prose percents, and version numbers
     violations.extend(unsupported_quantities(
-        _split_sentences(_URL_RE.sub(" ", combined_generated)),
-        _split_sentences(_URL_RE.sub(" ", evidence_text)),
+        _quantity_clauses(combined_generated),
+        _quantity_clauses(evidence_text),
     ))
     evidence_claims = set(_extract_quantitative_claims(evidence_text))
     for kind, norm_claim in _extract_quantitative_claims(combined_generated):

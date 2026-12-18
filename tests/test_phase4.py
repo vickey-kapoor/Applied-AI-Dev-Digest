@@ -248,3 +248,65 @@ def test_guards(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["app", "collect", "secret"])
     assert api().main() == 1
     assert json.loads(capsys.readouterr().out) == {"status": "unavailable"}
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_observe_requires_replayable_pool(monkeypatch, quiet, damage):
+    run, db = setup_run(monkeypatch)
+    from src import collection_store, phase4_prepare
+
+    def adapters():
+        return {
+            "blog": lambda *_: source_collection.SourcePage(
+                tuple(
+                    source_collection.SourceItem(
+                        URL + str(i), collection_runner._now(), str(i)
+                    )
+                    for i in range(2)
+                ),
+                "cursor",
+            )
+        }
+
+    for module in (collect_digest, phase4_prepare):
+        monkeypatch.setattr(module, "curated_blog_adapters", adapters)
+    ids = run("collect")["revisions"]
+    inputs(START, ids, history=["0", "1"] if quiet else [])
+    result = run("process", "05:00")
+    assert result["status"] == ("skipped" if quiet else "eligible")
+    assert run("deliver", "07:30")["status"] == result["status"]
+    other = next(r for r in ids if r != result.get("revision"))
+    key = collection_store._revision_key(api().NS, other)
+    if damage == "missing":
+        del db[key]
+    else:
+        db[key] = "{}"
+    before = db.copy()
+    with pytest.raises(ValueError, match="Collection revision"):
+        run("deliver", "07:45")
+    assert db == before
+
+
+@pytest.mark.parametrize(
+    "moment", ["2026-03-08T10:00:00+00:00", "2026-11-01T09:00:00+00:00"]
+)
+def test_inactive_collection_after_offset_change(moment):
+    api()
+    from src.phase4_schedule import cron, resolve
+
+    created = datetime.fromisoformat(moment)
+    day = created.date()
+
+    def scheduled(slot, now):
+        return resolve("collect", slot, now, day, cron("collect", slot))
+
+    previous = created - timedelta(hours=4)
+    assert scheduled(previous, previous) == previous
+    with pytest.raises(ValueError, match="Stale"):
+        scheduled(previous, created)
+    try:
+        result = scheduled(created, created)
+    except ValueError as exc:
+        pytest.fail(f"Inactive cron reported an error: {exc}")
+    assert result is None

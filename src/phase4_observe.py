@@ -35,6 +35,14 @@ def observe(get, cutoff: datetime, history: frozenset[str]) -> dict:
         or audit["policy_version"] != VERSION
     ):
         raise ValueError("Wrong snapshot policy or cutoff")
+    # Every revision must remain replayable, including on a quiet day.
+    evidence = None
+    for revision in inputs["revisions"]:
+        item = collection_store._decode_revision(
+            get(collection_store._revision_key(NS, revision)), revision
+        )
+        if revision == record.get("evidence_revision"):
+            evidence = item
     selected = [k for k, v in audit["decisions"].items() if v == "selected"]
     if record["status"] == "skipped":
         if (
@@ -47,9 +55,8 @@ def observe(get, cutoff: datetime, history: frozenset[str]) -> dict:
             raise ValueError("Invalid quiet day")
         return {"status": "skipped", "snapshot_id": snapshot["id"]}
     key = record["evidence_revision"]
-    evidence = collection_store._decode_revision(
-        get(collection_store._revision_key(NS, key)), key
-    )
+    if evidence is None:
+        raise ValueError("Missing selected revision")
     result = _evaluate(
         day,
         VERIFIER_VERSION,

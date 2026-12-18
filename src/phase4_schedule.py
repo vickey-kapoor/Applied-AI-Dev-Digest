@@ -45,6 +45,14 @@ def resolve(
             raise ValueError("Early dispatch")
         return None
     slot = max(candidates)
+    # On an offset change the other seasonal cron can also describe midnight.
+    # Only original creation determines the occurrence. A stale rerun still fails.
+    if (
+        stage == "collect"
+        and schedule is not None
+        and created - slot >= timedelta(hours=2)
+    ):
+        return None
     end = (
         slot + timedelta(hours=2) if stage == "collect" else instant(day, CLOSE[stage])
     )

@@ -11,7 +11,7 @@ Collect real public-source evidence into isolated shadow Redis for five consecut
 | GitHub environment | Environment secrets | Used by |
 | --- | --- | --- |
 | `digest-shadow` | `SHADOW_KV_REST_API_URL`, `SHADOW_KV_REST_API_TOKEN` | Collection, preparation, recovery and the readiness probe |
-| `digest-shadow` | `SHADOW_REDIS_EXPECTED_IDENTITY` | Readiness probe only |
+| Both shadow environments | `SHADOW_REDIS_EXPECTED_IDENTITY` | Readiness probe and all Phase 4 stages |
 | `digest-shadow-readonly` | `SHADOW_KV_REST_API_URL`, `SHADOW_KV_REST_READ_ONLY_TOKEN` | Delivery observation, using read-only GET requests to the same shadow Redis |
 
 Keep `SHADOW_COLLECTION_ENABLED`, `SHADOW_PREPARATION_ENABLED`, `SHADOW_RECOVERY_ENABLED`, `SHADOW_DELIVERY_OBSERVATION_ENABLED`, and `SHADOW_REDIS_PROBE_ENABLED` unset or `false` during setup. Run **Offline digest rehearsal** on `main` and review its fixture JSON.

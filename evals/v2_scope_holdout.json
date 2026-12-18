@@ -1,0 +1,325 @@
+{
+  "dataset_name": "v2_scope_holdout",
+  "version": 2,
+  "expected_ranking": [
+    "rollback",
+    "allocator"
+  ],
+  "cases": [
+    {
+      "id": "browser",
+      "source": "The browser harness records focus changes before each action. Replay a dialog sequence and count misdirected keystrokes.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The browser harness records focus changes before each action",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "recall",
+      "source": "Shared agent memory now invalidates entries by document revision. Edit the source and count stale answers.",
+      "assessment": {
+        "domain": "context-memory",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Shared agent memory now invalidates entries by document revision",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "allocator",
+      "source": "A distributed scheduler partitions agent work by tenant and reserves idle capacity. Saturate one tenant and measure queue time for another.",
+      "assessment": {
+        "domain": "infrastructure",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A distributed scheduler partitions agent work by tenant and reserves idle capacity",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "grading",
+      "source": "A grading toolkit blinds the judge to response order and repeats reversed pairs. Measure preference flips.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A grading toolkit blinds the judge to response order and repeats reversed pairs",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "rollback",
+      "source": "The runtime verifies a checkpoint signature before restoring tools. Corrupt a checkpoint and check for a clean refusal.",
+      "assessment": {
+        "domain": "reliability",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The runtime verifies a checkpoint signature before restoring tools",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "batch",
+      "source": "The inference engine groups similar sequence lengths before batching. Compare padding overhead against arrival order.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The inference engine groups similar sequence lengths before batching",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "ablate",
+      "source": "A paper provides an executable ablation harness for retrieval pipelines. Disable reranking and compare citation recall.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A paper provides an executable ablation harness for retrieval pipelines",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "family",
+      "source": "Our expanded model family is here with premium names and new subscription bundles.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": "generic-model",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Our expanded model family is here with premium names and new subscription bundles.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "generic-model"
+    },
+    {
+      "id": "deal",
+      "source": "The acquisition combines two agent vendors and consolidates their sales teams.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": "market-business",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The acquisition combines two agent vendors and consolidates their sales teams.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "market-business"
+    },
+    {
+      "id": "party",
+      "source": "A personal assistant app creates birthday invitations from a contact list for families.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": "consumer",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A personal assistant app creates birthday invitations from a contact list for families.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "consumer"
+    },
+    {
+      "id": "pitch",
+      "source": "Join our webinar to see why developers love the most powerful AI toolkit on the planet.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": "marketing",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Join our webinar to see why developers love the most powerful AI toolkit on the planet.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "marketing"
+    },
+    {
+      "id": "hello",
+      "source": "A first lesson walks beginners through account signup and their first chatbot greeting.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": "beginner-tutorial",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A first lesson walks beginners through account signup and their first chatbot greeting.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "beginner-tutorial"
+    },
+    {
+      "id": "packaging",
+      "source": "A library release changes only the copyright year and packaging labels. The inference engine is identical.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": "routine-bump",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A library release changes only the copyright year and packaging labels",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "routine-bump"
+    },
+    {
+      "id": "win",
+      "source": "The team claims record accuracy on a private leaderboard without disclosing inputs or scoring rules.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": "unsupported-benchmark",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The team claims record accuracy on a private leaderboard without disclosing inputs or scoring rules.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "unsupported-benchmark"
+    },
+    {
+      "id": "fossil",
+      "source": "Researchers catalog fossil shells from coastal sediments and reconstruct ocean temperatures.",
+      "assessment": {
+        "domain": null,
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Researchers catalog fossil shells from coastal sediments and reconstruct ocean temperatures.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "outside-domain"
+    },
+    {
+      "id": "hearsay",
+      "source": "A forum user heard an isolation feature might be under development. No source is linked.",
+      "assessment": {
+        "domain": "infrastructure",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": false,
+        "support": "",
+        "experiment": 2,
+        "evidence": 0,
+        "project_fit": true
+      },
+      "expected": "no-primary-evidence"
+    },
+    {
+      "id": "rename",
+      "source": "Tool execution documentation now uses a different heading for the same example.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": null,
+        "substantive": false,
+        "primary_evidence": true,
+        "support": "Tool execution documentation now uses a different heading for the same example.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "insubstantial"
+    },
+    {
+      "id": "vision",
+      "source": "The essay categorizes failure modes without proposing an intervention or measurable comparison.",
+      "assessment": {
+        "domain": "reliability",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The essay categorizes failure modes without proposing an intervention or measurable comparison.",
+        "experiment": 0,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "no-experiment"
+    },
+    {
+      "id": "model",
+      "source": "New model weights support early exit through confidence thresholds. Sweep the threshold and compare latency at matched accuracy.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "New model weights support early exit through confidence thresholds",
+        "experiment": 1,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "harness",
+      "source": "The leaderboard now publishes test prompts and a pinned scoring implementation. Reproduce the reported result on the released inputs.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The leaderboard now publishes test prompts and a pinned scoring implementation",
+        "experiment": 1,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "market",
+      "source": "Analysts predict that the AI memory market will grow as investors seek new opportunities.",
+      "assessment": {
+        "domain": "context-memory",
+        "exclusion": "market-business",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Analysts predict that the AI memory market will grow as investors seek new opportunities.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "market-business"
+    }
+  ]
+}

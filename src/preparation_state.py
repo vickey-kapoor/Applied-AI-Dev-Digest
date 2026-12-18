@@ -108,7 +108,7 @@ def acquire_preparation(
 
 
 def _finish(
-    lease: PreparationLease, now: datetime, status: Outcome, **details: str
+    lease: PreparationLease, now: datetime, status: Outcome, **details: object
 ) -> bool:
     finished_at = _utc(now)
     if datetime.fromisoformat(finished_at) >= lease.expires_at:
@@ -134,6 +134,7 @@ def publish_ready(
     verified_payload: str,
     evidence_revision: str,
     verifier_version: str,
+    editorial: dict | None = None,
 ) -> bool:
     """Atomically record the verifier's exact rendered payload and ready status."""
     if not verified_payload.strip() or not verifier_version.strip():
@@ -148,14 +149,27 @@ def publish_ready(
         payload_sha256=_hash(verified_payload),
         evidence_revision=evidence_revision,
         verifier_version=verifier_version,
+        **({"editorial": editorial} if editorial is not None else {}),
     )
 
 
-def record_skip(lease: PreparationLease, now: datetime, *, reason: str) -> bool:
+def record_skip(
+    lease: PreparationLease,
+    now: datetime,
+    *,
+    reason: str,
+    editorial: dict | None = None,
+) -> bool:
     """Record a completed quiet day with the caller's editorial reason."""
     if not reason.strip():
         raise ValueError("A skip reason is required")
-    return _finish(lease, now, "skipped", reason=reason)
+    return _finish(
+        lease,
+        now,
+        "skipped",
+        reason=reason,
+        **({"editorial": editorial} if editorial is not None else {}),
+    )
 
 
 def record_failure(lease: PreparationLease, now: datetime, *, reason: str) -> bool:

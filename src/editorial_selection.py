@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
+from src.editorial_scope import Exclusion
+
 
 class Domain(str, Enum):
     AGENT_HARNESSES = "agent-harnesses"
@@ -28,8 +30,25 @@ class EditorialAssessment:
     evidence: int
     project_fit: bool
     published_at: datetime
+    exclusion: Exclusion | None = None
+
+    @property
+    def rejection_reason(self) -> str:
+        if self.exclusion is not None:
+            return self.exclusion.value
+        if self.domain is None:
+            return "outside-domain"
+        if not self.primary_evidence or not self.evidence:
+            return "no-primary-evidence"
+        if not self.substantive:
+            return "insubstantial"
+        if not self.experiment:
+            return "no-experiment"
+        return ""
 
     def __post_init__(self) -> None:
+        if self.exclusion is not None and not isinstance(self.exclusion, Exclusion):
+            raise ValueError("Unknown editorial exclusion")
         if not self.candidate_id.strip() or self.published_at.utcoffset() is None:
             raise ValueError(
                 "Candidate ID and timezone-aware publication time are required"
@@ -70,13 +89,7 @@ def rank_assessed_candidates(
         raise ValueError("Expected one assessment for each distinct candidate")
 
     eligible = [
-        assessment
-        for assessment in assessments
-        if assessment.domain is not None
-        and assessment.primary_evidence
-        and assessment.substantive
-        and assessment.experiment > 0
-        and assessment.evidence > 0
+        assessment for assessment in assessments if not assessment.rejection_reason
     ]
     if not eligible and not collection_complete:
         raise ValueError("No eligible candidates from an incomplete collection")

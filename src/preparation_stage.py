@@ -9,6 +9,7 @@ from src.collect_digest import collection_run_id
 from src.collection_runner import read_run
 from src.collection_store import _utc
 from src.daily_snapshot import _CHICAGO, freeze_from_collection_runs
+from src.editorial_scope import VERSION
 from src.editorial_selection import EditorialAssessment
 from src.preparation_state import (
     PreparationLease,
@@ -81,6 +82,7 @@ def _commit(
             verified_payload=result.brief.payload,
             evidence_revision=result.brief.evidence_revision,
             verifier_version=verifier_version,
+            editorial=result.editorial,
         )
         status = PreparationStageResult("ready", "verified", snapshot_id)
     elif result.status == "skipped":
@@ -90,10 +92,13 @@ def _commit(
             if result.reason in {"empty_collection", "previously_delivered"}
             else "no_verified_candidate"
         )
-        saved = record_skip(lease, finished_at, reason=reason)
+        saved = record_skip(
+            lease, finished_at, reason=reason, editorial=result.editorial
+        )
         status = PreparationStageResult("skipped", reason, snapshot_id)
     else:
         known_failures = {
+            "policy_mismatch",
             "snapshot_missing",
             "evidence_unavailable",
             "event_history_unavailable",
@@ -143,6 +148,10 @@ def run_preparation(
             return PreparationStageResult("busy", "before_cutoff")
         current = read_preparation(namespace, day)
         if current is not None:
+            if current["status"] in {"ready", "skipped"} and (
+                current.get("editorial", {}).get("policy_version") == VERSION
+            ) != (policy_version == VERSION):
+                return PreparationStageResult("failed", "policy_mismatch")
             # Terminal outcomes remain authoritative even if the snapshot expired.
             if current["status"] == "ready":
                 return PreparationStageResult(
@@ -160,6 +169,11 @@ def run_preparation(
             expected_sources=sources,
             policy_version=policy_version,
         )
+        if snapshot["inputs"]["policy_version"] != policy_version and VERSION in (
+            policy_version,
+            snapshot["inputs"]["policy_version"],
+        ):
+            return PreparationStageResult("failed", "policy_mismatch")
         lease = acquire_preparation(
             namespace, day, datetime.fromisoformat(_utc(clock())), lease_for
         )
@@ -177,6 +191,7 @@ def run_preparation(
             day,
             collection_complete=bool(coverage)
             and all(status == "confirmed" for status in coverage.values()),
+            v2=policy_version == VERSION,
             assess=assess,
             draft=draft,
             read_delivered_identities=read_delivered_identities,

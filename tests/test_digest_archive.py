@@ -45,7 +45,7 @@ PREPARED = prepare_brief(
     evidence_text=EVIDENCE,
 )
 CANDIDATE = dict(
-    id="event",
+    id="c" * 64,
     date=DAY.isoformat(),
     source="vendor",
     title="Checkpoints",
@@ -383,3 +383,69 @@ def test_pending_batch_recovery(monkeypatch):
     archive.reset_mock()
     assert a.replay_day("test", DAY, archive) == "f" * 40
     archive.record_day.assert_not_called()
+
+
+def test_reset_ledger_blocks_selection_and_writes():
+    m, _ = modules()
+    files = m.bootstrap(RAW)
+    assert m.sent_ids(files) == {OLD["top_paper_id"]}
+    files[m.LEDGER] = b'{"digests":[]}'
+    with pytest.raises(ValueError):
+        m.sent_ids(files)
+    with pytest.raises(ValueError):
+        m.delivered_identities(files, {"old": ITEM})
+    with pytest.raises(ValueError):
+        m.append_day(files, **BATCH)
+
+
+def test_confirmed_audit_requires_consistent_sent_history():
+    m, _ = modules()
+    files = m.bootstrap(RAW)
+    complete = m.append_day(files, **BATCH)
+    assert m.delivered_identities(complete, {}) == {"event"}
+    ambiguous = DeliveryAuditEvent(
+        DAY,
+        EVENT.attempt_id,
+        "ambiguous_delivery",
+        WHEN,
+        PREPARED.payload_sha256,
+        "event",
+    )
+    uncertain = m.append_day(
+        files,
+        entry=dict(ENTRY, delivery_status="ambiguous_delivery", telegram_sent=False),
+        candidates=[CANDIDATE],
+        events=(ambiguous,),
+    )
+    confirmed = DeliveryAuditEvent(
+        DAY,
+        EVENT.attempt_id,
+        "reconciled_delivered",
+        WHEN,
+        PREPARED.payload_sha256,
+        "event",
+    )
+    uncertain[m.AUDIT] = m.reconcile_delivery_audit(
+        uncertain[m.AUDIT].decode(), [confirmed]
+    ).encode()
+    files[m.AUDIT] = complete[m.AUDIT]
+    for stale in (uncertain, files):
+        with pytest.raises(ValueError):
+            m.delivered_identities(stale, {})
+        with pytest.raises(ValueError):
+            m.sent_ids(stale)
+
+
+@pytest.mark.parametrize("pool", [[], [dict(CANDIDATE, id="b" * 64)]])
+def test_winning_revision_must_be_archived(pool):
+    m, _ = modules()
+    from src import archive_batch as a
+
+    files = m.bootstrap(RAW)
+    assert m.append_day(files, **BATCH)[m.HISTORY]
+    bad = {**BATCH, "candidates": pool}
+    with pytest.raises(ValueError):
+        m.append_day(files, **bad)
+    with patch.object(a, "kv_set_if_absent") as write, pytest.raises(ValueError):
+        a.enqueue_day("test", DAY, **bad)
+    write.assert_not_called()

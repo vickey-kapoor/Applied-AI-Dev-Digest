@@ -6,7 +6,7 @@ from datetime import date, datetime
 from hashlib import sha256
 
 from src.delivery_audit import EventType, DeliveryAuditEvent, _unique_keys, _read_record
-from src.digest_archive import REQUIRED, LEDGER, append_day, _dump
+from src.digest_archive import validate_day, _dump
 from src.git_digest_archive import DigestArchive
 from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
 from src.pending_archive import CONFIRMED_TTL_SECONDS, _commit_sha
@@ -44,12 +44,10 @@ def enqueue_day(
     key = _key(namespace, day)
     if entry["date"] != day.isoformat():
         raise ValueError("Wrong archive day")
-    empty = dict.fromkeys(REQUIRED, b"")
-    empty[LEDGER] = b'{"digests":[]}'
     batch: dict = dict(
         entry=entry, candidates=sorted(candidates, key=lambda x: x["id"]), detail=detail
     )
-    append_day(empty, **batch, events=events)
+    validate_day(b"", **batch, events=events)
     batch["events"] = [e._record() for e in events]
     digest = sha256(_dump(batch)).hexdigest()
     if not kv_set_if_absent(

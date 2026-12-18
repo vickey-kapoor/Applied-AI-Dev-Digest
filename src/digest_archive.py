@@ -35,6 +35,8 @@ def ledger(raw: bytes) -> list[dict]:
     if not isinstance(obj, dict) or not isinstance(obj.get("digests"), list):
         raise ValueError("Invalid digest ledger")
     rows = obj["digests"]
+    if not rows:
+        raise ValueError("Empty digest ledger")
     for row in rows:
         if not isinstance(row, dict) or type(row.get("telegram_sent")) is not bool:
             raise ValueError("Invalid delivery flag")
@@ -64,8 +66,6 @@ def _lines(raw: bytes) -> list[dict]:
 def bootstrap(raw: bytes) -> dict[str, bytes]:
     """Retain every original byte. Backfill only explicit, reasoned skips."""
     rows = ledger(raw)
-    if not rows:
-        raise ValueError("Refusing to migrate empty history")
     quiet = b""
     for row in rows:
         if row.get("delivery_status") == "skipped" and _text(
@@ -82,9 +82,21 @@ def bootstrap(raw: bytes) -> dict[str, bytes]:
 
 
 def sent_ids(files: dict[str, bytes]) -> frozenset[str]:
-    return frozenset(
-        row["top_paper_id"] for row in ledger(files[LEDGER]) if row["telegram_sent"]
-    )
+    """Block selection while confirmed audit evidence is ahead of the ledger."""
+    delivered = [row for row in ledger(files[LEDGER]) if row["telegram_sent"]]
+    identities = {
+        (_entry_local_date(row), row["canonical_event_id"])
+        for row in delivered
+        if _text(row.get("canonical_event_id"))
+    }
+    audit = reconcile_delivery_audit(files[AUDIT].decode(), [])
+    for event in _lines(audit.encode()):
+        if (
+            event["event_type"] in {"delivered", "reconciled_delivered"}
+            and (event["day"], event.get("canonical_event_id")) not in identities
+        ):
+            raise ValueError("Confirmed audit delivery missing from digest ledger")
+    return frozenset(row["top_paper_id"] for row in delivered)
 
 
 def delivered_identities(
@@ -138,16 +150,15 @@ def _candidates(day: str, candidates: list[dict]) -> list[dict]:
     return sorted(candidates, key=lambda row: row["id"])
 
 
-def append_day(
-    files: dict[str, bytes],
+def validate_day(
+    audit_history: bytes,
     *,
     entry: dict,
     candidates: list[dict],
     detail: dict | None = None,
     events: tuple[DeliveryAuditEvent, ...] = (),
-) -> dict[str, bytes]:
-    """Return an atomic update or reject conflicting evidence for a Chicago date."""
-    rows = ledger(files[LEDGER])
+) -> tuple[bytes, dict[str, list[dict]]]:
+    """Validate an incoming bundle independently of persisted ledger state."""
     day = entry["date"]
     local_day = date.fromisoformat(day)
     if (
@@ -187,7 +198,7 @@ def append_day(
         raise ValueError("Expected a terminal digest outcome")
     if any(event.day != local_day for event in events):
         raise ValueError("Mixed audit dates")
-    audit = reconcile_delivery_audit(files[AUDIT].decode(), list(events)).encode()
+    audit = reconcile_delivery_audit(audit_history.decode(), list(events)).encode()
     evidence = [r for r in _lines(audit) if r["day"] == day]
     for claim in evidence:
         if claim["event_type"] != "claimed":
@@ -244,6 +255,8 @@ def append_day(
             or not re.fullmatch("[0-9a-f]{64}", detail["evidence_revision"])
         ):
             raise ValueError("Incomplete grounded brief")
+        if not any(row["id"] == detail["evidence_revision"] for row in records):
+            raise ValueError("Winning evidence revision missing from candidate archive")
         Domain(detail["focus_area"])
         check_url_shape(detail["brief"]["primary_source"])
         payload = render_brief(detail["brief"])
@@ -268,6 +281,23 @@ def append_day(
         result = []
     updates = {HISTORY: [], QUIET: [], month: records}
     updates[outcome] = result
+    return audit, updates
+
+
+def append_day(
+    files: dict[str, bytes],
+    *,
+    entry: dict,
+    candidates: list[dict],
+    detail: dict | None = None,
+    events: tuple[DeliveryAuditEvent, ...] = (),
+) -> dict[str, bytes]:
+    """Apply a validated bundle to a nonempty persisted ledger."""
+    rows = ledger(files[LEDGER])
+    day = entry["date"]
+    audit, updates = validate_day(
+        files[AUDIT], entry=entry, candidates=candidates, detail=detail, events=events
+    )
     existing = [row for row in rows if _entry_local_date(row) == day]
     for path, additions in updates.items():
         prior = [row for row in _lines(files.get(path, b"")) if row["date"] == day]

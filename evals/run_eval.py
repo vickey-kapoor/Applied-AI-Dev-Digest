@@ -2,6 +2,7 @@
 
 Default mode (``--mode deterministic``) runs at $0 cost with zero network calls
 and evaluates the live ``main`` pipeline safeguards on the frozen PR #83 datasets:
+  - ``evals/v2_scope_{dataset,holdout}.json`` (offline editorial policy replay)
   - ``evals/dataset.json`` (40-item regression dataset, untouched)
   - ``evals/holdout_dataset.json`` (16-item holdout dataset, untouched)
   - ``evals/adversarial_dataset.json`` (adversarial grounding, ranker, dedup & starvation)
@@ -306,7 +307,11 @@ def main(argv: list[str] | None = None) -> int:
     holdout = evaluate_labeled_dataset(eval_dir / "holdout_dataset.json")
     adv = evaluate_adversarial_suite(eval_dir / "adversarial_dataset.json")
 
+    from src.scope_replay import evaluate_scope
+
+    scope = evaluate_scope(eval_dir)
     report = {
+        "v2_scope": scope,
         "mode": "deterministic",
         "verification_scope": "deterministic_artifacts_only",
         "regression": reg,
@@ -316,7 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(report, indent=2))
 
     ok = (
-        adv["grounding_cases_passed"] == adv["grounding_cases_total"]
+        all(not row["failures"] for row in scope.values())
+        and adv["grounding_cases_passed"] == adv["grounding_cases_total"]
         and adv["ranker_cases_passed"] == adv["ranker_cases_total"]
         and adv["false_positive_merges"] == 0
         and adv["starvation_failures"] == 0

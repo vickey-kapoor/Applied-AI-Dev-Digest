@@ -7,6 +7,7 @@ from typing import Literal
 
 from src.collection_store import read_revision
 from src.daily_snapshot import read_snapshot
+from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
@@ -29,6 +30,7 @@ class PreparationResult:
     snapshot_id: str | None = None
     attempted: tuple[str, ...] = ()
     brief: PreparedBrief | None = None
+    editorial: dict | None = None
 
 
 def _load_evidence(namespace: str, revision: str) -> PreparationEvidence:
@@ -66,9 +68,15 @@ def _load_evidence(namespace: str, revision: str) -> PreparationEvidence:
 def _undelivered(
     evidence: dict[str, PreparationEvidence], delivered: Collection[str]
 ) -> dict[str, PreparationEvidence]:
-    if isinstance(delivered, (str, bytes, dict)) or any(
-        not isinstance(event_id, str) or not event_id or event_id != event_id.strip()
-        for event_id in delivered
+    if (
+        not isinstance(delivered, Collection)
+        or isinstance(delivered, (str, bytes, dict))
+        or any(
+            not isinstance(event_id, str)
+            or not event_id
+            or event_id != event_id.strip()
+            for event_id in delivered
+        )
     ):
         raise ValueError("Invalid delivered event history")
     delivered_ids = set(delivered)
@@ -95,6 +103,7 @@ def prepare_snapshot(
     collection_complete: bool,
     assess: Callable[[tuple[PreparationEvidence, ...]], Sequence[EditorialAssessment]],
     draft: Callable[[PreparationEvidence], object],
+    v2: bool = False,
     read_delivered_identities: Callable[[str], Collection[str]] | None = None,
 ) -> PreparationResult:
     """Assess the frozen pool and verify no more than two ranked drafts.
@@ -110,6 +119,8 @@ def prepare_snapshot(
         if snapshot is None:
             return PreparationResult("failed", "snapshot_missing")
         snapshot_id = snapshot["id"]
+        if (snapshot["inputs"].get("policy_version") == VERSION) != v2:
+            return PreparationResult("failed", "policy_mismatch", snapshot_id)
         evidence = {
             revision: _load_evidence(namespace, revision)
             for revision in snapshot["inputs"]["revisions"]
@@ -117,19 +128,37 @@ def prepare_snapshot(
     except Exception:
         return PreparationResult("failed", "evidence_unavailable")
 
+    reasons: dict[str, str] = {}
+    editorial: dict | None = (
+        {"policy_version": VERSION, "decisions": reasons} if v2 else None
+    )
     status: Literal["failed", "skipped"]
     if not evidence:
         status = "skipped" if collection_complete else "failed"
-        return PreparationResult(status, "empty_collection", snapshot_id)
+        return PreparationResult(
+            status, "empty_collection", snapshot_id, editorial=editorial
+        )
 
+    if v2 and read_delivered_identities is None:
+        return PreparationResult("failed", "event_history_unavailable", snapshot_id)
     if read_delivered_identities is not None:
         try:
-            evidence = _undelivered(evidence, read_delivered_identities(namespace))
+            original = evidence
+            history = read_delivered_identities(namespace)
+            evidence = _undelivered(original, history)
+            for key in original.keys() - evidence.keys():
+                reasons[key] = (
+                    "previously-delivered"
+                    if original[key].canonical_id in history
+                    else "duplicate-event"
+                )
         except Exception:
             return PreparationResult("failed", "event_history_unavailable", snapshot_id)
         if not evidence:
             status = "skipped" if collection_complete else "failed"
-            return PreparationResult(status, "previously_delivered", snapshot_id)
+            return PreparationResult(
+                status, "previously_delivered", snapshot_id, editorial=editorial
+            )
 
     try:
         assessments = assess(tuple(evidence.values()))
@@ -145,6 +174,9 @@ def prepare_snapshot(
     except Exception:
         return PreparationResult("failed", "assessment_failed", snapshot_id)
 
+    by_id = {a.candidate_id: a for a in assessments}
+    for key, assessment in by_id.items():
+        reasons[key] = assessment.rejection_reason or "lower-ranked"
     attempts: list[str] = []
     operational_failure = False
     for revision in ranked:
@@ -153,6 +185,10 @@ def prepare_snapshot(
         try:
             proposed = draft(source)
         except Exception:
+            if v2:
+                return PreparationResult(
+                    "failed", "draft_failed", snapshot_id, tuple(attempts)
+                )
             operational_failure = True
             continue
         try:
@@ -163,14 +199,39 @@ def prepare_snapshot(
                 evidence_text=source.text,
             )
         except UnsupportedBriefError:
+            reasons[revision] = "grounding-rejected"
             continue
         except ValueError:
+            if v2:
+                return PreparationResult(
+                    "failed", "draft_failed", snapshot_id, tuple(attempts)
+                )
             operational_failure = True
             continue
+        if editorial is not None:
+            assert isinstance(
+                proposed, dict
+            )  # prepare_brief validated the exact fields
+            reasons[revision] = "selected"
+            editorial.update(
+                candidate_id=revision,
+                canonical_event_id=source.canonical_id,
+                focus_area=by_id[revision].domain,
+                brief={
+                    name: proposed[key].strip() for key, name in BRIEF_NAMES.items()
+                },
+                grounding_report={
+                    "deterministic_checks_passed": True,
+                    "verification_scope": "deterministic_artifacts_only",
+                    "violations": [],
+                },
+            )
         return PreparationResult(
-            "ready", "verified", snapshot_id, tuple(attempts), brief
+            "ready", "verified", snapshot_id, tuple(attempts), brief, editorial
         )
 
     status = "failed" if operational_failure or not collection_complete else "skipped"
     reason = "draft_failed" if operational_failure else "no_verified_candidate"
-    return PreparationResult(status, reason, snapshot_id, tuple(attempts))
+    return PreparationResult(
+        status, reason, snapshot_id, tuple(attempts), editorial=editorial
+    )

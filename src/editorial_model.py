@@ -15,6 +15,7 @@ from src.constants import (
     OPENAI_MODEL_RANKING,
     OPENAI_REASONING_EFFORT,
 )
+from src.editorial_scope import Exclusion, SCOPE_RULES
 from src.editorial_selection import Domain, EditorialAssessment
 from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.prepare_snapshot import PreparationEvidence
@@ -33,26 +34,37 @@ _FIELDS = {
     "project_fit": {"type": "boolean"},
 }
 
-_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["assessments"],
-    "properties": {
-        "assessments": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": list(_FIELDS),
-                "properties": _FIELDS,
-            },
-        }
+_V2_FIELDS = {
+    **_FIELDS,
+    "exclusion": {
+        "type": ["string", "null"],
+        "enum": [None, *(x.value for x in Exclusion)],
     },
+    "support": {"type": "string"},
 }
 
 
+def _schema(fields: dict) -> dict:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["assessments"],
+        "properties": {
+            "assessments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": list(fields),
+                    "properties": fields,
+                },
+            }
+        },
+    }
+
+
 def assess_editorial_pool(
-    client: OpenAI, pool: tuple[PreparationEvidence, ...]
+    client: OpenAI, pool: tuple[PreparationEvidence, ...], *, v2: bool = False
 ) -> list[EditorialAssessment]:
     """Return exactly one strict editorial assessment per frozen candidate."""
     if not pool:
@@ -60,21 +72,31 @@ def assess_editorial_pool(
     if len({item.revision for item in pool}) != len(pool):
         raise ValueError("The editorial pool contains duplicate evidence revisions")
 
-    excerpts = "\n\n".join(
-        f"Candidate {index}\n{sanitize_prompt_text(item.text, 900)}"
-        for index, item in enumerate(pool)
+    fields = _V2_FIELDS if v2 else _FIELDS
+    excerpts = [sanitize_prompt_text(item.text, 1800 if v2 else 900) for item in pool]
+    if any(not excerpt.strip() for excerpt in excerpts):
+        raise ValueError("Missing candidate evidence")
+    block = untrusted_block(
+        "EVIDENCE",
+        json.dumps(
+            [
+                {"index": index, "excerpt": excerpt}
+                for index, excerpt in enumerate(excerpts)
+            ],
+            ensure_ascii=False,
+        ),
+        new_block_nonce(),
     )
-    block = untrusted_block("EVIDENCE", excerpts, new_block_nonce())
     prompt = f"""Assess primary-source excerpts for a daily applied AI engineering brief.
 
 Choose one domain per candidate:
-- agent-harnesses for tool use, orchestration, or agent execution
-- context-memory for context management, retrieval, or memory
-- infrastructure for AI infrastructure and distributed systems
-- evaluation for evaluations and benchmarking
-- reliability for reliability and observability
-- inference for inference and performance
-- research-tools for practical research and engineering tools
+- agent-harnesses for tool execution, computer use, planning, orchestration or long-running agents
+- context-memory for compression, retrieval, persistent or shared agent memory
+- infrastructure for sandboxing, isolation, distributed execution, coordination or scaling
+- evaluation for evaluation harnesses, benchmark integrity, regressions or reproducibility
+- reliability for failure recovery, grounding, tracing, security or guardrails
+- inference for token efficiency, latency, caching, computational efficiency or inference cost
+- research-tools for actionable papers, open-source projects or engineering tools
 Use null for an out-of-scope candidate.
 
 Mark substantive only when the source documents a technical change or reproducible
@@ -88,13 +110,14 @@ true only for evidence scores of 1 or 2. Popularity is irrelevant.
 Set project_fit only for a direct fit to Scout, Operon or AI Isolation Research.
 Judge every candidate, including weak ones. Assessments are not rankings.
 
+{SCOPE_RULES if v2 else ""}
 {UNTRUSTED_DATA_RULE}
 
 {block}
 
 Return one JSON object with the assessments array. Include exactly one
 assessment per zero-based candidate index and use only these fields:
-index, domain, primary_evidence, substantive, experiment, evidence, project_fit.
+{", ".join(fields)}.
 """
     response = call_json(
         client,
@@ -102,8 +125,16 @@ index, domain, primary_evidence, substantive, experiment, evidence, project_fit.
         prompt=prompt,
         max_output_tokens=OPENAI_MAX_TOKENS_RANKING,
         reasoning_effort=OPENAI_REASONING_EFFORT,
-        response_format=json_schema_format("editorial_assessments", _SCHEMA),
+        response_format=json_schema_format(
+            "editorial_assessments_v2" if v2 else "editorial_assessments",
+            _schema(fields),
+        ),
     )
+    if v2 and (
+        len(response.choices) != 1
+        or getattr(response.choices[0].message, "refusal", None)
+    ):
+        raise ValueError("Expected one non-refused reply")
     content, finish_reason = reply_text(response)
     if finish_reason != "stop" or not content:
         raise ValueError("Editorial assessment did not finish with a complete reply")
@@ -115,7 +146,7 @@ index, domain, primary_evidence, substantive, experiment, evidence, project_fit.
 
     by_index: dict[int, EditorialAssessment] = {}
     for row in payload["assessments"]:
-        if not isinstance(row, dict) or row.keys() != _FIELDS.keys():
+        if not isinstance(row, dict) or row.keys() != fields.keys():
             raise ValueError("Invalid editorial assessment fields")
         index = row["index"]
         if type(index) is not int or not 0 <= index < len(pool) or index in by_index:
@@ -130,9 +161,27 @@ index, domain, primary_evidence, substantive, experiment, evidence, project_fit.
             evidence=row["evidence"],
             project_fit=row["project_fit"],
             published_at=item.published_at,
+            exclusion=Exclusion(row["exclusion"])
+            if v2 and row["exclusion"] is not None
+            else None,
         )
         if assessment.primary_evidence != (assessment.evidence > 0):
             raise ValueError("Contradictory editorial evidence scores")
+        if v2:
+            support = row["support"]
+            if (
+                not isinstance(support, str)
+                or (
+                    assessment.primary_evidence
+                    and (
+                        len(support.split()) < 4
+                        or support not in excerpts[index]
+                        or support not in item.text
+                    )
+                )
+                or (not assessment.primary_evidence and support != "")
+            ):
+                raise ValueError("Unverified assessment support")
         by_index[index] = assessment
     if len(by_index) != len(pool):
         raise ValueError("Missing editorial assessment")

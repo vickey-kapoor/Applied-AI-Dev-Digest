@@ -1,0 +1,325 @@
+{
+  "dataset_name": "v2_scope_dataset",
+  "version": 2,
+  "expected_ranking": [
+    "replay",
+    "leakage"
+  ],
+  "cases": [
+    {
+      "id": "replay",
+      "source": "A tool runner saves completed call IDs before resuming an interrupted plan. Kill a worker and count duplicate writes.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A tool runner saves completed call IDs before resuming an interrupted plan",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "compact",
+      "source": "The memory layer replaces old turns with pointers and reloads them on demand. Compare retrieval misses against full prompts.",
+      "assessment": {
+        "domain": "context-memory",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The memory layer replaces old turns with pointers and reloads them on demand",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "lease",
+      "source": "A sandbox coordinator fences stale workers with lease generations. Pause a worker and check whether its late writes are rejected.",
+      "assessment": {
+        "domain": "infrastructure",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A sandbox coordinator fences stale workers with lease generations",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "leakage",
+      "source": "The evaluation harness hashes normalized prompts to remove train and test overlap. Compare scores before and after filtering.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The evaluation harness hashes normalized prompts to remove train and test overlap",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "traces",
+      "source": "A trace viewer joins failed tool spans to retries by request key. Inject a timeout and inspect orphaned spans.",
+      "assessment": {
+        "domain": "reliability",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A trace viewer joins failed tool spans to retries by request key",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "prefill",
+      "source": "A model release adds prefix cache reuse across requests. Replay a shared prompt and measure prefill latency.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A model release adds prefix cache reuse across requests",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "diff",
+      "source": "An open source inspector compares serialized tool graphs between builds. Run the same workflow twice and review changed edges.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "An open source inspector compares serialized tool graphs between builds",
+        "experiment": 2,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "launch",
+      "source": "Introducing our newest language model. It is smarter than ever and available now.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": "generic-model",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Introducing our newest language model",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "generic-model"
+    },
+    {
+      "id": "round",
+      "source": "An AI infrastructure startup announces its funding round and new valuation. It plans to expand.",
+      "assessment": {
+        "domain": "infrastructure",
+        "exclusion": "market-business",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "An AI infrastructure startup announces its funding round and new valuation",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "market-business"
+    },
+    {
+      "id": "selfie",
+      "source": "A photo app gives subscribers instant portrait filters and animated profile photos.",
+      "assessment": {
+        "domain": "inference",
+        "exclusion": "consumer",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A photo app gives subscribers instant portrait filters and animated profile photos.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "consumer"
+    },
+    {
+      "id": "slogan",
+      "source": "Unlock the future of autonomous work today. Book a demo of our revolutionary agent platform.",
+      "assessment": {
+        "domain": "agent-harnesses",
+        "exclusion": "marketing",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Unlock the future of autonomous work today",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "marketing"
+    },
+    {
+      "id": "intro",
+      "source": "A beginner guide explains what a prompt is and shows how to paste a paragraph into chat.",
+      "assessment": {
+        "domain": "context-memory",
+        "exclusion": "beginner-tutorial",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A beginner guide explains what a prompt is and shows how to paste a paragraph into chat.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "beginner-tutorial"
+    },
+    {
+      "id": "patch",
+      "source": "The SDK patch refreshes author credits and updates package metadata with no runtime changes.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": "routine-bump",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The SDK patch refreshes author credits and updates package metadata with no runtime changes.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "routine-bump"
+    },
+    {
+      "id": "top",
+      "source": "Our new model tops every benchmark. No test protocol or supporting data is available.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": "unsupported-benchmark",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "Our new model tops every benchmark",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "unsupported-benchmark"
+    },
+    {
+      "id": "plant",
+      "source": "A soil study compares rainfall and plant height in two mountain valleys.",
+      "assessment": {
+        "domain": null,
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A soil study compares rainfall and plant height in two mountain valleys.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "outside-domain"
+    },
+    {
+      "id": "rumor",
+      "source": "Observers suggest that a tracing feature may ship soon. There is no published technical source.",
+      "assessment": {
+        "domain": "reliability",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": false,
+        "support": "",
+        "experiment": 2,
+        "evidence": 0,
+        "project_fit": true
+      },
+      "expected": "no-primary-evidence"
+    },
+    {
+      "id": "typo",
+      "source": "The harness fixes spelling in the acknowledgments and keeps every test unchanged.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": null,
+        "substantive": false,
+        "primary_evidence": true,
+        "support": "The harness fixes spelling in the acknowledgments and keeps every test unchanged.",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "insubstantial"
+    },
+    {
+      "id": "opinion",
+      "source": "The authors discuss general memory tradeoffs but give no implementable decision or test.",
+      "assessment": {
+        "domain": "context-memory",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The authors discuss general memory tradeoffs but give no implementable decision or test.",
+        "experiment": 0,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "no-experiment"
+    },
+    {
+      "id": "sdk",
+      "source": "An SDK update adds resumable uploads using a verified chunk manifest. Drop the connection during transfer and check the final checksum.",
+      "assessment": {
+        "domain": "research-tools",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "An SDK update adds resumable uploads using a verified chunk manifest",
+        "experiment": 1,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "method",
+      "source": "The benchmark releases a replay container and a fixed seed list. Repeat the runs and report run to run spread.",
+      "assessment": {
+        "domain": "evaluation",
+        "exclusion": null,
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "The benchmark releases a replay container and a fixed seed list",
+        "experiment": 1,
+        "evidence": 1,
+        "project_fit": false
+      },
+      "expected": "eligible"
+    },
+    {
+      "id": "partner",
+      "source": "A partnership introduces a shared brand for two cloud vendors. Financial details remain private.",
+      "assessment": {
+        "domain": "infrastructure",
+        "exclusion": "market-business",
+        "substantive": true,
+        "primary_evidence": true,
+        "support": "A partnership introduces a shared brand for two cloud vendors",
+        "experiment": 2,
+        "evidence": 2,
+        "project_fit": true
+      },
+      "expected": "market-business"
+    }
+  ]
+}

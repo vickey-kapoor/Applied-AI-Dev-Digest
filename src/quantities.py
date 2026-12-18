@@ -29,7 +29,14 @@ _UNIT = "|".join(f"(?P<{name}>{pattern})" for name, pattern in _UNITS.items())
 # Consume the entire numeral before validation. A malformed group must never
 # become evidence via a valid-looking suffix (e.g. 1,00,000 or 1e6).
 _WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
-_WORD = "|".join(_WORDS + "thirty forty fifty sixty seventy eighty ninety hundred".split())
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORD = "|".join(_WORDS + _TENS[1:] + ["hundred"])
+_COUNT_WORDS = {word: i for i, word in enumerate(_WORDS)}
+for tens, word in enumerate(_TENS, start=2):
+    for ones in range(10):
+        phrase = word if not ones else f"{word} {_WORDS[ones]}"
+        _COUNT_WORDS[phrase] = tens * 10 + ones
+
 _NUMBER = re.compile(
     r"(?<![\w.])(?P<money>\$\s*)?(?P<number>[+-]?(?:\d+(?:[.,_]\d+)*|\.\d+)"
     rf"(?:e[+-]?\d+)?|a(?=\s+(?:thousand|million|billion|trillion)\b)|(?:{_WORD})\b(?:[ -]+(?:{_WORD})\b)*)", re.I)
@@ -139,6 +146,20 @@ def _unrecognized_suffix(text: str, number: re.Match) -> tuple[str, int] | None:
     return "", symbol.end()
 
 
+def _count_value(raw: str) -> Decimal | None:
+    """Parse only complete English count phrases through 999."""
+    phrase = " ".join(raw.replace("-", " ").split())
+    prefix, hundred, rest = phrase.partition(" hundred")
+    if not hundred:
+        return Decimal(_COUNT_WORDS[phrase]) if phrase in _COUNT_WORDS else None
+    if prefix not in _WORDS[1:10]:
+        return None
+    remainder = _COUNT_WORDS.get(rest.strip()) if rest else 0
+    if remainder is None or (rest and not remainder):
+        return None
+    return Decimal(_WORDS.index(prefix) * 100 + remainder)
+
+
 def _specs(original: str):
     """Yield complete spans, including optional rates and price denominators."""
     text = original.lower()
@@ -171,7 +192,11 @@ def _specs(original: str):
                 yield number.start(), end, None
                 continue
             unit, end = _with_rate(text, unit, end)
-        value = _value(number["number"], scale)
+        raw = number["number"]
+        if unit.startswith("literal:") and raw[0].isalpha():
+            value = _count_value(raw)
+        else:
+            value = _value(raw, scale)
         pos = end
         if (_PER.match(text, end) or _MAGNITUDE.match(text, end)
                 or re.search(r"\d\s*(?:-|to)\s*$", text[:number.start()])):
@@ -190,7 +215,16 @@ def quantities(clause: str):
     text = text.replace("\uff0d", "-").replace("\ufe63", "-").replace("\u00a0", " ").replace("\u202f", " ")
     text = re.sub(r"([+−-])\s*\$\s*(?=\d)", r"$\1", text)
     text = re.sub(r"([+−-])\s*(?=\d)", lambda m: "+" if m[1] == "+" else "-", text)
-    spans = list(_specs(text))
+    # Literal counts carry their metric in the unit key. Check them
+    # independently so they cannot consume the context of a total
+    # measurement, as in "Memory: 3 pages totaling 12 KB".
+    spans = []
+    for start, end, spec in _specs(text):
+        if spec is not None and spec[1].startswith("literal:"):
+            value, unit, denominator = spec
+            yield Quantity(value, unit, frozenset(), denominator)
+        else:
+            spans.append((start, end, spec))
     text = text.lower()
     left = 0
     for index, (start, end, spec) in enumerate(spans):

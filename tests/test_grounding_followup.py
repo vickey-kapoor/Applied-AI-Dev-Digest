@@ -99,6 +99,20 @@ from src.grounding import verify_summary_grounding
     ("GPT-5.5 API", "GPT-5.6 API", False),
     ("GPT-5.5 API", "GPT-5.5 API with 900 XYZ", False),
     ("GPT-5.5 API", "GPT-5.5 GB", False),
+    ("Capacity: twenty-one nodes.", "Capacity: 21 nodes.", True),
+    ("Capacity: twenty-one nodes.", "Capacity: twenty-one nodes.", True),
+    ("Capacity: 39 nodes.", "Capacity: thirty nine nodes.", True),
+    ("Capacity: two hundred fifteen nodes.", "Capacity: 215 nodes.", True),
+    ("Capacity: 100 nodes.", "Capacity: one hundred nodes.", True),
+    ("Capacity: 100 nodes.", "Capacity: ten hundred nodes.", False),
+    ("Capacity: 100 nodes.", "Capacity: one hundred zero nodes.", False),
+    ("Capacity: 21 nodes.", "Capacity: twenty-two nodes.", False),
+    ("Capacity: 21 nodes.", "Capacity: twenty eleven nodes.", False),
+    ("Memory: 3 pages totaling 12 KB.", "Memory: 12 KB.", True),
+    ("Memory: 3 pages totaling 12 KB.", "Memory: 3 pages.", True),
+    ("Memory: 3 pages totaling 12 KB.", "Memory: 13 KB.", False),
+    ("Memory: 3 pages totaling 12 KB.", "Memory: 4 pages totaling 12 KB.", False),
+    ("Memory: 3 pages totaling 12 KB.", "Throughput: 12 KB.", False),
 ])
 def test_grounding_followup(sample_paper, source, claim, expected):
     item = {**sample_paper, "article_text": sample_paper["summary"] + " Documented API. " + source}

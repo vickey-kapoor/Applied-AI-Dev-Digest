@@ -1,0 +1,145 @@
+{
+  "advisory": true,
+  "artifact": 17262676705,
+  "attempt": 1,
+  "base": "eb678d7a0689a076ab13b683430c7af5c49152ba",
+  "candidate": "dc6b8579871f3a6682ab9d09e9298a94064fb86b",
+  "counts": [
+    {
+      "error": 0,
+      "failure": 31,
+      "passed": 1238,
+      "skipped": 0
+    },
+    {
+      "error": 0,
+      "failure": 1,
+      "passed": 1268,
+      "skipped": 0
+    }
+  ],
+  "coverage": [
+    94.12814563626628,
+    94.30990685859442
+  ],
+  "created_at": "2026-12-18T20:01:27Z",
+  "digests": {
+    "archive.py": "373e5b9970aa1721c233cc68002e735907b7bd1b8267609848a798a9dd9447b9",
+    "base.json": "71b7827bd4d3e3ac8502f4482aa80b82b5454003340a15ca2884bec6bee8f0f6",
+    "candidate.json": "85b98f7c7ba01a8cf880b656401638f22c89334d33ed1be6abb32c8b37f14791",
+    "compare.py": "96b2758fdbaf0cb5b436579289c3d06b49175b843d2f32258847876af5ba3e3e",
+    "enforce.py": "814928f011475211c51e94cbe23fb5e9a915f753b7bd71b568917aa7ff103511",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "d00a55ae3f5097664b76938eba512704b00736890ebe89843b9429b0cea5ef96",
+    "lessons.json": "e3659834db4cd562168d386ac57bb1f2eede1b8d60b327ce1fe978759592d07e",
+    "measure.py": "9276c8c07c6103fc0793e96e44b41c2ca0f660909adc7a421ba09cc8611af344",
+    "plan.py": "54eafbac00c98d7034e7b6599ec587a6dbd806535617f82f85d749ad3b3dad47",
+    "policy.json": "1985610e8c8c0c1763d12e9db8226cb43ad2a995c3421b4807f712568761c83d",
+    "publication.py": "1c2711b2f5ee758cc15120eaf69986bf7abe20272fd1b3a329b93cba9c21a66e",
+    "replay.py": "ee5115f014685dc6f375d920730879d2e421938a3d4a63e53f2e170079b040da",
+    "report.py": "926ce1b01362cac9ccbc8cce9228a037f09bebc922ac29752e31d0d558c6341c",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "reviews.py": "02efefde7dc2737353c8a41d6721751b4570a146f9d80445dadd750454aea718",
+    "routine.py": "fc4d61faf56bf2369c74d22ae4a4bec0d2738e797ddd13daed4eeb8404a06b60",
+    "test_archive.py": "ca15c380ea5037682d3a69f93f3f62595fc8355cefba28286c2bf657f7830f2d",
+    "test_contract_mapping.py": "3e5b031ca459297514ed2ed74c7fa9b04b7937152cfabc27b7973683244ccfca",
+    "test_enforce.py": "6bd94c4deb0ab9653161d6f43d19bf95186f208429cb027e59b2e7810d5f1a47",
+    "test_policy.py": "1b41b6c6a1b6c99b9c3dd851dd46d6dea53c2f736e0848434c0ecd6309f4efe8",
+    "test_publication.py": "99aaae7ff9a52d2e6593117d086cb1d297006dedb1f84281f04ecf3f05112388",
+    "test_rollout.py": "612ed656a83315e6770383edb678393b6db11dfe3f2a0cc4b6a8adb4e1024657",
+    "test_simplify.py": "c04376c7bacd11c576e81d46015bf55c0f5728e4c816f16d5492e6bf8aa6050c"
+  },
+  "failed": [
+    "9086a2c09239c576adf2daba8ad0ee4f3a7ff3221aefacefc464bafc7ca304f0"
+  ],
+  "fixed": [
+    "001d0986ce69576f37773db3f80a19a29c1b6e9333334447e9c2204c6055d85d",
+    "050bc6976abbfaef53a9ec4c2430f69b9e429b79dc6a5c332c8d2d33fc6d45f0",
+    "10b2062cc38723d4ad4221f11e2573bcbb1716f1444d87d16f1716d98060901d",
+    "2738f9ed6b1d922385eb88ef66931b38f5e2feab5a246d5be5b50ffe9af2bb55",
+    "2a631edb4c6c551525ba0641841183390806381b6cb7f7627da11fa0b9a7ce65",
+    "2e272383d6409aae711b99c44426cfdd9fe13068c05d0030794d53590cf240b6",
+    "36ad7508141d3fd525a1a47b9353577336dd501ee0bd17ca111e71ed43ff3e60",
+    "3f30030ab6ca7199525d3b56d8ad89010c2cabc8454d8837e16fe0bb0e223c0c",
+    "49c585076f2e19afaa8bf670e7cc9d04029ab84e237a67d3b463b334d636f69a",
+    "49cd1e8ae15fa187c8f3567b6452aa1ed2171e0396e8a92f3c5591278969b895",
+    "50f96fe69f8763367ba4c338ec23b4834ba6cf2602f8bedc955a4adc617f8ec2",
+    "5cd6196fdc62d3369c0fa8f2a1772bf7c723737a54b3f94622109eb65f7b3bee",
+    "5d1f5770aec542ada6d0e11471e90f006ff386c59ca1a683b8399b1f00b3c9ff",
+    "5eee1eb6f1eacd37b9a17e746932839d6318ba712f49af464d4bf701d346b341",
+    "66dd7c1c1af317640056bd35b609deb0447876149f4d9842cb10113b158b3e2c",
+    "76906e56af6f2dab54141d5096256e2424b67b36a87858b79835ddc4f0f1d4ca",
+    "95d238700c4e0d6fa398e36d84c733e1ae8fe506b54df43cd5d61f5d754db5b0",
+    "a0c96a6421b72e61e7b7089c0829886fbe7852880891e6435dbdd6be82e7dad8",
+    "b40584fbcaf2b4032f712815f6784a9a145bf5f33d15a5921cd8674b7fb97189",
+    "c9144866f60699e8aceefe7efcbc6150e7ed4d0ce4134e1687430949c141655b",
+    "cf3c121653fa6b28a25dc5b8ec493e5a263f148aabc05d3704eb6ef1555cb284",
+    "d0e59dc689d74028101d7167cef954380fefe29c8967a6ca0fba4fdde08c8a54",
+    "d4d890263b66d43fcb9122bd476baab3d6fe9a00544e147967da63586346651a",
+    "e0856fd4c6f4f751d9a606622dfb8d3447faa74133fb29fcc66f7f12f30ad8d8",
+    "e5de1c36c67028bf84f3ab68d0ecfbd52b135faf07bdaaee9053655b32d983eb",
+    "eefe30d9b3132e1596ed165a10486b1fc385d509d64247c732551c3502f506c1",
+    "f3caeec13f09ad17bb87f373be86df8ca3683f0bdf64bdc932a4008e2e550950",
+    "f4933ee10a38b5e618d18c1407bb5181b9ab9c41fd4eede4155bfcf62e5a0e47",
+    "f5d1ab068f8b5c1fa16f148c952f8e138e132b947974c1fdfdf53b5341c5e277",
+    "f8444404f3cfc3ef8dde5f150867563b7b69bf9b6d7dd2e57dd1d79780e68990",
+    "fe91eb9bf80742c66ff4c75c7f2e904a7880a5b3a1e86c1ccb82dffcec5993ba"
+  ],
+  "gates": {
+    "G01": "PASS",
+    "G02": "PASS",
+    "G03": "FAIL",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "PASS",
+    "G07": "BLOCKED",
+    "G08": "BLOCKED"
+  },
+  "head": "becce7c24930ab7742158e25c6f16c63a2051e8c",
+  "metrics": {
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "policy": 2,
+  "pr": 126,
+  "run": 50376680271,
+  "tree": "dc51a7fda3d2bec5bb5c243d32236db921428612"
+}

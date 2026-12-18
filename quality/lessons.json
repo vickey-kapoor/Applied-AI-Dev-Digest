@@ -387,5 +387,31 @@
     "observation": "An API label after GPT-5.5 was treated as an unknown unit.",
     "invariant": "Treat interface labels immediately after recognized versions as prose while retaining version and unit checks.",
     "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-compound",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-count-words",
+    "review": 4982172841,
+    "failed": "7bc3e9bd85d837669c5fd6b5ee6c4e6fdca0fc25",
+    "corrected": "cd18b318a89a1aa4c53640068d1bd6fef017b54d",
+    "observation": "Twenty-one nodes did not support a digit count of 21.",
+    "invariant": "Normalize bounded count phrases and reject malformed combinations.",
+    "test": "test_grounding_followup"
+  },
+  {
+    "id": "124-totals",
+    "pr": 124,
+    "area": "grounding",
+    "requirement": "G2",
+    "related": "124-metric-counts",
+    "review": 4982172849,
+    "failed": "7bc3e9bd85d837669c5fd6b5ee6c4e6fdca0fc25",
+    "corrected": "cd18b318a89a1aa4c53640068d1bd6fef017b54d",
+    "observation": "A page count consumed the memory qualifier from the total byte measurement.",
+    "invariant": "Bind the literal count independently of the total measurement and verify both.",
+    "test": "test_grounding_followup"
   }
 ]

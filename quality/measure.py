@@ -50,16 +50,26 @@ def cases(path):
     return results
 
 
-def measure(base, candidate, revision, tmp):
-    work = tmp / "tree"
+def materialize(work, base, candidate, revision):
     snapshot(work, revision)
     # Reapply the frozen baseline harness to both sides. Add new tests to the
     # baseline too, so a fix must fail an assertion before it passes.
     snapshot(work, base, "tests", "evals", "pytest.ini")
     added = git("diff", "--no-renames", "--diff-filter=A", "--name-only",
                 base, candidate, "--", "tests").splitlines()
+    # Share only new data at the two approved paths. A later edit is
+    # already covered by the frozen base snapshot above.
+    scope = {"evals/v2_scope_dataset.json", "evals/v2_scope_holdout.json"}
+    added.extend(path for path in git("diff", "--no-renames", "--diff-filter=A",
+                "--name-only", base, candidate, "--", *sorted(scope)).splitlines()
+                 if path in scope)
     if added:
         snapshot(work, candidate, *added)
+
+
+def measure(base, candidate, revision, tmp):
+    work = tmp / "tree"
+    materialize(work, base, candidate, revision)
     (work / "tests/test_quality_memory.py").write_bytes((ROOT / "replay.py").read_bytes())
     files = [p for d in ("tests", "evals") for p in (work / d).rglob("*") if p.is_file()]
     evidence = {

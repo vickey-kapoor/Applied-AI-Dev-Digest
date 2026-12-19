@@ -31,6 +31,20 @@ def _client(response):
     )
 
 
+def recorded_adapters(rows: dict):
+    def assess(pool):
+        items = [
+            dict(rows[item.revision]["assessment"], index=i)
+            for i, item in enumerate(pool)
+        ]
+        return assess_editorial_pool(_client({"assessments": items}), pool, v2=True)
+
+    def draft(source):
+        return draft_candidate(_client(rows[source.revision]["draft"]), source, v2=True)
+
+    return assess, draft
+
+
 def prepare(
     stage: str, cutoff: datetime, rows: dict, history: frozenset[str], clock
 ) -> dict:
@@ -49,15 +63,7 @@ def prepare(
             now=clock(),
         )
 
-    def assess(pool):
-        items = [
-            dict(rows[item.revision]["assessment"], index=i)
-            for i, item in enumerate(pool)
-        ]
-        return assess_editorial_pool(_client({"assessments": items}), pool, v2=True)
-
-    def draft(source):
-        return draft_candidate(_client(rows[source.revision]["draft"]), source, v2=True)
+    assess, draft = recorded_adapters(rows)
 
     def run(duration):
         return run_preparation(

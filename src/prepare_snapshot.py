@@ -34,7 +34,12 @@ class PreparationResult:
 
 
 def _load_evidence(namespace: str, revision: str) -> PreparationEvidence:
-    record = read_revision(namespace, revision)
+    return decode_evidence(revision, read_revision(namespace, revision))
+
+
+def decode_evidence(
+    revision: str, record: dict[str, str | bool]
+) -> PreparationEvidence:
     source_url, published_at, text = (
         record["source_url"],
         record["published_at"],
@@ -128,6 +133,30 @@ def prepare_snapshot(
     except Exception:
         return PreparationResult("failed", "evidence_unavailable")
 
+    return prepare_evidence(
+        namespace,
+        snapshot_id,
+        evidence,
+        collection_complete=collection_complete,
+        assess=assess,
+        draft=draft,
+        v2=v2,
+        read_delivered_identities=read_delivered_identities,
+    )
+
+
+def prepare_evidence(
+    namespace: str,
+    snapshot_id: str,
+    evidence: dict[str, PreparationEvidence],
+    *,
+    collection_complete: bool,
+    assess: Callable[[tuple[PreparationEvidence, ...]], Sequence[EditorialAssessment]],
+    draft: Callable[[PreparationEvidence], object],
+    v2: bool,
+    read_delivered_identities: Callable[[str], Collection[str]] | None,
+) -> PreparationResult:
+    """Apply the same policy to validated evidence without accessing storage."""
     reasons: dict[str, str] = {}
     editorial: dict | None = (
         {"policy_version": VERSION, "decisions": reasons} if v2 else None

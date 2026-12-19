@@ -9,10 +9,18 @@ on:
         options: [audit, seal, retry, stop]
   # December CST. The runner also checks the approved year and Chicago clock.
   schedule:
-    - cron: '8 6,10,11,14,18,22 19-23 12 *'
+    - cron: '8 6 19-23 12 *'
+    - cron: '8 10 19-23 12 *'
+    - cron: '8 11 19-23 12 *'
+    - cron: '8 14 19-23 12 *'
+    - cron: '8 18 19-23 12 *'
+    - cron: '8 22 19-23 12 *'
     - cron: '8 2 20-24 12 *'
-    - cron: '38 10,12,13 19-23 12 *'
-    - cron: '53 11,13 19-23 12 *'
+    - cron: '38 10 19-23 12 *'
+    - cron: '38 12 19-23 12 *'
+    - cron: '38 13 19-23 12 *'
+    - cron: '53 11 19-23 12 *'
+    - cron: '53 13 19-23 12 *'
     - cron: '13 13 19-23 12 *'
     - cron: '50 10 19-23 12 *'
     - cron: '56 10 19-23 12 *'
@@ -32,7 +40,7 @@ env:
 
 jobs:
   retry:
-    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'retry' || github.event.schedule == '8 6,10,11,14,18,22 19-23 12 *' || github.event.schedule == '8 2 20-24 12 *' || github.event.schedule == '38 10,12,13 19-23 12 *' || github.event.schedule == '53 11,13 19-23 12 *' || github.event.schedule == '13 13 19-23 12 *') && vars.PHASE4_OPERATOR == 'cloud' }}
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'retry' || github.event.schedule == '8 6 19-23 12 *' || github.event.schedule == '8 10 19-23 12 *' || github.event.schedule == '8 11 19-23 12 *' || github.event.schedule == '8 14 19-23 12 *' || github.event.schedule == '8 18 19-23 12 *' || github.event.schedule == '8 22 19-23 12 *' || github.event.schedule == '8 2 20-24 12 *' || github.event.schedule == '38 10 19-23 12 *' || github.event.schedule == '38 12 19-23 12 *' || github.event.schedule == '38 13 19-23 12 *' || github.event.schedule == '53 11 19-23 12 *' || github.event.schedule == '53 13 19-23 12 *' || github.event.schedule == '13 13 19-23 12 *') && vars.PHASE4_OPERATOR == 'cloud' }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     concurrency:
@@ -55,7 +63,11 @@ jobs:
       - name: Run retry
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -m src.cloud_operator retry > operator.json
+          SHADOW_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          OPERATOR_CREATED_AT=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')
+          export OPERATOR_CREATED_AT
+          python -m src.cloud_operator retry > operator.json
       - name: Retain redacted result
         if: ${{ !cancelled() && hashFiles('operator.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

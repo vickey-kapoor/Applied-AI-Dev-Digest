@@ -43,7 +43,7 @@ def configure(monkeypatch, tmp_path):
         namespace=c.NS,
         day=str(c.START),
         delivery="pending",
-        responses={ids[0]: dict(assessment=ROW, draft=DRAFT)},
+        responses={ids[0]: dict(assessment=ROW.copy(), draft=DRAFT.copy())},
     )
     db[c.key(c.START, "inbox")] = json.dumps(packet)
     return run, db, packet
@@ -180,8 +180,23 @@ def test_watchdog(monkeypatch, tmp_path):
     for stage, slots in op.TIMES.items():
         for slot in slots:
             now = op.instant(c.START, slot) + timedelta(minutes=8)
+            dates = "20-24" if now.date() != c.START else "19-23"
+            schedule = f"{now.minute} {now.hour} {dates} 12 *"
+            assert (
+                f"cron: '{schedule}'"
+                in Path(".github/workflows/cloud-operator.yml").read_text()
+            )
+            os.environ.update(
+                GITHUB_EVENT_NAME="schedule",
+                SHADOW_SCHEDULE=schedule,
+                OPERATOR_CREATED_AT=now.isoformat(),
+            )
             assert op.operate("retry", lambda: now)["status"] == "dispatched"
             assert commands[-1][2] == stage + ".yml"
+    os.environ.update(
+        GITHUB_EVENT_NAME="workflow_dispatch",
+        OPERATOR_CREATED_AT=at(5, 8)().isoformat(),
+    )
     runs.extend(
         [
             dict(event="schedule", created_at=at(4)().isoformat()),
@@ -251,3 +266,46 @@ def test_no_production_or_model_secrets():
     for stage in ("collect", "process", "recover", "deliver"):
         source = (root / (stage + ".yml")).read_text()
         assert "PHASE4_OPERATOR" in source and "inputs.retry_slot" in source
+
+
+def test_audit_replays_cloud_choices_separately(monkeypatch, tmp_path):
+    op, c = api()
+    run, db, packet = configure(monkeypatch, tmp_path)
+    os.environ["PHASE4_OPERATOR"] = "verify"
+    inputs(c.START, packet["responses"])
+    row = next(iter(packet["responses"].values()))
+    row["assessment"]["experiment"] = 0
+    db[c.key(c.START, "inbox")] = json.dumps(packet)
+    op.operate("seal", at(4, 50))
+    assert run("process", "05:00", c.START)["status"] == "eligible"
+    run("deliver", "07:30", c.START)
+    before = db.copy()
+    audit = op.audit(c.START)
+    assert audit.get("cloud_status") == "skipped"
+    assert audit["status"] == "eligible" and not audit["same_outcome"]
+    assert before == db
+
+
+def test_late_supervisor_never_retargets(monkeypatch, tmp_path):
+    op, c = api()
+    configure(monkeypatch, tmp_path)
+    sent = []
+
+    def retry(stage, slot, now):
+        sent.append(slot)
+        return "dispatched"
+
+    monkeypatch.setattr(op, "retry", retry)
+    os.environ.update(
+        GITHUB_EVENT_NAME="schedule",
+        SHADOW_SCHEDULE="8 10 19-23 12 *",
+        OPERATOR_CREATED_AT=at(4, 8)().isoformat(),
+    )
+    assert op.operate("retry", at(4, 9))["status"] == "dispatched"
+    assert sent == [at(4)()]
+    assert op.operate("retry", at(4, 38))["status"] == "inactive"
+    os.environ["OPERATOR_CREATED_AT"] = at(4, 38)().isoformat()
+    assert op.operate("retry", at(4, 38))["status"] == "inactive"
+    os.environ["SHADOW_SCHEDULE"] = "38 10 19-23 12 *"
+    assert op.operate("retry", at(4, 38))["status"] == "dispatched"
+    assert sent == [at(4)(), at(4, 30)()]

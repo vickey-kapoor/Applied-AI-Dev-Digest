@@ -68,6 +68,9 @@ def retry(stage, slot, now):
 
 def audit(day):
     from src.phase4 import _reader
+    from src.collection_store import _revision_key, _decode_revision
+    from src.prepare_snapshot import decode_evidence, prepare_evidence
+    from src.phase4_prepare import recorded_adapters
     from src.cloud_inputs import load
     from src.daily_snapshot import _decode_snapshot, _key
     from src.phase4_observe import observe
@@ -81,8 +84,33 @@ def audit(day):
     report = observe(get, instant(day, time(5)), history)
     if report["status"] not in {"skipped", "eligible"}:
         raise ValueError("Unresolved day")
+    evidence = {
+        r: decode_evidence(r, _decode_revision(get(_revision_key(NS, r)), r))
+        for r in snapshot["inputs"]["revisions"]
+    }
+    assess, draft = recorded_adapters(rows)
+    complete = set(snapshot["inputs"]["coverage"].values()) == {"confirmed"}
+    replay = prepare_evidence(
+        NS,
+        snapshot["id"],
+        evidence,
+        collection_complete=complete,
+        assess=assess,
+        draft=draft,
+        v2=True,
+        read_delivered_identities=lambda _: history,
+    )
+    cloud_hash = replay.brief.payload_sha256 if replay.brief else None
+    same = (replay.status == "skipped" and report["status"] == "skipped") or (
+        replay.status == "ready" and cloud_hash == report.get("payload_sha256")
+    )
     return {
         **report,
+        "cloud_status": replay.status,
+        "cloud_reason": replay.reason,
+        "cloud_payload_sha256": cloud_hash,
+        "complete_coverage": complete,
+        "same_outcome": same,
         "cloud_review": digest,
         "coverage": snapshot["inputs"]["coverage"],
     }
@@ -146,11 +174,26 @@ def operate(action, clock):
             return seal(get, clock)
     if action != "retry" or mode != "cloud":
         return {"status": "inactive"}
-    # At most one target at any instant. Never retarget a delayed dispatch.
+    # Pin the original occurrence even if a job was queued or re-run later.
+    created = datetime.fromisoformat(env["OPERATOR_CREATED_AT"])
+    if (
+        created.utcoffset() is None
+        or created > now
+        or created.astimezone(CT).date() != day
+    ):
+        return {"status": "inactive"}
     for stage, times in TIMES.items():
         for at in times:
             slot = instant(day, at)
-            if timedelta(minutes=7) <= now - slot < timedelta(minutes=15):
+            trigger = slot + timedelta(minutes=8)
+            dates = "20-24" if trigger.date() != day else "19-23"
+            expected = f"{trigger.minute} {trigger.hour} {dates} 12 *"
+            if (
+                env["GITHUB_EVENT_NAME"] == "schedule"
+                and env["SHADOW_SCHEDULE"] != expected
+            ):
+                continue
+            if trigger <= created <= now < slot + timedelta(minutes=15):
                 return {
                     "status": retry(stage, slot, now),
                     "stage": stage,
@@ -169,7 +212,15 @@ def main():
     finally:
         logging.disable(previous)
     print(json.dumps(report, sort_keys=True))
-    return int(report["status"] == "unavailable")
+    return int(
+        report["status"] == "unavailable"
+        or report.get("cloud_status") == "failed"
+        or report.get("complete_coverage") is False
+        or (
+            os.environ.get("PHASE4_OPERATOR") == "cloud"
+            and report.get("same_outcome") is False
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -468,5 +468,27 @@
     "observation": "An inactive cron after the Chicago offset change matched a midnight slot four hours earlier.",
     "invariant": "Use the original trigger window for seasonal selection and the runtime for stale retry rejection.",
     "test": "test_inactive_collection_after_offset_change"
+  },
+  {
+    "id": "130-occurrence",
+    "pr": 130,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "ff6a17883790f601587fa5941823a3ee4895c45b",
+    "corrected": "6ed61f3e02ca677a28daf6734a97c6e4427a2a4c",
+    "observation": "A delayed supervisor dispatched a different collection slot when it started at the next check.",
+    "invariant": "Extend 129-dst to bind a backup to the exact supervisor cron and creation time as well as its execution window.",
+    "test": "test_late_supervisor_never_retargets"
+  },
+  {
+    "id": "130-replay",
+    "pr": 130,
+    "area": "selection",
+    "requirement": "4",
+    "failed": "ff6a17883790f601587fa5941823a3ee4895c45b",
+    "corrected": "6ed61f3e02ca677a28daf6734a97c6e4427a2a4c",
+    "observation": "An eligible local outcome concealed a cloud reviewer decision to skip the same evidence.",
+    "invariant": "Report a separate read-only cloud replay and compare the actual outcome before handoff.",
+    "test": "test_audit_replays_cloud_choices_separately"
   }
 ]

@@ -3,6 +3,7 @@
 from enum import Enum
 
 VERSION = "v2_scope"
+VERIFIER_VERSION = "v2_scope_artifacts_v1"
 
 
 class Exclusion(str, Enum):

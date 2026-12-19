@@ -446,5 +446,27 @@
     "observation": "Missing or unrelated candidates could be committed alongside a delivered brief.",
     "invariant": "Require the winning evidence revision in candidate metadata before enqueue and publication.",
     "test": "test_winning_revision_must_be_archived"
+  },
+  {
+    "id": "129-pool",
+    "pr": 129,
+    "area": "delivery",
+    "requirement": "4",
+    "failed": "8394a475dd66d338592f913be2d0a9ff3a22df7e",
+    "corrected": "7e18711ab620cee97c0009dc5dde8119864a13b3",
+    "observation": "Observations accepted missing or corrupt evidence outside the winning brief, including on quiet dates.",
+    "invariant": "Verify all frozen revision contents before counting a successful shadow observation.",
+    "test": "test_observe_requires_replayable_pool"
+  },
+  {
+    "id": "129-dst",
+    "pr": 129,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "8394a475dd66d338592f913be2d0a9ff3a22df7e",
+    "corrected": "7e18711ab620cee97c0009dc5dde8119864a13b3",
+    "observation": "An inactive cron after the Chicago offset change matched a midnight slot four hours earlier.",
+    "invariant": "Use the original trigger window for seasonal selection and the runtime for stale retry rejection.",
+    "test": "test_inactive_collection_after_offset_change"
   }
 ]

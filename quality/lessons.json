@@ -120,7 +120,7 @@
     "failed": "96ecc09580162daba3cbacab4775dfa234b42f12",
     "corrected": "f277222c4ed4269c09c75280669fbb7e3fee15ae",
     "observation": "An old change request blocked a subsequent approval.",
-    "invariant": "Evaluate each reviewer’s effective decision.",
+    "invariant": "Evaluate each reviewerâ€™s effective decision.",
     "test": "test_effective_reviews"
   },
   {
@@ -130,7 +130,7 @@
     "requirement": "G08",
     "failed": "96ecc09580162daba3cbacab4775dfa234b42f12",
     "corrected": "f277222c4ed4269c09c75280669fbb7e3fee15ae",
-    "observation": "A partial rerun lost the other side’s successful measurement.",
+    "observation": "A partial rerun lost the other sideâ€™s successful measurement.",
     "invariant": "Bind each input to its latest successful job in this run.",
     "test": "test_partial_rerun"
   },

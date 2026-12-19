@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 
 from src.shadow_collection import SHADOW_COLLECTION_TIMES
 
+CLOUD_START = date(2026, 12, 19)
+CLOUD_LAST = date(2026, 12, 23)
 CT = ZoneInfo("America/Chicago")
 TIMES = {
     "collect": (*SHADOW_COLLECTION_TIMES, time(4, 30)),

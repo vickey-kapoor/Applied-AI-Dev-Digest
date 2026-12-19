@@ -1,7 +1,14 @@
 name: Phase 4 shadow process
 
+run-name: 'process ${{ github.event.schedule || inputs.retry_slot || github.run_id }}'
+
 on:
   workflow_dispatch:
+    inputs:
+      retry_slot:
+        description: Original UTC slot for a cloud supervisor retry
+        type: string
+        required: false
   schedule:
     - cron: '0 10 * * *'
     - cron: '0 11 * * *'
@@ -44,6 +51,8 @@ jobs:
 
       - name: Run isolated process
         env:
+          PHASE4_OPERATOR: ${{ vars.PHASE4_OPERATOR }}
+          PHASE4_RETRY_SLOT: ${{ inputs.retry_slot }}
           DELIVERY_DRY_RUN: 'true'
           SHADOW_SCHEDULE: ${{ github.event.schedule }}
           SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}

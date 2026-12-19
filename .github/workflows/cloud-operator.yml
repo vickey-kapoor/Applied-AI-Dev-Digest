@@ -1,0 +1,164 @@
+name: Phase 4 cloud operator
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Operator check
+        required: true
+        type: choice
+        options: [audit, seal, retry, stop]
+  # December CST. The runner also checks the approved year and Chicago clock.
+  schedule:
+    - cron: '8 6,10,11,14,18,22 19-23 12 *'
+    - cron: '8 2 20-24 12 *'
+    - cron: '38 10,12,13 19-23 12 *'
+    - cron: '53 11,13 19-23 12 *'
+    - cron: '13 13 19-23 12 *'
+    - cron: '50 10 19-23 12 *'
+    - cron: '56 10 19-23 12 *'
+    - cron: '18 14 19-23 12 *'
+    - cron: '15 3 24 12 *'
+    - cron: '15 4 24 12 *'
+    - cron: '15 5 24 12 *'
+
+permissions:
+  contents: read
+
+env:
+  PHASE4_OPERATOR: ${{ vars.PHASE4_OPERATOR }}
+  PHASE4_START_DATE: ${{ vars.PHASE4_START_DATE }}
+  PHASE4_SHADOW_ENABLED: ${{ vars.PHASE4_SHADOW_ENABLED }}
+  DELIVERY_DRY_RUN: 'true'
+
+jobs:
+  retry:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'retry' || github.event.schedule == '8 6,10,11,14,18,22 19-23 12 *' || github.event.schedule == '8 2 20-24 12 *' || github.event.schedule == '38 10,12,13 19-23 12 *' || github.event.schedule == '53 11,13 19-23 12 *' || github.event.schedule == '13 13 19-23 12 *') && vars.PHASE4_OPERATOR == 'cloud' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: phase4-supervisor-retry
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Run retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m src.cloud_operator retry > operator.json
+      - name: Retain redacted result
+        if: ${{ !cancelled() && hashFiles('operator.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-retry-${{ github.run_attempt }}
+          path: operator.json
+
+  seal:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'seal' || github.event.schedule == '50 10 19-23 12 *' || github.event.schedule == '56 10 19-23 12 *') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: phase4-supervisor-seal
+      cancel-in-progress: false
+    environment: digest-shadow
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Run seal
+        env:
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+        run: python -m src.cloud_operator seal > operator.json
+      - name: Retain redacted result
+        if: ${{ !cancelled() && hashFiles('operator.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-seal-${{ github.run_attempt }}
+          path: operator.json
+
+  audit:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'audit' || github.event.schedule == '18 14 19-23 12 *') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: phase4-supervisor-audit
+      cancel-in-progress: false
+    environment: digest-shadow-readonly
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Run audit
+        env:
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          SHADOW_KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          SHADOW_KV_REST_READ_ONLY_TOKEN: ${{ secrets.SHADOW_KV_REST_READ_ONLY_TOKEN }}
+        run: python -m src.cloud_operator audit > operator.json
+      - name: Retain redacted result
+        if: ${{ !cancelled() && hashFiles('operator.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-audit-${{ github.run_attempt }}
+          path: operator.json
+
+  stop:
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' && (vars.PHASE4_OPERATOR == 'verify' || vars.PHASE4_OPERATOR == 'cloud') && (inputs.action == 'stop' || github.event.schedule == '15 3 24 12 *' || github.event.schedule == '15 4 24 12 *' || github.event.schedule == '15 5 24 12 *') && vars.PHASE4_OPERATOR == 'cloud' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: phase4-supervisor-stop
+      cancel-in-progress: false
+    environment: digest-shadow-stop
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Run stop
+        env:
+          GH_TOKEN: ${{ secrets.PHASE4_SHUTDOWN_TOKEN }}
+        run: python -m src.cloud_operator stop > operator.json
+      - name: Retain redacted result
+        if: ${{ !cancelled() && hashFiles('operator.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-stop-${{ github.run_attempt }}
+          path: operator.json

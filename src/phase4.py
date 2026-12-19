@@ -64,6 +64,21 @@ def _run(stage, created, clock):
     )
     if slot is None:
         return {"status": "inactive"}
+    expected = ENV.get("PHASE4_RETRY_SLOT")
+    if expected and (
+        event != "workflow_dispatch"
+        or slot.isoformat() != expected
+        or ENV.get("PHASE4_OPERATOR") != "cloud"
+    ):
+        raise ValueError("Retry no longer belongs to this slot")
+    mode = ENV.get("PHASE4_OPERATOR", "") or "local"
+    if mode not in ("local", "verify", "cloud"):
+        raise ValueError("Unknown shadow operator")
+    if mode != "local":
+        from src.cloud_inputs import START
+
+        if ENV["PHASE4_START_DATE"] != str(START):
+            raise ValueError("Unauthorized cloud window")
     reader = _reader(stage)
     day = slot.astimezone(CT).date()
     cutoff = instant(day, time(5))
@@ -96,7 +111,14 @@ def _run(stage, created, clock):
     from src.phase4_observe import observe
     from src.shadow_recovery_dispatch import parse_history, Delivery
 
-    delivery, history = parse_history(_reviewed("PHASE4_HISTORY"), day)
+    if mode == "cloud":
+        from src.cloud_inputs import load
+
+        history, rows, checksum = load(reader._raw, day)
+        meta["cloud_review"] = checksum
+        delivery = Delivery.PENDING
+    else:
+        delivery, history = parse_history(_reviewed("PHASE4_HISTORY"), day)
     if delivery != Delivery.PENDING:
         return {**meta, "status": "held"}
     if stage == "deliver":
@@ -106,7 +128,10 @@ def _run(stage, created, clock):
     from src.phase4_prepare import prepare
     from src.shadow_preparation import _shadow_redis
 
-    rows = json.loads(_reviewed("PHASE4_RESPONSES"), object_pairs_hook=unique_fields)
+    if mode != "cloud":
+        rows = json.loads(
+            _reviewed("PHASE4_RESPONSES"), object_pairs_hook=unique_fields
+        )
     if not isinstance(rows, dict):
         raise ValueError("Invalid replies")
     with _shadow_redis():

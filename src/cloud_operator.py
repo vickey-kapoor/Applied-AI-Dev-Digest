@@ -1,0 +1,176 @@
+"""Bounded GitHub Actions supervisor for the December shadow window."""
+
+import json
+import os
+import logging
+import subprocess
+import sys
+from datetime import datetime, time, timedelta, timezone
+from src.phase4_schedule import CT, TIMES, instant, cron
+from src.phase4_schedule import CLOUD_START as START, CLOUD_LAST as LAST
+
+REPO = "vickey-kapoor/Applied-AI-Dev-Digest"
+
+
+def gh(*args):
+    return (
+        subprocess.check_output(["gh", *args], stderr=subprocess.PIPE, timeout=30)
+        .decode()
+        .strip()
+    )
+
+
+def _runs(stage, slot):
+    pages = json.loads(
+        gh(
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{REPO}/actions/workflows/{stage}.yml/runs?branch=main&created={slot.date()}&per_page=100",
+        )
+    )
+    if (
+        not pages
+        or sum(len(page["workflow_runs"]) for page in pages) != pages[0]["total_count"]
+    ):
+        raise ValueError("Incomplete run history")
+    return [r for page in pages for r in page["workflow_runs"]]
+
+
+def retry(stage, slot, now):
+    stamp = slot.isoformat()
+    for run in _runs(stage, slot):
+        created = datetime.fromisoformat(run["created_at"])
+        if not slot <= created <= now + timedelta(minutes=2):
+            continue
+        if run["event"] == "workflow_dispatch":
+            # A manual run also consumes the backup opportunity.
+            return "manual"
+        if (
+            run["event"] == "schedule"
+            and run["display_title"] == f"{stage} {cron(stage, slot)}"
+        ):
+            if run["status"] != "completed" or run["conclusion"] == "success":
+                return "covered"
+    gh(
+        "workflow",
+        "run",
+        stage + ".yml",
+        "--repo",
+        REPO,
+        "--ref",
+        "main",
+        "-f",
+        "retry_slot=" + stamp,
+    )
+    return "dispatched"
+
+
+def audit(day):
+    from src.phase4 import _reader
+    from src.cloud_inputs import load
+    from src.daily_snapshot import _decode_snapshot, _key
+    from src.phase4_observe import observe
+    from src.shadow_collection import SHADOW_NAMESPACE as NS
+
+    get = _reader("deliver")._raw
+    history, rows, digest = load(get, day)
+    snapshot = _decode_snapshot(get(_key(NS, day)), day)
+    if not snapshot or not set(snapshot["inputs"]["revisions"]) <= rows.keys():
+        raise ValueError("Incomplete review")
+    report = observe(get, instant(day, time(5)), history)
+    if report["status"] not in {"skipped", "eligible"}:
+        raise ValueError("Unresolved day")
+    return {
+        **report,
+        "cloud_review": digest,
+        "coverage": snapshot["inputs"]["coverage"],
+    }
+
+
+def operate(action, clock):
+    env = os.environ
+    mode = env.get("PHASE4_OPERATOR")
+    if (
+        env["GITHUB_REPOSITORY"] != REPO
+        or env["GITHUB_REF"] != "refs/heads/main"
+        or env["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch")
+        or env["PHASE4_SHADOW_ENABLED"] != "true"
+        or env["DELIVERY_DRY_RUN"] != "true"
+        or env["PHASE4_START_DATE"] != str(START)
+        or mode not in {"cloud", "verify"}
+    ):
+        raise ValueError("Disabled")
+    now = clock()
+    here = now.astimezone(CT)
+    day = here.date()
+    if action == "stop":
+        if mode != "cloud" or not instant(LAST, time(21)) <= now < instant(
+            LAST + timedelta(days=1), time(0)
+        ):
+            return {"status": "inactive"}
+
+        def variable(name):
+            return gh("variable", "get", name, "--repo", REPO)
+
+        if (
+            variable("PHASE4_START_DATE") != str(START)
+            or variable("PHASE4_OPERATOR") != "cloud"
+        ):
+            raise ValueError("Window changed")
+        gh(
+            "variable",
+            "set",
+            "PHASE4_SHADOW_ENABLED",
+            "--repo",
+            REPO,
+            "--body",
+            "false",
+        )
+        if variable("PHASE4_SHADOW_ENABLED") != "false":
+            raise RuntimeError("Shutdown not confirmed")
+        return {"status": "disabled"}
+    if not START <= day <= LAST:
+        return {"status": "inactive"}
+    if action == "audit":
+        if here.time() < time(8):
+            return {"status": "inactive"}
+        return audit(day)
+    if action == "seal":
+        from src.phase4 import _reader
+        from src.cloud_inputs import seal
+        from src.shadow_preparation import _shadow_redis
+
+        get = _reader("process")._raw
+        with _shadow_redis():
+            return seal(get, clock)
+    if action != "retry" or mode != "cloud":
+        return {"status": "inactive"}
+    # At most one target at any instant. Never retarget a delayed dispatch.
+    for stage, times in TIMES.items():
+        for at in times:
+            slot = instant(day, at)
+            if timedelta(minutes=7) <= now - slot < timedelta(minutes=15):
+                return {
+                    "status": retry(stage, slot, now),
+                    "stage": stage,
+                    "slot": slot.isoformat(),
+                }
+    return {"status": "inactive"}
+
+
+def main():
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        report = operate(sys.argv[1], lambda: datetime.now(timezone.utc))
+    except Exception:
+        report = {"status": "unavailable"}
+    finally:
+        logging.disable(previous)
+    print(json.dumps(report, sort_keys=True))
+    return int(report["status"] == "unavailable")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

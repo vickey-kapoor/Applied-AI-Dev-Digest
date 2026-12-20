@@ -306,10 +306,62 @@ def test_in_progress_latest_sweep_with_older_items_blocks_publish(
     )
 
     with _live_openai_key():
-        with pytest.raises(ValueError, match="still in progress"):
+        with pytest.raises(ValueError, match="incomplete coverage"):
             live.run_live_review(
                 _at(CLOUD_START, 4, 38),
                 client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
+            )
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
+
+
+def test_failed_latest_sweep_with_older_items_blocks_publish(monkeypatch, tmp_path):
+    """Codex P2 #4: a retryable failed 04:30 source must block publish even when
+    an older 04:00 run already populated revisions."""
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+    assert run("collect", "04:00", CLOUD_START)["status"] == "confirmed"
+
+    def failing_adapters():
+        def broken(*_args):
+            raise RuntimeError("transient fetch failure")
+
+        return {"blog": broken}
+
+    for module in (collect_digest, phase4_prepare, live):
+        monkeypatch.setattr(module, "curated_blog_adapters", failing_adapters)
+
+    assert run("collect", "04:30", CLOUD_START)["status"] == "incomplete"
+    with _live_openai_key():
+        with pytest.raises(ValueError, match="incomplete coverage"):
+            live.run_live_review(
+                _at(CLOUD_START, 4, 38),
+                client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
+            )
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
+
+
+def test_oversized_packet_fails_closed_before_publishing(monkeypatch, tmp_path):
+    """Codex P2 #5: reject packets exceeding cloud_inputs' 512,000-byte limit."""
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+    assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
+
+    # Case 1: aggregate size check trips before starting a draft call.
+    monkeypatch.setattr(live, "MAX_INBOX_BYTES", 10)
+    client, calls = _mock_openai_client(lambda _: [dict(ROW, index=0)], DRAFT)
+    with _live_openai_key():
+        with pytest.raises(ValueError, match="exceed inbox size limit"):
+            live.run_live_review(
+                _at(CLOUD_START, 4, 38), client_factory=lambda _key: client
+            )
+    assert len(calls) == 1  # stopped before draft call
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
+
+    # Case 2: final serialized packet size check trips before SET NX.
+    monkeypatch.setattr(live, "MAX_INBOX_BYTES", 500)
+    client2, _ = _mock_openai_client(lambda _: [dict(ROW, index=0)], DRAFT)
+    with _live_openai_key():
+        with pytest.raises(ValueError, match="exceeds size limit"):
+            live.run_live_review(
+                _at(CLOUD_START, 4, 38), client_factory=lambda _key: client2
             )
     assert cloud_inputs.key(CLOUD_START, "inbox") not in db
 

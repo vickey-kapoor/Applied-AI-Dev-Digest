@@ -39,6 +39,7 @@ from src.shadow_redis_readiness import SHADOW_IDENTITY_KEY
 
 REPO = "vickey-kapoor/Applied-AI-Dev-Digest"
 INBOX_TTL_SECONDS = 86_400
+MAX_INBOX_BYTES = 512_000
 ASSESS_BATCH_SIZE = 10
 MAX_LIVE_CANDIDATES = 60
 MAX_LIVE_DRAFTS = 12
@@ -191,14 +192,21 @@ def _assess_and_draft(
 
     drafts_by_rev: dict[str, dict[str, str]] = {}
     draft_calls = 0
+    estimated_bytes = len(
+        json.dumps(assessments_by_rev, allow_nan=False).encode("utf-8")
+    )
     for item in eligible_items:
         _check_deadline(clock, deadline)
+        if estimated_bytes > MAX_INBOX_BYTES:
+            raise ValueError("Live shadow responses exceed inbox size limit")
         before = recorder.calls
         drafted = draft_candidate(cast(OpenAI, recorder), item, v2=True)
         draft_calls += recorder.calls - before
-        drafts_by_rev[item.revision] = {
-            BRIEF_NAMES[field]: drafted[field] for field in DRAFT_FIELDS
-        }
+        draft_payload = {BRIEF_NAMES[field]: drafted[field] for field in DRAFT_FIELDS}
+        estimated_bytes += len(
+            json.dumps(draft_payload, allow_nan=False).encode("utf-8")
+        )
+        drafts_by_rev[item.revision] = draft_payload
 
     responses = {
         item.revision: {
@@ -260,10 +268,8 @@ def run_live_review(
     with _shadow_redis():
         pool, coverage = _collect_pool(cutoff)
 
-    if "pending" in coverage.values():
-        raise ValueError("Latest pre-cutoff collection sweep is still in progress")
-    if not pool and set(coverage.values()) != {"confirmed"}:
-        raise ValueError("Cannot publish empty inbox with incomplete coverage")
+    if set(coverage.values()) != {"confirmed"}:
+        raise ValueError("Cannot publish inbox with incomplete coverage")
 
     if pool:
         if len(pool) > MAX_LIVE_CANDIDATES:
@@ -287,6 +293,8 @@ def run_live_review(
         "delivery": "pending",
         "responses": responses,
     }
+    if len(json.dumps(packet, allow_nan=False).encode("utf-8")) > MAX_INBOX_BYTES:
+        raise ValueError("Serialized cloud inbox packet exceeds size limit")
     with _shadow_redis():
         published = kv_set_if_absent(cloud_key(day, "inbox"), packet, INBOX_TTL_SECONDS)
     if not published:

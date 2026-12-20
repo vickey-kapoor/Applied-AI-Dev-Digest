@@ -281,6 +281,39 @@ def test_incomplete_empty_sweep_fails_closed(monkeypatch, tmp_path):
     assert cloud_inputs.key(CLOUD_START, "inbox") not in db
 
 
+def test_in_progress_latest_sweep_with_older_items_blocks_publish(
+    monkeypatch, tmp_path
+):
+    """Codex P2 #3: an in-progress 04:30 sweep (pending source) must block publish
+    even when an older 04:00 run already populated revisions."""
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+    assert run("collect", "04:00", CLOUD_START)["status"] == "confirmed"
+
+    # Simulate 04:30 manifest created at sweep start before observations finish.
+    slot_0430 = instant(CLOUD_START, time(4, 30))
+    run_key = collection_runner._key(
+        live.NS, collect_digest.collection_run_id(slot_0430)
+    )
+    db[run_key] = json.dumps(
+        {
+            "run": {
+                "run_id": collect_digest.collection_run_id(slot_0430),
+                "started_at": slot_0430.isoformat(),
+                "sources": ["blog"],
+            },
+            "observations": {},
+        }
+    )
+
+    with _live_openai_key():
+        with pytest.raises(ValueError, match="still in progress"):
+            live.run_live_review(
+                _at(CLOUD_START, 4, 38),
+                client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
+            )
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
+
+
 def test_batching_and_caps(monkeypatch, tmp_path):
     live, run, _, _ = _configure_live_env(monkeypatch, tmp_path)
     monkeypatch.setattr(live, "ASSESS_BATCH_SIZE", 2)

@@ -260,6 +260,8 @@ def run_live_review(
     with _shadow_redis():
         pool, coverage = _collect_pool(cutoff)
 
+    if "pending" in coverage.values():
+        raise ValueError("Latest pre-cutoff collection sweep is still in progress")
     if not pool and set(coverage.values()) != {"confirmed"}:
         raise ValueError("Cannot publish empty inbox with incomplete coverage")
 

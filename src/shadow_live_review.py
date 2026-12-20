@@ -15,13 +15,13 @@ from typing import Any, cast
 
 from openai import OpenAI
 
+from src import constants
 from src.brief_model import draft_candidate
 from src.cloud_inputs import LEDGER, _history, key as cloud_key
 from src.collect_digest import collection_run_id
 from src.collection_runner import read_run
 from src.collection_schedule import expected_collection_slots
 from src.collection_store import _utc, read_revision
-from src import constants
 from src.daily_snapshot import _LOOKBACK
 from src.editorial_model import assess_editorial_pool
 from src.editorial_scope import BRIEF_NAMES
@@ -29,6 +29,7 @@ from src.fetchers.blog_adapter import curated_blog_adapters
 from src.kv_client import kv_set_if_absent
 from src.openai_call import _int_or_none, unique_fields
 from src.phase4_schedule import CLOUD_LAST, CLOUD_START, CT, TIMES, instant
+from src.preparation_stage import _manifests
 from src.prepare_snapshot import PreparationEvidence, decode_evidence
 from src.prepared_brief import DRAFT_FIELDS
 from src.shadow_collection import SHADOW_NAMESPACE as NS
@@ -108,23 +109,18 @@ def _collect_pool(
     slots = expected_collection_slots(
         cutoff_utc - _LOOKBACK, cutoff_utc, TIMES["collect"]
     )
-    sources = curated_blog_adapters()
-    coverage = dict.fromkeys(sources, "pending")
+    if read_run(NS, collection_run_id(slots[-1])) is None:
+        raise ValueError("Latest pre-cutoff collection sweep is still pending")
+    expected_sources = tuple(sorted(curated_blog_adapters()))
+    coverage = dict.fromkeys(expected_sources, "pending")
     latest_runs: dict[str, tuple[datetime, str]] = {}
     observations: dict[str, datetime] = {}
 
-    for slot in slots:
-        manifest = read_run(NS, collection_run_id(slot))
-        if manifest is None:
-            continue
+    for manifest in _manifests(NS, slots, cutoff_utc, expected_sources):
         started_at = datetime.fromisoformat(
             _utc(datetime.fromisoformat(manifest["run"]["started_at"]))
         )
-        if started_at > cutoff_utc:
-            continue
-        for source in manifest["run"]["sources"]:
-            if source not in coverage:
-                continue
+        for source in expected_sources:
             result = manifest["observations"].get(source)
             status = "pending"
             if result is not None:
@@ -139,21 +135,14 @@ def _collect_pool(
                                 observations.get(revision, observed_at), observed_at
                             )
             latest = latest_runs.get(source)
-            if latest is None or started_at > latest[0]:
+            if latest is None or started_at >= latest[0]:
                 latest_runs[source] = (started_at, status)
-            elif started_at == latest[0]:
-                latest_runs[source] = (
-                    started_at,
-                    status if status == latest[1] else "pending",
-                )
 
     for source, (_, status) in latest_runs.items():
         coverage[source] = status
 
     pool: list[PreparationEvidence] = []
-    for revision, collected_at in sorted(observations.items()):
-        if datetime.fromisoformat(_utc(collected_at)) > cutoff_utc:
-            continue
+    for revision in sorted(observations):
         record = read_revision(NS, revision)
         evidence = decode_evidence(revision, record)
         if cutoff_utc - _LOOKBACK <= evidence.published_at <= cutoff_utc:
@@ -165,19 +154,25 @@ def _default_client_factory(api_key: str) -> Any:
     return OpenAI(api_key=api_key, max_retries=1, timeout=60.0)
 
 
+def _check_deadline(clock: Callable[[], datetime], deadline: datetime) -> None:
+    if clock() >= deadline:
+        raise ValueError("Live review finished after inbox deadline")
+
+
 def _assess_and_draft(
     client: Any,
     pool: list[PreparationEvidence],
+    *,
+    clock: Callable[[], datetime],
+    deadline: datetime,
 ) -> tuple[dict[str, dict[str, dict[str, Any]]], int, int, int, dict[str, int]]:
-    if len(pool) > MAX_LIVE_CANDIDATES:
-        raise ValueError("Candidate pool exceeds live shadow cap")
-
     recorder = _RecordingClient(client)
     assessments_by_rev: dict[str, dict[str, Any]] = {}
     eligible_items: list[PreparationEvidence] = []
     assessment_calls = 0
 
     for offset in range(0, len(pool), ASSESS_BATCH_SIZE):
+        _check_deadline(clock, deadline)
         batch = tuple(pool[offset : offset + ASSESS_BATCH_SIZE])
         before = recorder.calls
         judgments = assess_editorial_pool(cast(OpenAI, recorder), batch, v2=True)
@@ -197,6 +192,7 @@ def _assess_and_draft(
     drafts_by_rev: dict[str, dict[str, str]] = {}
     draft_calls = 0
     for item in eligible_items:
+        _check_deadline(clock, deadline)
         before = recorder.calls
         drafted = draft_candidate(cast(OpenAI, recorder), item, v2=True)
         draft_calls += recorder.calls - before
@@ -246,7 +242,8 @@ def run_live_review(
     day = now.astimezone(CT).date()
     if not CLOUD_START <= day <= CLOUD_LAST:
         return {"status": "inactive"}
-    if not instant(day, time(4, 30)) <= now < instant(day, time(4, 50)):
+    deadline = instant(day, time(4, 50))
+    if not instant(day, time(4, 30)) <= now < deadline:
         raise ValueError("Outside live review window")
 
     reader = _reader()
@@ -271,7 +268,7 @@ def run_live_review(
             raise ValueError("Candidate pool exceeds live shadow cap")
         factory = client_factory or _default_client_factory
         responses, eligible, assessment_calls, draft_calls, usage = _assess_and_draft(
-            factory(api_key), pool
+            factory(api_key), pool, clock=clock, deadline=deadline
         )
     else:
         responses = {}
@@ -280,8 +277,7 @@ def run_live_review(
         draft_calls = 0
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
-    if clock() >= instant(day, time(4, 50)):
-        raise ValueError("Live review finished after inbox deadline")
+    _check_deadline(clock, deadline)
 
     packet = {
         "namespace": NS,

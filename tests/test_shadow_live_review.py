@@ -235,14 +235,50 @@ def test_confirmed_empty_collection_publishes_empty_inbox_with_zero_calls(
     assert result["usage"]["total_tokens"] == 0
 
 
-def test_incomplete_empty_collection_fails_closed(monkeypatch, tmp_path):
-    live, _, _, _ = _configure_live_env(monkeypatch, tmp_path)
+def test_missing_latest_sweep_keeps_coverage_pending_and_blocks_publish(
+    monkeypatch, tmp_path
+):
+    """Codex P2 #1: an older empty 04:00 run must never mask a missing 04:30 sweep."""
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+
+    def empty_adapters():
+        return {"blog": lambda *_: source_collection.SourcePage((), "cursor")}
+
+    for module in (collect_digest, phase4_prepare, live):
+        monkeypatch.setattr(module, "curated_blog_adapters", empty_adapters)
+
+    # Older 04:00 slot succeeded (empty), but 04:30 sweep has not run yet.
+    assert run("collect", "04:00", CLOUD_START)["status"] == "confirmed"
+    with _live_openai_key():
+        with pytest.raises(ValueError, match="still pending"):
+            live.run_live_review(
+                _at(CLOUD_START, 4, 38),
+                client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
+            )
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
+
+
+def test_incomplete_empty_sweep_fails_closed(monkeypatch, tmp_path):
+    """When 04:30 sweep ran but its source failed, refuse empty inbox publication."""
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+
+    def failing_adapters():
+        def broken(*_args):
+            raise RuntimeError("feed timeout")
+
+        return {"blog": broken}
+
+    for module in (collect_digest, phase4_prepare, live):
+        monkeypatch.setattr(module, "curated_blog_adapters", failing_adapters)
+
+    assert run("collect", "04:30", CLOUD_START)["status"] == "incomplete"
     with _live_openai_key():
         with pytest.raises(ValueError, match="incomplete coverage"):
             live.run_live_review(
                 _at(CLOUD_START, 4, 38),
                 client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
             )
+    assert cloud_inputs.key(CLOUD_START, "inbox") not in db
 
 
 def test_batching_and_caps(monkeypatch, tmp_path):
@@ -375,19 +411,37 @@ def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, caps
         assert json.loads(out) == {"status": "unavailable"}
         assert "sk-test-shadow-only" not in out
 
+        # CLI main() exits 0 when run_live_review returns inactive/existing/published.
+        monkeypatch.setattr(
+            live, "run_live_review", lambda _clock: {"status": "inactive"}
+        )
+        assert live.main() == 0
+        assert json.loads(capsys.readouterr().out) == {"status": "inactive"}
 
-def test_deadline_and_conflicting_inbox_fail_closed(monkeypatch, tmp_path):
+
+def test_deadline_stops_drafts_and_conflicting_inbox_fails_closed(
+    monkeypatch, tmp_path
+):
+    """Codex P2 #2: stop starting paid draft requests once 04:50 deadline passes."""
     live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
 
-    # Clock crosses 04:50 deadline during model calls -> refuse to publish.
-    ticks = iter([_at(CLOUD_START, 4, 48)(), _at(CLOUD_START, 4, 50)()])
-    client, _ = _mock_openai_client(lambda _: [dict(REJECTED_ROW, index=0)])
+    # Tick 1 (entry): 04:49 -> Tick 2 (before assessment): 04:49 ->
+    # Tick 3 (before draft): 04:50 -> stops BEFORE starting any draft call!
+    ticks = iter(
+        [
+            _at(CLOUD_START, 4, 49)(),
+            _at(CLOUD_START, 4, 49)(),
+            _at(CLOUD_START, 4, 50)(),
+        ]
+    )
+    client, calls = _mock_openai_client(lambda _: [dict(ROW, index=0)], DRAFT)
     with _live_openai_key():
         with pytest.raises(ValueError, match="deadline"):
             live.run_live_review(
                 lambda: next(ticks), client_factory=lambda _key: client
             )
+    assert len(calls) == 1  # assessment ran, 0 draft calls started after 04:50
 
     # Concurrent writer populates inbox between read and SET NX -> fail closed.
     inbox_key = cloud_inputs.key(CLOUD_START, "inbox")
@@ -399,6 +453,33 @@ def test_deadline_and_conflicting_inbox_fail_closed(monkeypatch, tmp_path):
     with _live_openai_key():
         with pytest.raises(ValueError, match="Conflicting cloud inbox"):
             live.run_live_review(_at(CLOUD_START, 4, 38), client_factory=race_client)
+
+
+def test_recording_client_and_default_factory_helpers(monkeypatch):
+    live = _api()
+    # Malformed choice payload does not crash _RecordingClient.
+    inner = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=lambda **_: SimpleNamespace(choices=[], usage=None)
+            )
+        )
+    )
+    rec = live._RecordingClient(inner)
+    rec.chat.completions.create(model="test")
+    assert rec.calls == 1
+    assert rec.last_content == ""
+    assert rec.total_tokens == 0
+
+    captured = {}
+
+    def fake_openai(**kwargs):
+        captured.update(kwargs)
+        return "fake-client"
+
+    monkeypatch.setattr(live, "OpenAI", fake_openai)
+    assert live._default_client_factory("sk-test") == "fake-client"
+    assert captured == {"api_key": "sk-test", "max_retries": 1, "timeout": 60.0}
 
 
 def test_shadow_live_review_workflow_security_contract():

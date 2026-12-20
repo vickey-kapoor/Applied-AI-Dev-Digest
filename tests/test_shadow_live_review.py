@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,6 @@ from src import (
     collect_digest,
     collection_runner,
     phase4_prepare,
-    shadow_live_review,
     source_collection,
 )
 from src.phase4_schedule import CLOUD_LAST, CLOUD_START, instant
@@ -32,6 +32,13 @@ REJECTED_ROW = dict(
     evidence=0,
     project_fit=False,
 )
+
+
+def _api():
+    assert importlib.util.find_spec("src.shadow_live_review")
+    from src import shadow_live_review
+
+    return shadow_live_review
 
 
 def _mock_openai_client(assessment_rows, draft_payload=None):
@@ -84,16 +91,17 @@ def _live_openai_key(key: str = "sk-test-shadow-only"):
 
 
 def _configure_live_env(monkeypatch, tmp_path, day=CLOUD_START):
+    live = _api()
     run, db = setup_run(monkeypatch)
     os.environ.update(
-        GITHUB_REPOSITORY=shadow_live_review.REPO,
+        GITHUB_REPOSITORY=live.REPO,
         PHASE4_OPERATOR="cloud",
         PHASE4_START_DATE=str(CLOUD_START),
         PHASE4_LIVE_OPENAI_ENABLED="true",
         SHADOW_KV_REST_API_TOKEN="secret",
     )
     monkeypatch.setattr(
-        shadow_live_review,
+        live,
         "curated_blog_adapters",
         collect_digest.curated_blog_adapters,
     )
@@ -114,8 +122,8 @@ def _configure_live_env(monkeypatch, tmp_path, day=CLOUD_START):
         encoding="utf-8",
     )
     monkeypatch.setattr(cloud_inputs, "LEDGER", ledger_path)
-    monkeypatch.setattr(shadow_live_review, "LEDGER", ledger_path)
-    return run, db, ledger_path
+    monkeypatch.setattr(live, "LEDGER", ledger_path)
+    return live, run, db, ledger_path
 
 
 def _at(day: date, hour: int, minute: int = 0):
@@ -125,14 +133,14 @@ def _at(day: date, hour: int, minute: int = 0):
 def test_end_to_end_live_review_through_seal_process_deliver_audit(
     monkeypatch, tmp_path
 ):
-    run, _, _ = _configure_live_env(monkeypatch, tmp_path)
+    live, run, _, _ = _configure_live_env(monkeypatch, tmp_path)
     collected = run("collect", "04:30", CLOUD_START)
     assert collected["status"] == "confirmed"
     assert len(collected["revisions"]) == 1
 
     client, calls = _mock_openai_client(lambda _: [dict(ROW, index=0)], DRAFT)
     with _live_openai_key():
-        result = shadow_live_review.run_live_review(
+        result = live.run_live_review(
             _at(CLOUD_START, 4, 38), client_factory=lambda _key: client
         )
     assert result["status"] == "published"
@@ -150,7 +158,7 @@ def test_end_to_end_live_review_through_seal_process_deliver_audit(
 
     # Second run before seal is idempotent and makes zero extra model calls.
     with _live_openai_key():
-        again = shadow_live_review.run_live_review(
+        again = live.run_live_review(
             _at(CLOUD_START, 4, 42),
             client_factory=lambda _key: pytest.fail("Should not call OpenAI again"),
         )
@@ -178,12 +186,12 @@ def test_end_to_end_live_review_through_seal_process_deliver_audit(
 
 
 def test_quiet_day_makes_zero_draft_calls_and_passes_pipeline(monkeypatch, tmp_path):
-    run, _, _ = _configure_live_env(monkeypatch, tmp_path)
+    live, run, _, _ = _configure_live_env(monkeypatch, tmp_path)
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
 
     client, calls = _mock_openai_client(lambda _: [dict(REJECTED_ROW, index=0)])
     with _live_openai_key():
-        result = shadow_live_review.run_live_review(
+        result = live.run_live_review(
             _at(CLOUD_START, 4, 38), client_factory=lambda _key: client
         )
     assert result["status"] == "published"
@@ -204,17 +212,17 @@ def test_quiet_day_makes_zero_draft_calls_and_passes_pipeline(monkeypatch, tmp_p
 def test_confirmed_empty_collection_publishes_empty_inbox_with_zero_calls(
     monkeypatch, tmp_path
 ):
-    run, _, _ = _configure_live_env(monkeypatch, tmp_path)
+    live, run, _, _ = _configure_live_env(monkeypatch, tmp_path)
 
     def empty_adapters():
         return {"blog": lambda *_: source_collection.SourcePage((), "cursor")}
 
-    for module in (collect_digest, phase4_prepare, shadow_live_review):
+    for module in (collect_digest, phase4_prepare, live):
         monkeypatch.setattr(module, "curated_blog_adapters", empty_adapters)
 
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
     with _live_openai_key():
-        result = shadow_live_review.run_live_review(
+        result = live.run_live_review(
             _at(CLOUD_START, 4, 38),
             client_factory=lambda _key: pytest.fail(
                 "Empty pool must make 0 OpenAI calls"
@@ -228,18 +236,18 @@ def test_confirmed_empty_collection_publishes_empty_inbox_with_zero_calls(
 
 
 def test_incomplete_empty_collection_fails_closed(monkeypatch, tmp_path):
-    _configure_live_env(monkeypatch, tmp_path)
+    live, _, _, _ = _configure_live_env(monkeypatch, tmp_path)
     with _live_openai_key():
         with pytest.raises(ValueError, match="incomplete coverage"):
-            shadow_live_review.run_live_review(
+            live.run_live_review(
                 _at(CLOUD_START, 4, 38),
                 client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
             )
 
 
 def test_batching_and_caps(monkeypatch, tmp_path):
-    run, _, _ = _configure_live_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(shadow_live_review, "ASSESS_BATCH_SIZE", 2)
+    live, run, _, _ = _configure_live_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(live, "ASSESS_BATCH_SIZE", 2)
 
     def three_adapters():
         return {
@@ -254,7 +262,7 @@ def test_batching_and_caps(monkeypatch, tmp_path):
             )
         }
 
-    for module in (collect_digest, phase4_prepare, shadow_live_review):
+    for module in (collect_digest, phase4_prepare, live):
         monkeypatch.setattr(module, "curated_blog_adapters", three_adapters)
 
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
@@ -266,7 +274,7 @@ def test_batching_and_caps(monkeypatch, tmp_path):
 
     client, _ = _mock_openai_client(batch_rows, DRAFT)
     with _live_openai_key():
-        result = shadow_live_review.run_live_review(
+        result = live.run_live_review(
             _at(CLOUD_START, 4, 38), client_factory=lambda _key: client
         )
     assert result["revisions"] == 3
@@ -276,47 +284,45 @@ def test_batching_and_caps(monkeypatch, tmp_path):
 
 
 def test_candidate_and_draft_caps_fail_closed(monkeypatch, tmp_path):
-    run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
 
-    monkeypatch.setattr(shadow_live_review, "MAX_LIVE_CANDIDATES", 0)
+    monkeypatch.setattr(live, "MAX_LIVE_CANDIDATES", 0)
     with _live_openai_key():
         with pytest.raises(ValueError, match="Candidate pool exceeds"):
-            shadow_live_review.run_live_review(
+            live.run_live_review(
                 _at(CLOUD_START, 4, 38),
                 client_factory=lambda _key: pytest.fail(
                     "Cap check must precede API call"
                 ),
             )
 
-    monkeypatch.setattr(shadow_live_review, "MAX_LIVE_CANDIDATES", 60)
-    monkeypatch.setattr(shadow_live_review, "MAX_LIVE_DRAFTS", 0)
+    monkeypatch.setattr(live, "MAX_LIVE_CANDIDATES", 60)
+    monkeypatch.setattr(live, "MAX_LIVE_DRAFTS", 0)
     client, _ = _mock_openai_client(lambda _: [dict(ROW, index=0)], DRAFT)
     with _live_openai_key():
         with pytest.raises(ValueError, match="draft cap"):
-            shadow_live_review.run_live_review(
+            live.run_live_review(
                 _at(CLOUD_START, 4, 38), client_factory=lambda _key: client
             )
     assert cloud_inputs.key(CLOUD_START, "inbox") not in db
 
 
 def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, capsys):
-    run, _, ledger_path = _configure_live_env(monkeypatch, tmp_path)
+    live, run, _, ledger_path = _configure_live_env(monkeypatch, tmp_path)
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
 
     with _live_openai_key():
         # Outside the authorized 5-day window returns inactive cleanly.
         outside = CLOUD_LAST + timedelta(days=1)
-        assert shadow_live_review.run_live_review(_at(outside, 4, 38)) == {
-            "status": "inactive"
-        }
+        assert live.run_live_review(_at(outside, 4, 38)) == {"status": "inactive"}
 
         # Naive clock or outside 04:30-04:50 CT fails closed.
         with pytest.raises(ValueError, match="timezone-aware"):
-            shadow_live_review.run_live_review(lambda: datetime(2026, 12, 19, 10, 38))
+            live.run_live_review(lambda: datetime(2026, 12, 19, 10, 38))
         for hh, mm in ((4, 29), (4, 50), (5, 1)):
             with pytest.raises(ValueError, match="Outside live review window"):
-                shadow_live_review.run_live_review(_at(CLOUD_START, hh, mm))
+                live.run_live_review(_at(CLOUD_START, hh, mm))
 
         # Forbidden credentials and invalid flags fail closed before any model call.
         for key, value in (
@@ -335,7 +341,7 @@ def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, caps
             with monkeypatch.context() as m:
                 m.setenv(key, value)
                 with pytest.raises(ValueError):
-                    shadow_live_review.run_live_review(
+                    live.run_live_review(
                         _at(CLOUD_START, 4, 38),
                         client_factory=lambda _key: pytest.fail("Must not call OpenAI"),
                     )
@@ -356,7 +362,7 @@ def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, caps
             encoding="utf-8",
         )
         with pytest.raises(ValueError, match="Stale"):
-            shadow_live_review.run_live_review(
+            live.run_live_review(
                 _at(CLOUD_START, 4, 38),
                 client_factory=lambda _key: pytest.fail(
                     "Stale ledger must spend 0 tokens"
@@ -364,14 +370,14 @@ def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, caps
             )
 
         # CLI main() redacts all errors and never echoes secrets.
-        assert shadow_live_review.main() == 1
+        assert live.main() == 1
         out = capsys.readouterr().out
         assert json.loads(out) == {"status": "unavailable"}
         assert "sk-test-shadow-only" not in out
 
 
 def test_deadline_and_conflicting_inbox_fail_closed(monkeypatch, tmp_path):
-    run, db, _ = _configure_live_env(monkeypatch, tmp_path)
+    live, run, db, _ = _configure_live_env(monkeypatch, tmp_path)
     assert run("collect", "04:30", CLOUD_START)["status"] == "confirmed"
 
     # Clock crosses 04:50 deadline during model calls -> refuse to publish.
@@ -379,7 +385,7 @@ def test_deadline_and_conflicting_inbox_fail_closed(monkeypatch, tmp_path):
     client, _ = _mock_openai_client(lambda _: [dict(REJECTED_ROW, index=0)])
     with _live_openai_key():
         with pytest.raises(ValueError, match="deadline"):
-            shadow_live_review.run_live_review(
+            live.run_live_review(
                 lambda: next(ticks), client_factory=lambda _key: client
             )
 
@@ -392,9 +398,7 @@ def test_deadline_and_conflicting_inbox_fail_closed(monkeypatch, tmp_path):
 
     with _live_openai_key():
         with pytest.raises(ValueError, match="Conflicting cloud inbox"):
-            shadow_live_review.run_live_review(
-                _at(CLOUD_START, 4, 38), client_factory=race_client
-            )
+            live.run_live_review(_at(CLOUD_START, 4, 38), client_factory=race_client)
 
 
 def test_shadow_live_review_workflow_security_contract():

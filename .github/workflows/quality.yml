@@ -50,7 +50,7 @@ jobs:
           git archive "$BASE" requirements.txt quality | tar -x -C "$RUNNER_TEMP/policy"
           python -m pip install -r "$RUNNER_TEMP/policy/requirements.txt" -r "$RUNNER_TEMP/policy/quality/tools.txt"
           python "$RUNNER_TEMP/policy/quality/measure.py" "$BASE" "$CANDIDATE" "${{ matrix.side }}" "$RUNNER_TEMP/${{ matrix.side }}.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: measurement-${{ matrix.side }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/${{ matrix.side }}.json
@@ -108,7 +108,7 @@ jobs:
           export GIT_DIR="$PWD/revisions/.git"
           python quality/report.py || { echo 'BLOCKED — missing or malformed evidence' >> "$GITHUB_STEP_SUMMARY"; exit 1; }
           cat proof/report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: quality-evidence-${{ github.sha }}-${{ github.run_attempt }}

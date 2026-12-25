@@ -15,7 +15,10 @@ from src.openai_call import unique_fields
 from src.phase4_schedule import CT, instant
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 
-from src.phase4_schedule import CLOUD_START as START, CLOUD_LAST as LAST
+from src.phase4_schedule import CLOUD_START, CLOUD_LAST
+
+# Historical window retained for existing offline rehearsal clients.
+START, LAST = CLOUD_START, CLOUD_LAST
 
 LEDGER = Path("data/digests.json")
 
@@ -110,7 +113,8 @@ def seal(get, clock):
 
     now = clock()
     day = now.astimezone(CT).date()
-    if not START <= day <= LAST or not instant(day, time(4, 30)) <= now < instant(
+    start, last = phase4_profile.window()
+    if not start <= day <= last or not instant(day, time(4, 30)) <= now < instant(
         day, time(5)
     ):
         raise ValueError("Outside review window")

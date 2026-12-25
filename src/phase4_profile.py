@@ -4,11 +4,18 @@ import json
 import os
 from datetime import date, datetime, time, timedelta
 
-from src.phase4_schedule import CLOUD_START, TIMES, instant
+from src.phase4_schedule import (
+    CLOUD_START,
+    CLOUD_LAST,
+    EXPANDED_START,
+    EXPANDED_LAST,
+    TIMES,
+    instant,
+)
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 
 PROFILE = "expanded-19"
-WARMUP = CLOUD_START - timedelta(days=3)
+WARMUP = EXPANDED_START - timedelta(days=3)
 
 
 def expanded() -> bool:
@@ -20,7 +27,7 @@ def expanded() -> bool:
     if (
         name != PROFILE
         or env.get("PHASE4_OPERATOR") != "cloud"
-        or env.get("PHASE4_START_DATE") != str(CLOUD_START)
+        or env.get("PHASE4_START_DATE") != str(EXPANDED_START)
         or env.get("PHASE4_WARMUP_DATE") != str(WARMUP)
         or env.get("PHASE4_SHADOW_ENABLED") != "true"
         or env.get("DELIVERY_DRY_RUN") != "true"
@@ -29,6 +36,13 @@ def expanded() -> bool:
     ):
         raise ValueError("Unauthorized shadow profile")
     return True
+
+
+def window() -> tuple[date, date]:
+    """Only offline replay can use the retired nine-source window."""
+    if expanded():
+        return EXPANDED_START, EXPANDED_LAST
+    return CLOUD_START, CLOUD_LAST
 
 
 def adapters():

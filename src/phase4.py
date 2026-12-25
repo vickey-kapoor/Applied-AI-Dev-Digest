@@ -108,9 +108,8 @@ def _run(stage, created, clock):
     if mode not in ("local", "verify", "cloud"):
         raise ValueError("Unknown shadow operator")
     if mode != "local":
-        from src.cloud_inputs import START
-
-        if ENV["PHASE4_START_DATE"] != str(START):
+        start, _ = phase4_profile.window()
+        if ENV["PHASE4_START_DATE"] != str(start):
             raise ValueError("Unauthorized cloud window")
     expanded = phase4_profile.expanded()
     reader = _reader(stage)

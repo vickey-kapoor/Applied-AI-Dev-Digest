@@ -6,8 +6,11 @@ from zoneinfo import ZoneInfo
 
 from src.shadow_collection import SHADOW_COLLECTION_TIMES
 
-CLOUD_START = date(2027, 1, 1)
-CLOUD_LAST = date(2027, 1, 5)
+# Historical replay fixtures use the original December calendar.
+CLOUD_START = date(2026, 12, 19)
+CLOUD_LAST = date(2026, 12, 23)
+EXPANDED_START = date(2027, 1, 1)
+EXPANDED_LAST = date(2027, 1, 5)
 CT = ZoneInfo("America/Chicago")
 TIMES = {
     "collect": (*SHADOW_COLLECTION_TIMES, time(4, 30)),
@@ -36,10 +39,10 @@ def resolve(
         raise ValueError("Invalid run clock")
     day = created.astimezone(CT).date()
     # Independent opt-in only for prospective collection before this window.
-    warmup_start = CLOUD_START - timedelta(days=3)
+    warmup_start = EXPANDED_START - timedelta(days=3)
     warmup = (
         stage == "collect"
-        and start == CLOUD_START
+        and start == EXPANDED_START
         and warmup_start <= day < start
         and os.getenv("PHASE4_WARMUP_DATE") == str(warmup_start)
         and os.getenv("PHASE4_OPERATOR") in ("verify", "cloud")

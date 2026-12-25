@@ -14,6 +14,10 @@ from src.source_collection import SourcePage
 from tests.test_phase4 import DRAFT, ROW, setup_run
 
 
+START = date(2027, 1, 1)
+LAST = date(2027, 1, 5)
+
+
 def configure(monkeypatch, tmp_path):
     from src.fetchers import expanded_registry
 
@@ -33,7 +37,7 @@ def configure(monkeypatch, tmp_path):
 
     def listing(*args):
         now = collection_runner._now().astimezone(CT)
-        if now.time() == time(4, 30) and now.date() >= cloud.START:
+        if now.time() == time(4, 30) and now.date() >= START:
             return sample(*args)
         return SourcePage((), None)
 
@@ -46,8 +50,8 @@ def configure(monkeypatch, tmp_path):
 def test_expanded_rehearsal(monkeypatch, tmp_path):
     run, db, names = configure(monkeypatch, tmp_path)
     first = date(2026, 12, 29)
-    assert cloud.START == first + timedelta(days=3)
-    assert cloud.LAST == first + timedelta(days=7)
+    assert START == first + timedelta(days=3)
+    assert LAST == first + timedelta(days=7)
     total = 0
     for offset in range(8):
         day = first + timedelta(days=offset)
@@ -62,7 +66,7 @@ def test_expanded_rehearsal(monkeypatch, tmp_path):
             total += 1
             if slot != time(4, 30):
                 continue
-            if day < cloud.START:
+            if day < START:
                 assert run("process", "05:00", day) == {"status": "inactive"}
                 assert operator.operate("seal", at(4, 50)) == {"status": "inactive"}
                 continue
@@ -87,7 +91,7 @@ def test_expanded_rehearsal(monkeypatch, tmp_path):
             packet = dict(
                 namespace=cloud.NS, day=str(day), delivery="pending", responses=rows
             )
-            if day == cloud.START:
+            if day == START:
                 from src.delivery_intent import _key as intent
 
                 db[cloud.key(day, "inbox")] = json.dumps(dict(packet, responses={}))
@@ -125,7 +129,7 @@ def test_expanded_rehearsal(monkeypatch, tmp_path):
             db[cloud.key(day, "inbox")] = json.dumps(packet)
             assert operator.operate("seal", at(4, 50))["revisions"] == len(rows)
             assert operator.operate("seal", at(4, 56))["status"] == "sealed"
-            if day == cloud.START:
+            if day == START:
                 sealed_key = cloud.key(day, "sealed")
                 raw = db[sealed_key]
                 broken = json.loads(raw)
@@ -157,9 +161,7 @@ def test_expanded_rehearsal(monkeypatch, tmp_path):
             )
     assert total == 56
     before = db.copy()
-    assert run("collect", "00:00", cloud.LAST + timedelta(days=1)) == {
-        "status": "inactive"
-    }
+    assert run("collect", "00:00", LAST + timedelta(days=1)) == {"status": "inactive"}
     assert db == before
 
 
@@ -171,7 +173,7 @@ def test_profile_required_before_storage_and_stop(monkeypatch, tmp_path):
     with monkeypatch.context() as m:
         m.setattr(expanded_registry, "expanded_adapters", lambda: {})
         with pytest.raises(ValueError, match="roster"):
-            run("collect", "04:30", cloud.START)
+            run("collect", "04:30", START)
     for key, value in [
         ("PHASE4_SOURCE_PROFILE", ""),
         ("PHASE4_SOURCE_PROFILE", "unknown"),
@@ -181,7 +183,7 @@ def test_profile_required_before_storage_and_stop(monkeypatch, tmp_path):
         with monkeypatch.context() as m:
             m.setenv(key, value)
             with pytest.raises(ValueError, match="profile"):
-                run("collect", "04:30", cloud.START)
+                run("collect", "04:30", START)
     assert db == before
     calls = []
 
@@ -196,20 +198,65 @@ def test_profile_required_before_storage_and_stop(monkeypatch, tmp_path):
     monkeypatch.setattr(operator, "gh", gh)
     moments = iter(
         [
-            instant(cloud.LAST, time(23, 59)),
-            instant(cloud.LAST + timedelta(days=1), time()),
+            instant(LAST, time(23, 59)),
+            instant(LAST + timedelta(days=1), time()),
         ]
     )
     assert operator.operate("stop", lambda: next(moments)) == {"status": "inactive"}
     assert not calls
-    assert operator.operate("stop", lambda: instant(cloud.LAST, time(21, 15))) == {
+    assert operator.operate("stop", lambda: instant(LAST, time(21, 15))) == {
         "status": "disabled"
     }
     assert calls == [("PHASE4_SHADOW_ENABLED", "false")]
     monkeypatch.setattr(operator, "gh", lambda *_: pytest.fail("late settings access"))
     assert operator.operate(
-        "stop", lambda: instant(cloud.LAST + timedelta(days=1), time())
+        "stop", lambda: instant(LAST + timedelta(days=1), time())
     ) == {"status": "inactive"}
+
+
+def test_january_watchdog_and_retired_dispatches(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path)
+    text = Path(".github/workflows/cloud-operator.yml").read_text()
+    schedules = text.split("  schedule:", 1)[1].split("permissions:", 1)[0]
+    assert " 12 *" not in schedules
+    sent = []
+
+    def retry(stage, slot, _now):
+        sent.append((stage, slot))
+        return "dispatched"
+
+    monkeypatch.setattr(operator, "retry", retry)
+    for day in (START, LAST):
+        for stage, slots in TIMES.items():
+            for slot in slots:
+                original = instant(day, slot)
+                trigger = original + timedelta(minutes=8)
+                dates = "2-6" if trigger.date() != day else "1-5"
+                schedule = f"{trigger.minute} {trigger.hour} {dates} 1 *"
+                assert f"cron: '{schedule}'" in schedules
+                assert f"github.event.schedule == '{schedule}'" in text
+                os.environ.update(
+                    GITHUB_EVENT_NAME="schedule",
+                    SHADOW_SCHEDULE=schedule,
+                    OPERATOR_CREATED_AT=trigger.isoformat(),
+                )
+                assert (
+                    operator.operate("retry", lambda: trigger)["status"] == "dispatched"
+                )
+                assert sent.pop() == (stage, original)
+                os.environ["SHADOW_SCHEDULE"] = (
+                    f"{trigger.minute} {trigger.hour} 19-23 12 *"
+                )
+                assert operator.operate("retry", lambda: trigger) == {
+                    "status": "inactive"
+                }
+                assert not sent
+    os.environ.update(PHASE4_START_DATE="2026-12-19", PHASE4_SOURCE_PROFILE="")
+    with pytest.raises(ValueError, match="profile"):
+        operator.operate("retry", lambda: instant(date(2026, 12, 19), time(4, 8)))
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    with pytest.raises(ValueError, match="Offline replay"):
+        operator.gh("version")
 
 
 def test_expanded_workflows_require_explicit_opt_in():
@@ -228,3 +275,24 @@ def test_expanded_workflows_require_explicit_opt_in():
             ):
                 assert clause in guard
     assert "false && github.ref" in (root / "shadow-live-review.yml").read_text()
+
+
+def test_only_explicit_prospective_warmup(monkeypatch):
+    from src.phase4_schedule import EXPANDED_START, instant, resolve
+
+    begin = EXPANDED_START - timedelta(days=3)
+    monkeypatch.setenv("PHASE4_OPERATOR", "verify")
+    monkeypatch.delenv("PHASE4_WARMUP_DATE", raising=False)
+    first = instant(begin, time())
+    assert resolve("collect", first, first, EXPANDED_START, None) is None
+    monkeypatch.setenv("PHASE4_WARMUP_DATE", str(begin))
+    for i in range(3):
+        slot = instant(begin + timedelta(days=i), time(4, 30))
+        assert resolve("collect", slot, slot, EXPANDED_START, None) == slot
+        for stage in ("process", "recover", "deliver"):
+            assert resolve(stage, slot, slot, EXPANDED_START, None) is None
+    stale = first + timedelta(minutes=15)
+    assert resolve("collect", first, stale, EXPANDED_START, None) is None
+    for day in (begin - timedelta(days=1), EXPANDED_START + timedelta(days=5)):
+        slot = instant(day, time())
+        assert resolve("collect", slot, slot, EXPANDED_START, None) is None

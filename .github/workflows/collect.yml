@@ -55,6 +55,7 @@ jobs:
 
       - name: Run isolated collect
         env:
+          SHADOW_GITHUB_RELEASES_TOKEN: ${{ github.token }}
           PHASE4_OPERATOR: ${{ vars.PHASE4_OPERATOR }}
           PHASE4_RETRY_SLOT: ${{ inputs.retry_slot }}
           DELIVERY_DRY_RUN: 'true'

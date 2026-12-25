@@ -11,6 +11,10 @@ This window is inactive until separately enabled after merge. The included-plan 
 5. Validate 04:50 and 04:56 seals against the original roster and evidence. Preparation runs at 05:00 and 05:45. Recovery runs at 06:30 and 07:05. The +8 minute supervisor only retries eligible stage slots. Both delivery observations and the 08:18 independent audit are read-only. Record actual times and mark late or missing evidence impaired.
 6. Shutdown attempts at 21:15, 22:15 and 23:15 January 5 recheck the live profile and date settings, disable the shadow flag and require false readback. Independently confirm at 23:30. If unconfirmed, the settings owner must disable the flag and revoke the temporary credential. The date guard refuses next-day operations. Abort earlier by disabling the flag and reconciling in-flight work. Keep the old sender unchanged.
 
+## Public release listings
+
+Only the isolated collection step receives the built-in, read-only GitHub Actions token as SHADOW_GITHUB_RELEASES_TOKEN. Do not create a personal credential for collection or reuse the shutdown credential. The adapter requests only the configured public repositories on api.github.com, refuses redirects and constructs its own page URLs. Releases may be published out of creation order, so every page is required. Confirm sufficient included API quota and runner time for both 04:00 and 04:30 sweeps and possible retries. Treat a missing token, exhausted quota, oversized listing or truncated scan as incomplete coverage.
+
 ## Offline rehearsal
 
 Run python -m pytest tests/test_phase4_profile.py with fixtures. This covers 56 collection slots plus five daily cycles in memory. It cannot establish real scheduler timing, live source coverage, independent operator ownership or editorial quality.

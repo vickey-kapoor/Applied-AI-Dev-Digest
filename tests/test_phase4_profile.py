@@ -337,3 +337,21 @@ def test_only_explicit_prospective_warmup(monkeypatch):
     for day in (begin - timedelta(days=1), EXPANDED_START + timedelta(days=5)):
         slot = instant(day, time())
         assert resolve("collect", slot, slot, EXPANDED_START, None) is None
+
+
+def test_release_access_is_limited_to_read_only_collection():
+    workflows = Path(".github/workflows")
+    text = (workflows / "collect.yml").read_text()
+    assert "permissions:\n  contents: read\n  actions: read\n" in text
+    assert "write" not in text
+    step = text.split("      - name: Run isolated collect\n", 1)[1].split(
+        "      - name:", 1
+    )[0]
+    binding = "SHADOW_GITHUB_RELEASES_TOKEN: ${{ github.token }}"
+    assert binding in step
+    assert text.count("SHADOW_GITHUB_RELEASES_TOKEN") == 1
+    for stage in ("process", "recover", "deliver", "cloud-operator"):
+        assert (
+            "SHADOW_GITHUB_RELEASES_TOKEN"
+            not in (workflows / f"{stage}.yml").read_text()
+        )

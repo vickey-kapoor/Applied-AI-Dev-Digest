@@ -490,5 +490,16 @@
     "observation": "An eligible local outcome concealed a cloud reviewer decision to skip the same evidence.",
     "invariant": "Report a separate read-only cloud replay and compare the actual outcome before handoff.",
     "test": "test_audit_replays_cloud_choices_separately"
+  },
+  {
+    "id": "131-safe-phase4-errors",
+    "pr": null,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "4c3d370ebee24bb7946e9ae75b9f091fdfe00644",
+    "corrected": null,
+    "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
+    "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
+    "test": "test_main_redacts_reviewed_history_scope_failure"
   }
 ]

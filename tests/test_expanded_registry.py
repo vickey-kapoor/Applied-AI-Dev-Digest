@@ -264,9 +264,7 @@ def test_invalid_release_metadata_never_claims_empty_success(monkeypatch):
     ):
         row = dict(RELEASE, tag_name="v2.0")
         row.update(invalid)
-        monkeypatch.setattr(
-            registry, "_github_release_rows", lambda *_, row=row: [row]
-        )
+        monkeypatch.setattr(registry, "_github_release_rows", lambda *_, row=row: [row])
         with pytest.raises((TypeError, ValueError)):
             adapter(START, None)
     monkeypatch.setattr(registry, "_github_release_rows", lambda *_: [])
@@ -375,7 +373,9 @@ def test_release_pagination_probes_after_full_terminal_page(monkeypatch):
     registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     responses = [
-        FakeReleaseResponse([dict(RELEASE, tag_name=f"v{index}") for index in range(100)]),
+        FakeReleaseResponse(
+            [dict(RELEASE, tag_name=f"v{index}") for index in range(100)]
+        ),
         FakeReleaseResponse([]),
     ]
     urls = []
@@ -386,7 +386,10 @@ def test_release_pagination_probes_after_full_terminal_page(monkeypatch):
 
     monkeypatch.setattr(requests, "get", get)
     assert len(registry._github_release_rows(REPO, START)) == 100
-    assert urls == [registry._release_page_url(REPO, 1), registry._release_page_url(REPO, 2)]
+    assert urls == [
+        registry._release_page_url(REPO, 1),
+        registry._release_page_url(REPO, 2),
+    ]
 
 
 def test_release_pagination_rejects_redirects_and_untrusted_links(monkeypatch):

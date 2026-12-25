@@ -1,8 +1,8 @@
 """Default-branch only. No candidate checkout, artifact code or shell interpolation."""
 import json
-import os
 import subprocess
 
+import correction
 from measure import git
 from plan import POLICY
 from report import api, review
@@ -54,6 +54,11 @@ def inspect_tree(record, contract):
             "Integration tree mismatch")
     paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
                                      base, head]).decode().split("\0")[:-1]
+    if record.get("clock_correction") or correction.FILE in paths:
+        pinned = correction.matches(base, head)
+        require(pinned == ("clock_correction" in record), "Clock evidence mismatch")
+        if pinned:
+            require(record["clock_correction"] == correction.PATCH, "Unknown correction")
     changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, head, "--", "tests", "quality", "evals", "pytest.ini")
     if not routine(paths, contract, changed):
@@ -113,6 +118,9 @@ def enforce(report, record, run, repo, mode):
         protected = inspect_tree(record, report["contract"]) is True
         validate(report, record, run, protected=protected)
         pr = current(record, repo)
+        if record.get("clock_correction"):
+            require(protected and correction.approved(api, record["pr"], record["head"]),
+                    "Missing or stale owner approval for the clock correction")
         require(not protected or not pr.get("auto_merge"), "Disable auto-merge for protected changes")
         latest = api(f"/actions/runs/{record['run']}")
         require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",

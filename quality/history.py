@@ -27,6 +27,11 @@ def receipt(report):
                         if re.fullmatch("[a-z_.]{1,60}", k)},
                digests={k: v for k, v in {**report["hashes"], **report["inputs"]}.items()
                         if re.fullmatch("[a-z_.]{1,50}", k) and re.fullmatch("[a-f0-9]{64}", v)})
+    if report.get("clock_correction"):
+        from correction import CASE, PATCH
+        if report["clock_correction"] != PATCH:
+            raise ValueError("Unknown correction")
+        row.update(clock_correction=PATCH, frozen_failed=[fingerprint(CASE)])
     return row
 
 

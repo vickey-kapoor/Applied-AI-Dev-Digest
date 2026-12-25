@@ -12,6 +12,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+import correction
 from plan import ROOT
 
 
@@ -129,6 +130,18 @@ def measure(base, candidate, revision, tmp):
     code, output = run("evals.run_eval", "--mode", "deterministic")
     evidence["eval_exit"] = code
     evidence["evaluation"] = json.loads(output[re.search(r"^\{$", output, re.M).start():])
+    # Keep the frozen run, coverage and all original inputs intact in evidence.
+    if (evidence["cases"].get(correction.CASE) == "failure"
+            and correction.matches(base, candidate)
+            and correction.clock_failure(work / "cases.xml")):
+        work = tmp / "clock"
+        materialize(work, base, candidate, revision)
+        (work / "tests/test_quality_memory.py").write_bytes((ROOT / "replay.py").read_bytes())
+        snapshot(work, candidate, correction.FILE)
+        code, _ = run("pytest", "-o", "addopts=", "-q", "--tb=no",
+                      "--junitxml=clock.xml", "--cov=src", "--cov=main", "--cov=preview",
+                      "--cov-report=json:clock-coverage.json")
+        evidence["clock_replay"] = dict(signature=True, exit=code, cases=cases(work / "clock.xml"))
     return evidence
 
 

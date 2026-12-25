@@ -6,6 +6,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
+import correction
 from reviews import decision
 from compare import compare
 from measure import digest
@@ -118,6 +119,9 @@ def render(r):
         rows.append("Three distinct failed heads. Stop automated retries and request owner review.")
     for case in history.get("prior_failures", []):
         rows.append(f"- {case['outcome']} · {len(case['runs'])} prior failure(s) · {case['case'][:100]}")
+    if r.get("clock_correction"):
+        rows += ["", "Both frozen runs failed the CLI clock assertion. Both corrected suites passed.",
+                 "Counts show corrected results. Coverage and original failures remain in the raw measurements."]
     if r["failed"]:
         rows += ["", "## Cases needing investigation", ""]
         rows.extend("- " + name.partition("[")[0] for name in r["failed"][:20])
@@ -133,8 +137,12 @@ def main():
     base, head, candidate = (env[k] for k in ("BASE", "HEAD_SHA", "CANDIDATE"))
     inputs = [folder / f"{side}.json" for side in ("base", "candidate")]
     a, b = [json.loads(p.read_text()) for p in inputs]
-    r = compare(base, head, candidate, a, b)
     number = int(env.get("PR_NUMBER") or 0)
+    frozen = a
+    a, b = correction.select(base, candidate, number, head, a, b, api)
+    r = compare(base, head, candidate, a, b)
+    if a is not frozen:
+        r["clock_correction"] = correction.PATCH
     repo = env["GITHUB_REPOSITORY"]
     r.update(repo=repo, pr=number, run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
              timestamp=datetime.now(timezone.utc).isoformat(), inputs={p.name: digest(p) for p in inputs})

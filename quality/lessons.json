@@ -497,7 +497,7 @@
     "area": "selection",
     "requirement": "G1",
     "failed": "b09b2bcfcc0c174ef2e9737327b0341b9655b282",
-    "corrected": "51af52cd91a26eed8901d19c1abb472ed4928ba1",
+    "corrected": "88bbd09984f55d92ce8ba0dbab2af534c6c981d7",
     "observation": "A published release on a later page was omitted when an earlier page contained only older published_at dates.",
     "invariant": "Exhaust the bounded GitHub release listing without assuming publication-date ordering; fail the source closed when pagination or resource bounds leave coverage incomplete.",
     "test": "test_release_pagination_finds_recent_publication_after_old_page"

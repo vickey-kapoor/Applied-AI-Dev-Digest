@@ -3,9 +3,11 @@
 import importlib.util
 import json
 import os
-from datetime import time, timedelta
+import re
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import sys
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -165,6 +167,68 @@ def test_retry_slot_cannot_drift(monkeypatch, tmp_path):
         run("collect", "04:09", c.START)
 
 
+def watchdog_calendar(env, stages):
+    """Check all configured UTC triggers independently of operator date arithmetic."""
+    from src import phase4_schedule as calendar
+
+    start, last = calendar.CLOUD_START, calendar.CLOUD_LAST
+    if hasattr(calendar, "EXPANDED_START"):
+        start, last = calendar.EXPANDED_START, calendar.EXPANDED_LAST
+        env.setenv("PHASE4_SOURCE_PROFILE", "expanded-19")
+        env.setenv("PHASE4_WARMUP_DATE", str(start - timedelta(days=3)))
+    env.setenv("PHASE4_START_DATE", str(start))
+    env.setenv("GITHUB_ACTIONS", "true")
+    assert last == start + timedelta(days=4)
+
+    def utc(day, at):
+        return datetime.combine(day, at, ZoneInfo("America/Chicago")).astimezone(
+            timezone.utc
+        )
+
+    def daily(at, delay=0):
+        instants = [
+            utc(start + timedelta(days=i), at) + timedelta(minutes=delay)
+            for i in range(5)
+        ]
+        first, end = instants[0], instants[-1]
+        assert all(
+            t.month == first.month and t.time() == first.time() for t in instants
+        )
+        return f"{first.minute} {first.hour} {first.day}-{end.day} {first.month} *"
+
+    retries = [
+        (stage, at, daily(at, delay=8))
+        for stage, times in stages.items()
+        for at in times
+    ]
+    assert len(retries) == 13
+    expected = {
+        "retry": [cron for _, _, cron in retries],
+        "seal": [daily(time(4, 50)), daily(time(4, 56))],
+        "audit": [daily(time(8, 18))],
+        "stop": [
+            f"{t.minute} {t.hour} {t.day} {t.month} *"
+            for t in (utc(last, time(hour, 15)) for hour in (21, 22, 23))
+        ],
+    }
+    workflow = Path(".github/workflows/cloud-operator.yml").read_text(encoding="utf-8")
+    schedule_block = workflow.split("  schedule:\n", 1)[1].split("\n\n", 1)[0]
+    declared = []
+    for line in schedule_block.splitlines():
+        match = re.fullmatch(r"    - cron: '([^']+)'", line)
+        assert match, line
+        declared.append(match[1])
+    assert sorted(declared) == sorted(c for group in expected.values() for c in group)
+    for job, crons in expected.items():
+        condition = re.search(rf"^  {job}:\n    if: (.+)$", workflow, re.MULTILINE)
+        assert condition
+        routes = re.findall(r"github\.event\.schedule == '([^']+)'", condition[1])
+        assert sorted(routes) == sorted(crons)
+    for i in range(5):
+        for stage, at, cron in retries:
+            yield stage, utc(start + timedelta(days=i), at), cron
+
+
 def test_watchdog(monkeypatch, tmp_path):
     op, c = api()
     configure(monkeypatch, tmp_path)
@@ -177,22 +241,15 @@ def test_watchdog(monkeypatch, tmp_path):
 
     monkeypatch.setattr(op, "gh", gh)
     monkeypatch.setattr(op.subprocess, "check_output", lambda *a, **kw: b"ignored")
-    for stage, slots in op.TIMES.items():
-        for slot in slots:
-            now = op.instant(c.START, slot) + timedelta(minutes=8)
-            dates = "20-24" if now.date() != c.START else "19-23"
-            schedule = f"{now.minute} {now.hour} {dates} 12 *"
-            # This replay exercises the retired December dispatches offline.
-            assert (
-                f"cron: '{schedule}'"
-                not in Path(".github/workflows/cloud-operator.yml").read_text()
-            )
-            os.environ.update(
-                GITHUB_EVENT_NAME="schedule",
-                SHADOW_SCHEDULE=schedule,
-                OPERATOR_CREATED_AT=now.isoformat(),
-            )
-            assert op.operate("retry", lambda: now)["status"] == "dispatched"
+    with monkeypatch.context() as env:
+        for stage, slot, schedule in watchdog_calendar(env, op.TIMES):
+            now = slot + timedelta(minutes=8)
+            env.setenv("GITHUB_EVENT_NAME", "schedule")
+            env.setenv("SHADOW_SCHEDULE", schedule)
+            env.setenv("OPERATOR_CREATED_AT", now.isoformat())
+            result = op.operate("retry", lambda: now)
+            assert result["status"] == "dispatched"
+            assert result["slot"] == slot.isoformat()
             assert commands[-1][2] == stage + ".yml"
     os.environ.update(
         GITHUB_EVENT_NAME="workflow_dispatch",

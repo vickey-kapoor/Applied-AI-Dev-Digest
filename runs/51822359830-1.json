@@ -1,0 +1,126 @@
+{
+  "advisory": true,
+  "artifact": 17863007530,
+  "attempt": 1,
+  "base": "42df7e697c45d725c9ac70b86022230a81436d62",
+  "candidate": "1d2074668bf9bd1fb2e01d57eb9f5c2e7654333d",
+  "counts": [
+    {
+      "error": 0,
+      "failure": 12,
+      "passed": 1325,
+      "skipped": 0
+    },
+    {
+      "error": 0,
+      "failure": 1,
+      "passed": 1336,
+      "skipped": 0
+    }
+  ],
+  "coverage": [
+    94.70685260158945,
+    94.79564833872391
+  ],
+  "created_at": "2026-12-25T17:33:48Z",
+  "digests": {
+    "archive.py": "373e5b9970aa1721c233cc68002e735907b7bd1b8267609848a798a9dd9447b9",
+    "base.json": "717c2a270b027a8961257c705ce34b8ce8b5b5c0b185a4688996eeafcfc87fb5",
+    "candidate.json": "b5f30de3e03389e01812fc851a9d1c16bb61a3299098ad6b23242012985f6a31",
+    "compare.py": "96b2758fdbaf0cb5b436579289c3d06b49175b843d2f32258847876af5ba3e3e",
+    "enforce.py": "814928f011475211c51e94cbe23fb5e9a915f753b7bd71b568917aa7ff103511",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "d00a55ae3f5097664b76938eba512704b00736890ebe89843b9429b0cea5ef96",
+    "lessons.json": "33ea7caed29a4668e3b6b650b8c7a34e30966320588b9f9dbe8db49a7afb3a20",
+    "measure.py": "df618026086fc08319cebd9b04c1171073b4fcd853b8768bc3e0155db2ffa79a",
+    "plan.py": "54eafbac00c98d7034e7b6599ec587a6dbd806535617f82f85d749ad3b3dad47",
+    "policy.json": "1985610e8c8c0c1763d12e9db8226cb43ad2a995c3421b4807f712568761c83d",
+    "publication.py": "1c2711b2f5ee758cc15120eaf69986bf7abe20272fd1b3a329b93cba9c21a66e",
+    "replay.py": "ee5115f014685dc6f375d920730879d2e421938a3d4a63e53f2e170079b040da",
+    "report.py": "926ce1b01362cac9ccbc8cce9228a037f09bebc922ac29752e31d0d558c6341c",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "reviews.py": "02efefde7dc2737353c8a41d6721751b4570a146f9d80445dadd750454aea718",
+    "routine.py": "fc4d61faf56bf2369c74d22ae4a4bec0d2738e797ddd13daed4eeb8404a06b60",
+    "test_archive.py": "ca15c380ea5037682d3a69f93f3f62595fc8355cefba28286c2bf657f7830f2d",
+    "test_contract_mapping.py": "3e5b031ca459297514ed2ed74c7fa9b04b7937152cfabc27b7973683244ccfca",
+    "test_enforce.py": "6bd94c4deb0ab9653161d6f43d19bf95186f208429cb027e59b2e7810d5f1a47",
+    "test_policy.py": "1b41b6c6a1b6c99b9c3dd851dd46d6dea53c2f736e0848434c0ecd6309f4efe8",
+    "test_publication.py": "99aaae7ff9a52d2e6593117d086cb1d297006dedb1f84281f04ecf3f05112388",
+    "test_rollout.py": "612ed656a83315e6770383edb678393b6db11dfe3f2a0cc4b6a8adb4e1024657",
+    "test_scope_inputs.py": "eead5a2ff4e4f485a58cf9f686194ea2d462ee82153683b053b28a5caeafa2f9",
+    "test_simplify.py": "c04376c7bacd11c576e81d46015bf55c0f5728e4c816f16d5492e6bf8aa6050c"
+  },
+  "failed": [
+    "1984ee1738a0c2b6fd59c78ae0b06b28b8ffd79d49444b14e4bb1da1a685fba0"
+  ],
+  "fixed": [
+    "484a4d8a86c4cd34d7247b4d7322292e65df6684b08d78b0e1e987a6cad913ee",
+    "69e2d1a66dcefc10229138c15fce966113ded3042426f3746dd57ac8be1a8834",
+    "6b171f253a4d44234f4acbe6b4b7baa54ea9e413bba2bdaeee4ab1aca254e58a",
+    "85eaac9b4f844d34ce3578e6809657616c86a16bd5600aee284759e37f3351aa",
+    "8a3c3be05fc443dd69507557e21ea93d6e7d9f6b75628550721be7540981a44b",
+    "8de789cfea9fa690d31cc4adf2a76352d36ee17f81ed46082e0afe0a7d61a3ad",
+    "b4f04f7bcc6005988e6bc3588339079e2fe391beac2f405c414203343ad2ef9f",
+    "e141eebe0cf96ad8fcdd83d346c2d1eeaaf4cb99abe5aededc8ef1865db6206b",
+    "e45b980a213df49d6af24dffbe4852bc76c452f0dee8c5b0868d09ada2ae1009",
+    "e67fbf7dd59436e77bda61d6fd79354990ab2a064a2cefa04d2c20f0c468d99b",
+    "ffb9c52a7adf663115c9ed70d3f4ead482a73268e6ea915bba05f68f5f749bcf"
+  ],
+  "gates": {
+    "G01": "PASS",
+    "G02": "PASS",
+    "G03": "FAIL",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "PASS",
+    "G07": "PASS",
+    "G08": "BLOCKED"
+  },
+  "head": "0d853c077375b6b01632abb31933878a47b258d6",
+  "metrics": {
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "policy": 2,
+  "pr": 137,
+  "run": 51822359830,
+  "tree": "92a1dbe6decdb21474a55582978b8688094f8e1c"
+}

@@ -182,8 +182,11 @@ def main() -> int:
         report = _run(
             stage, datetime.fromisoformat(created), lambda: datetime.now(timezone.utc)
         )
-    except Exception as error:
-        report = {"status": "unavailable", "error": _safe_error_code(error)}
+    except Exception as error:  # noqa: BLE001
+        code = _safe_error_code(error)
+        report = {"status": "unavailable"}
+        if code not in {"validation_failed", "unexpected_error"}:
+            report["error"] = code
     finally:
         logging.disable(previous)
     print(json.dumps(report, sort_keys=True))

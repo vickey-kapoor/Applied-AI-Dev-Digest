@@ -64,7 +64,9 @@ def _release_page_url(repo: str, page: int) -> str:
     """Build a releases URL only for a configured repository and page."""
     if repo not in GITHUB_REPOS or type(page) is not int or page < 1:
         raise ValueError("Invalid release page request")
-    return f"{GITHUB_API_BASE}/{repo}/releases?per_page={_RELEASES_PER_PAGE}&page={page}"
+    return (
+        f"{GITHUB_API_BASE}/{repo}/releases?per_page={_RELEASES_PER_PAGE}&page={page}"
+    )
 
 
 def _validate_release_url(url: str, repo: str, expected_page: int) -> None:
@@ -143,7 +145,10 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise TypeError("Invalid GitHub release response")
                 payload.extend(chunk)
                 total_bytes += len(chunk)
-                if len(payload) > _MAX_RELEASE_PAGE_BYTES or total_bytes > _MAX_RELEASE_LISTING_BYTES:
+                if (
+                    len(payload) > _MAX_RELEASE_PAGE_BYTES
+                    or total_bytes > _MAX_RELEASE_LISTING_BYTES
+                ):
                     raise ValueError("GitHub release listing exceeds byte limit")
             batch = json.loads(payload.decode("utf-8"))
             if not isinstance(batch, list) or not all(

@@ -221,11 +221,25 @@ def test_january_watchdog_and_retired_dispatches(monkeypatch, tmp_path):
     assert " 12 *" not in schedules
     sent = []
 
-    def retry(stage, slot, _now):
-        sent.append((stage, slot))
-        return "dispatched"
+    runs = []
+    missing = 0
 
-    monkeypatch.setattr(operator, "retry", retry)
+    def github(command, **kwargs):
+        assert command[0] == "gh"
+        if command[1] == "api":
+            assert command[2:4] == ["--paginate", "--slurp"]
+            assert (
+                f"/{stage}.yml/runs?branch=main&created={original.date()}" in command[4]
+            )
+            return json.dumps(
+                [dict(total_count=len(runs) + missing, workflow_runs=runs)]
+            ).encode()
+        assert command[1:3] == ["workflow", "run"]
+        assert command[4:9] == ["--repo", operator.REPO, "--ref", "main", "-f"]
+        sent.append((command[3], command[-1]))
+        return b""
+
+    monkeypatch.setattr(operator.subprocess, "check_output", github)
     for day in (START, LAST):
         for stage, slots in TIMES.items():
             for slot in slots:
@@ -243,7 +257,34 @@ def test_january_watchdog_and_retired_dispatches(monkeypatch, tmp_path):
                 assert (
                     operator.operate("retry", lambda: trigger)["status"] == "dispatched"
                 )
-                assert sent.pop() == (stage, original)
+                expected = (f"{stage}.yml", f"retry_slot={original.isoformat()}")
+                assert sent.pop() == expected
+                current = dict(
+                    event="schedule",
+                    created_at=original.isoformat(),
+                    display_title=f"{stage} {operator.cron(stage, original)}",
+                    status="completed",
+                    conclusion="success",
+                )
+                runs[:] = [
+                    dict(
+                        current, created_at=(original - timedelta(hours=1)).isoformat()
+                    ),
+                    current,
+                ]
+                assert operator.operate("retry", lambda: trigger)["status"] == "covered"
+                current["conclusion"] = "failure"
+                assert (
+                    operator.operate("retry", lambda: trigger)["status"] == "dispatched"
+                )
+                assert sent.pop() == expected
+                current["event"] = "workflow_dispatch"
+                assert operator.operate("retry", lambda: trigger)["status"] == "manual"
+                runs.clear()
+                missing = 1
+                with pytest.raises(ValueError, match="Incomplete run history"):
+                    operator.operate("retry", lambda: trigger)
+                missing = 0
                 os.environ["SHADOW_SCHEDULE"] = (
                     f"{trigger.minute} {trigger.hour} 19-23 12 *"
                 )

@@ -114,6 +114,11 @@ def _collect_pool(
     )
     if read_run(NS, collection_run_id(slots[-1])) is None:
         raise ValueError("Latest pre-cutoff collection sweep is still pending")
+    if adapters is None and os.environ.get("PHASE4_SOURCE_PROFILE"):
+        from src import phase4_profile
+
+        if phase4_profile.expanded():
+            adapters = phase4_profile.adapters()
     expected_sources = tuple(
         sorted(curated_blog_adapters() if adapters is None else adapters)
     )
@@ -238,7 +243,8 @@ def run_live_review(
     env = os.environ
     api_key = env.get("OPENAI_API_KEY", "").strip()
     if (
-        env.get("GITHUB_REPOSITORY") != REPO
+        env.get("PHASE4_SOURCE_PROFILE")
+        or env.get("GITHUB_REPOSITORY") != REPO
         or env.get("GITHUB_REF") != "refs/heads/main"
         or env.get("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch")
         or env.get("DELIVERY_DRY_RUN") != "true"

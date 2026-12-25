@@ -1,12 +1,13 @@
 """Bind shadow runs to one Chicago slot and a bounded five-day window."""
 
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from src.shadow_collection import SHADOW_COLLECTION_TIMES
 
-CLOUD_START = date(2026, 12, 19)
-CLOUD_LAST = date(2026, 12, 23)
+CLOUD_START = date(2027, 1, 1)
+CLOUD_LAST = date(2027, 1, 5)
 CT = ZoneInfo("America/Chicago")
 TIMES = {
     "collect": (*SHADOW_COLLECTION_TIMES, time(4, 30)),
@@ -34,7 +35,16 @@ def resolve(
     if created.utcoffset() is None or now.utcoffset() is None or now < created:
         raise ValueError("Invalid run clock")
     day = created.astimezone(CT).date()
-    if not start <= day < start + timedelta(days=5):
+    # Independent opt-in only for prospective collection before this window.
+    warmup_start = CLOUD_START - timedelta(days=3)
+    warmup = (
+        stage == "collect"
+        and start == CLOUD_START
+        and warmup_start <= day < start
+        and os.getenv("PHASE4_WARMUP_DATE") == str(warmup_start)
+        and os.getenv("PHASE4_OPERATOR") in ("verify", "cloud")
+    )
+    if not warmup and not start <= day < start + timedelta(days=5):
         return None
     slots = [instant(day, t) for t in TIMES[stage]]
     candidates = [
@@ -47,6 +57,8 @@ def resolve(
             raise ValueError("Early dispatch")
         return None
     slot = max(candidates)
+    if warmup and now >= slot + timedelta(minutes=15):
+        return None
     # On an offset change the other seasonal cron can also describe midnight.
     # Only original creation determines the occurrence. A stale rerun still fails.
     if (

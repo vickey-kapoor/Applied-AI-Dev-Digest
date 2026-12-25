@@ -6,6 +6,7 @@ import re
 from datetime import date, time, timedelta
 from pathlib import Path
 
+from src import phase4_profile
 from src.collection_store import _decode_revision, _revision_key
 from src.digest_archive import bootstrap, ledger, sent_ids
 from src.json_exporter import _entry_local_date, _paper_id_for_item
@@ -90,6 +91,10 @@ def _checksum(packet):
 
 def load(get, day):
     bundle = _read(get, day, "sealed")
+    if bundle.get("sources") != (
+        sorted(phase4_profile.adapters()) if phase4_profile.expanded() else None
+    ):
+        raise ValueError("Sealed source roster changed")
     packet = bundle["review"]
     digest, history, rows = _validated(get, day, packet)
     if digest != bundle["ledger"] or _checksum(packet) != bundle["checksum"]:
@@ -111,6 +116,11 @@ def seal(get, clock):
         raise ValueError("Outside review window")
     packet = _read(get, day, "inbox")
     digest, _, rows = _validated(get, day, packet)
+    expanded = phase4_profile.expanded()
+    if expanded:
+        if now < instant(day, time(4, 50)):
+            raise ValueError("Review submission still open")
+        phase4_profile.require_review(get, day, now, rows)
     for revision, row in rows.items():
         evidence = _load_evidence(NS, revision)
         assessment = dict(row["assessment"], index=0)
@@ -119,14 +129,17 @@ def seal(get, clock):
         )[0]
         if not result.rejection_reason:
             draft_candidate(_client(row["draft"]), evidence, v2=True)
+        elif expanded and row["draft"] != {}:
+            raise ValueError("Unexpected rejected draft")
     checksum = _checksum(packet)
     if clock() >= instant(day, time(5)):
         raise ValueError("Review too late")
-    kv_set_if_absent(
-        key(day, "sealed"),
-        dict(review=packet, ledger=digest, checksum=checksum),
-        8 * 86400,
-    )
+    bundle = dict(review=packet, ledger=digest, checksum=checksum)
+    if expanded:
+        bundle["sources"] = sorted(phase4_profile.adapters())
+    if len(json.dumps(bundle).encode()) > 512000:
+        raise ValueError("Oversized sealed review")
+    kv_set_if_absent(key(day, "sealed"), bundle, 8 * 86400)
     if load(get, day)[2] != checksum:
         raise ValueError("Conflicting review")
     return {

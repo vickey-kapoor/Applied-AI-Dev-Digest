@@ -33,7 +33,7 @@ def configure(monkeypatch, tmp_path):
         json.dumps(
             {
                 "digests": [
-                    dict(date="2026-12-18", telegram_sent=True, top_paper_id="one")
+                    dict(date="2026-12-31", telegram_sent=True, top_paper_id="one")
                 ]
             }
         )
@@ -130,8 +130,8 @@ def test_seal_fences(monkeypatch, tmp_path):
     db[inbox] = json.dumps(packet)
     original = c.LEDGER.read_text()
     for bad in [
-        original.replace("18", "17"),
-        original.replace("18", "19"),
+        original.replace("2026-12-31", "2026-12-30"),
+        original.replace("2026-12-31", "2027-01-01"),
         original.replace("true", "false"),
     ]:
         c.LEDGER.write_text(bad)
@@ -157,7 +157,7 @@ def test_retry_slot_cannot_drift(monkeypatch, tmp_path):
         run("collect", "04:39", c.START)
     assert run("collect", "04:09", c.START)["status"] == "confirmed"
     os.environ.pop("PHASE4_RETRY_SLOT")
-    os.environ["PHASE4_START_DATE"] = "2026-12-18"
+    os.environ["PHASE4_START_DATE"] = "2026-12-31"
     with pytest.raises(ValueError):
         run("collect", "04:09", c.START)
     os.environ["PHASE4_OPERATOR"] = "typo"
@@ -180,8 +180,8 @@ def test_watchdog(monkeypatch, tmp_path):
     for stage, slots in op.TIMES.items():
         for slot in slots:
             now = op.instant(c.START, slot) + timedelta(minutes=8)
-            dates = "20-24" if now.date() != c.START else "19-23"
-            schedule = f"{now.minute} {now.hour} {dates} 12 *"
+            dates = "2-6" if now.date() != c.START else "1-5"
+            schedule = f"{now.minute} {now.hour} {dates} 1 *"
             assert (
                 f"cron: '{schedule}'"
                 in Path(".github/workflows/cloud-operator.yml").read_text()
@@ -298,7 +298,7 @@ def test_late_supervisor_never_retargets(monkeypatch, tmp_path):
     monkeypatch.setattr(op, "retry", retry)
     os.environ.update(
         GITHUB_EVENT_NAME="schedule",
-        SHADOW_SCHEDULE="8 10 19-23 12 *",
+        SHADOW_SCHEDULE="8 10 1-5 1 *",
         OPERATOR_CREATED_AT=at(4, 8)().isoformat(),
     )
     assert op.operate("retry", at(4, 9))["status"] == "dispatched"
@@ -306,6 +306,27 @@ def test_late_supervisor_never_retargets(monkeypatch, tmp_path):
     assert op.operate("retry", at(4, 38))["status"] == "inactive"
     os.environ["OPERATOR_CREATED_AT"] = at(4, 38)().isoformat()
     assert op.operate("retry", at(4, 38))["status"] == "inactive"
-    os.environ["SHADOW_SCHEDULE"] = "38 10 19-23 12 *"
+    os.environ["SHADOW_SCHEDULE"] = "38 10 1-5 1 *"
     assert op.operate("retry", at(4, 38))["status"] == "dispatched"
     assert sent == [at(4)(), at(4, 30)()]
+
+
+def test_only_explicit_prospective_warmup(monkeypatch):
+    from src.phase4_schedule import CLOUD_START, instant, resolve
+
+    begin = CLOUD_START - timedelta(days=3)
+    monkeypatch.setenv("PHASE4_OPERATOR", "verify")
+    monkeypatch.delenv("PHASE4_WARMUP_DATE", raising=False)
+    first = instant(begin, time())
+    assert resolve("collect", first, first, CLOUD_START, None) is None
+    monkeypatch.setenv("PHASE4_WARMUP_DATE", str(begin))
+    for i in range(3):
+        slot = instant(begin + timedelta(days=i), time(4, 30))
+        assert resolve("collect", slot, slot, CLOUD_START, None) == slot
+        for stage in ("process", "recover", "deliver"):
+            assert resolve(stage, slot, slot, CLOUD_START, None) is None
+    stale = first + timedelta(minutes=15)
+    assert resolve("collect", first, stale, CLOUD_START, None) is None
+    for day in (begin - timedelta(days=1), CLOUD_START + timedelta(days=5)):
+        slot = instant(day, time())
+        assert resolve("collect", slot, slot, CLOUD_START, None) is None

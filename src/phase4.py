@@ -8,12 +8,45 @@ import re
 import sys
 from datetime import date, datetime, time, timezone
 
+from src import phase4_profile
 from src.phase4_schedule import CT, instant, resolve
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 from src.shadow_delivery_cli import _ShadowReader
 from src.shadow_redis_readiness import SHADOW_IDENTITY_KEY
 
 ENV = os.environ
+
+_SAFE_ERROR_CODES = {
+    "Unreviewed input": "reviewed_input_hash_mismatch",
+    "Invalid shadow environment": "shadow_environment_invalid",
+    "Unknown shadow store": "shadow_store_identity_mismatch",
+    "Unsafe dispatch": "unsafe_dispatch",
+    "Retry no longer belongs to this slot": "stale_retry_slot",
+    "Unknown shadow operator": "unknown_operator",
+    "Unauthorized cloud window": "unauthorized_window",
+    "Missing manifest": "collection_manifest_missing",
+    "Invalid revision": "invalid_revision",
+    "Missing frozen snapshot": "snapshot_missing",
+    "Wrong snapshot policy or cutoff": "snapshot_mismatch",
+    "Invalid quiet day": "quiet_day_invalid",
+    "Missing selected revision": "selected_revision_missing",
+    "Invalid editorial record": "editorial_record_invalid",
+    "Prepared payload mismatch": "prepared_payload_mismatch",
+    "Shadow history scope mismatch": "reviewed_history_scope_mismatch",
+}
+
+
+def _safe_error_code(error: Exception) -> str:
+    """Return a fixed diagnostic code without exposing exception text or inputs."""
+    if type(error) is json.JSONDecodeError:
+        return "malformed_json"
+    if type(error) is KeyError:
+        return "missing_required_field"
+    if type(error) is ValueError:
+        if len(error.args) == 1 and type(error.args[0]) is str:
+            return _SAFE_ERROR_CODES.get(error.args[0], "validation_failed")
+        return "validation_failed"
+    return "unexpected_error"
 
 
 def _reviewed(name):
@@ -79,6 +112,7 @@ def _run(stage, created, clock):
 
         if ENV["PHASE4_START_DATE"] != str(START):
             raise ValueError("Unauthorized cloud window")
+    expanded = phase4_profile.expanded()
     reader = _reader(stage)
     day = slot.astimezone(CT).date()
     cutoff = instant(day, time(5))
@@ -93,7 +127,9 @@ def _run(stage, created, clock):
         from src.collection_runner import read_run
 
         with _shadow_redis():
-            summary = collect_digest(NS, slot)
+            summary = collect_digest(
+                NS, slot, adapters=phase4_profile.adapters() if expanded else None
+            )
             manifest = read_run(NS, collection_run_id(slot))
             if manifest is None:
                 raise ValueError("Missing manifest")
@@ -122,7 +158,12 @@ def _run(stage, created, clock):
     if delivery != Delivery.PENDING:
         return {**meta, "status": "held"}
     if stage == "deliver":
-        return {**meta, **observe(reader._raw, cutoff, history)}
+        return {
+            **meta,
+            **observe(
+                reader._raw, cutoff, history, reviewed=rows if expanded else None
+            ),
+        }
 
     from src.openai_call import unique_fields
     from src.phase4_prepare import prepare
@@ -135,9 +176,18 @@ def _run(stage, created, clock):
     if not isinstance(rows, dict):
         raise ValueError("Invalid replies")
     with _shadow_redis():
-        result = prepare(stage, cutoff, rows, history, clock)
+        result = prepare(
+            stage,
+            cutoff,
+            rows,
+            history,
+            clock,
+            adapters=phase4_profile.adapters() if expanded else None,
+        )
     if result["status"] in ("existing", "completed", "ready", "skipped"):
-        check = observe(reader._raw, cutoff, history)
+        check = observe(
+            reader._raw, cutoff, history, reviewed=rows if expanded else None
+        )
         return {**meta, "preparation": result["status"], **check}
     return {**meta, **result}
 
@@ -150,8 +200,11 @@ def main() -> int:
         report = _run(
             stage, datetime.fromisoformat(created), lambda: datetime.now(timezone.utc)
         )
-    except Exception:
+    except Exception as error:  # noqa: BLE001
+        code = _safe_error_code(error)
         report = {"status": "unavailable"}
+        if code not in {"validation_failed", "unexpected_error"}:
+            report["error"] = code
     finally:
         logging.disable(previous)
     print(json.dumps(report, sort_keys=True))

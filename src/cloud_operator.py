@@ -1,4 +1,4 @@
-"""Bounded GitHub Actions supervisor for the December shadow window."""
+"""Bounded GitHub Actions supervisor for the January shadow window."""
 
 import json
 import os
@@ -6,6 +6,7 @@ import logging
 import subprocess
 import sys
 from datetime import datetime, time, timedelta, timezone
+from src import phase4_profile
 from src.phase4_schedule import CT, TIMES, instant, cron
 from src.phase4_schedule import CLOUD_START as START, CLOUD_LAST as LAST
 
@@ -81,7 +82,12 @@ def audit(day):
     snapshot = _decode_snapshot(get(_key(NS, day)), day)
     if not snapshot or not set(snapshot["inputs"]["revisions"]) <= rows.keys():
         raise ValueError("Incomplete review")
-    report = observe(get, instant(day, time(5)), history)
+    report = observe(
+        get,
+        instant(day, time(5)),
+        history,
+        reviewed=rows if phase4_profile.expanded() else None,
+    )
     if report["status"] not in {"skipped", "eligible"}:
         raise ValueError("Unresolved day")
     evidence = {
@@ -141,11 +147,18 @@ def operate(action, clock):
         def variable(name):
             return gh("variable", "get", name, "--repo", REPO)
 
+        if phase4_profile.expanded() and (
+            variable("PHASE4_SOURCE_PROFILE") != phase4_profile.PROFILE
+            or variable("PHASE4_WARMUP_DATE") != str(phase4_profile.WARMUP)
+        ):
+            raise ValueError("Window changed")
         if (
             variable("PHASE4_START_DATE") != str(START)
             or variable("PHASE4_OPERATOR") != "cloud"
         ):
             raise ValueError("Window changed")
+        if not now <= clock() < instant(LAST + timedelta(days=1), time(0)):
+            return {"status": "inactive"}
         gh(
             "variable",
             "set",
@@ -160,6 +173,7 @@ def operate(action, clock):
         return {"status": "disabled"}
     if not START <= day <= LAST:
         return {"status": "inactive"}
+    phase4_profile.expanded()
     if action == "audit":
         if here.time() < time(8):
             return {"status": "inactive"}
@@ -186,8 +200,8 @@ def operate(action, clock):
         for at in times:
             slot = instant(day, at)
             trigger = slot + timedelta(minutes=8)
-            dates = "20-24" if trigger.date() != day else "19-23"
-            expected = f"{trigger.minute} {trigger.hour} {dates} 12 *"
+            dates = "2-6" if trigger.date() != day else "1-5"
+            expected = f"{trigger.minute} {trigger.hour} {dates} 1 *"
             if (
                 env["GITHUB_EVENT_NAME"] == "schedule"
                 and env["SHADOW_SCHEDULE"] != expected

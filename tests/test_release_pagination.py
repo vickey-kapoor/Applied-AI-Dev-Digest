@@ -2,16 +2,24 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+import importlib.util
 
 import pytest
 import requests
 
 from src.constants import GITHUB_REPOS
-from src.fetchers import expanded_registry
 
 START = datetime(2026, 12, 18, tzinfo=timezone.utc)
 PUBLISHED = START + timedelta(hours=1)
 REPO = GITHUB_REPOS[0]
+
+
+def registry_module():
+    spec = importlib.util.find_spec("src.fetchers.expanded_registry")
+    assert spec is not None, "the expanded release adapter is not available"
+    from src.fetchers import expanded_registry
+
+    return expanded_registry
 
 
 def release(tag, published_at=PUBLISHED):
@@ -40,7 +48,7 @@ class FakeResponse:
 
 
 def test_release_pagination_finds_recent_publication_after_old_page(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     token_env = getattr(registry, "_RELEASES_TOKEN_ENV", "SHADOW_GITHUB_RELEASES_TOKEN")
     monkeypatch.setenv(token_env, "test-token")
     old = release("v1.0.0", START - timedelta(seconds=1))
@@ -71,7 +79,7 @@ def test_release_pagination_finds_recent_publication_after_old_page(monkeypatch)
 
 
 def test_release_pagination_probes_after_full_terminal_page(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     responses = [
         FakeResponse([release(f"v{index}.0.0") for index in range(100)]),
@@ -93,7 +101,7 @@ def test_release_pagination_probes_after_full_terminal_page(monkeypatch):
 
 
 def test_release_pagination_fails_closed_on_page_cap(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     monkeypatch.setattr(registry, "_MAX_RELEASE_PAGES", 1)
     response = FakeResponse(
@@ -109,7 +117,7 @@ def test_release_pagination_fails_closed_on_page_cap(monkeypatch):
 def test_release_pagination_rejects_untrusted_continuation_without_following_it(
     monkeypatch,
 ):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     response = FakeResponse(
         [release("v1.0.0")],
@@ -130,7 +138,7 @@ def test_release_pagination_rejects_untrusted_continuation_without_following_it(
 
 
 def test_release_pagination_rejects_unbounded_request_inputs(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     for repo, page in (("attacker/repo", 1), (REPO, 0), (REPO, True)):
         with pytest.raises(ValueError, match="release page request"):
             registry._release_page_url(repo, page)
@@ -145,7 +153,7 @@ def test_release_pagination_rejects_unbounded_request_inputs(monkeypatch):
 
 
 def test_release_pagination_requires_aware_start_and_clean_token(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.delenv(registry._RELEASES_TOKEN_ENV, raising=False)
     with pytest.raises(ValueError, match="lookback timezone"):
         registry._github_release_rows(REPO, START.replace(tzinfo=None))
@@ -173,7 +181,7 @@ def test_release_pagination_requires_aware_start_and_clean_token(monkeypatch):
 def test_release_pagination_rejects_bad_responses(
     monkeypatch, response, status, error, match
 ):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     response.status_code = status
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
@@ -183,7 +191,7 @@ def test_release_pagination_rejects_bad_responses(
 
 
 def test_release_pagination_rejects_malformed_payload_links_and_chunks(monkeypatch):
-    registry = expanded_registry
+    registry = registry_module()
     monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
     response = FakeResponse([])
     response.links = None

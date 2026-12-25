@@ -491,6 +491,9 @@ def test_guards_window_stale_ledger_and_redacted_cli(monkeypatch, tmp_path, caps
             )
 
         # CLI main() redacts all errors and never echoes secrets.
+        # Exercise the real stale-ledger error even after the live window ends.
+        review = live.run_live_review
+        monkeypatch.setattr(live, "run_live_review", lambda _clock: review(_at(CLOUD_START, 4, 38)))
         assert live.main() == 1
         out = capsys.readouterr().out
         assert json.loads(out) == {"status": "unavailable"}

@@ -459,6 +459,28 @@
     "test": "test_observe_requires_replayable_pool"
   },
   {
+    "id": "142-cli-clock",
+    "pr": 142,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "cf84317e2653e96412e47c080e74f45c98c2c444",
+    "observation": "The stale-ledger CLI assertion read the wall clock and returned inactive after the rehearsal.",
+    "invariant": "Use a fixed in-window clock for stale-ledger redaction and assert inactive success separately.",
+    "test": "test_guards_window_stale_ledger_and_redacted_cli"
+  },
+  {
+    "id": "142-watchdog-calendar",
+    "pr": 142,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "740a45892d300cce2a2c89a6c590f615370b3724",
+    "corrected": "cf84317e2653e96412e47c080e74f45c98c2c444",
+    "observation": "Replaying the 42df7e6 watchdog on a January candidate required a retired December cron.",
+    "invariant": "Extend 130-occurrence by deriving all UTC triggers from the selected five Chicago dates and checking exact job routing.",
+    "test": "test_watchdog"
+  },
+  {
     "id": "129-dst",
     "pr": 129,
     "area": "governance",

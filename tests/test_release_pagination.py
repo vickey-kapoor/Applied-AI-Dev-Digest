@@ -127,3 +127,88 @@ def test_release_pagination_rejects_untrusted_continuation_without_following_it(
     assert len(requested) == 1
     assert requested[0][0] == registry._release_page_url(REPO, 1)
     assert response.closed
+
+
+def test_release_pagination_rejects_unbounded_request_inputs(monkeypatch):
+    registry = expanded_registry
+    for repo, page in (("attacker/repo", 1), (REPO, 0), (REPO, True)):
+        with pytest.raises(ValueError, match="release page request"):
+            registry._release_page_url(repo, page)
+    with pytest.raises(ValueError, match="pagination URL"):
+        registry._validate_release_url(
+            "https://api.github.com/repos/owner/repo/releases?page=wat&per_page=100",
+            REPO,
+            2,
+        )
+    with pytest.raises(ValueError, match="pagination URL"):
+        registry._validate_release_url("https://[invalid", REPO, 2)
+
+
+def test_release_pagination_requires_aware_start_and_clean_token(monkeypatch):
+    registry = expanded_registry
+    monkeypatch.delenv(registry._RELEASES_TOKEN_ENV, raising=False)
+    with pytest.raises(ValueError, match="lookback timezone"):
+        registry._github_release_rows(REPO, START.replace(tzinfo=None))
+    with pytest.raises(ValueError, match="incomplete.*token missing"):
+        registry._github_release_rows(REPO, START)
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "bad\ntoken")
+    with pytest.raises(ValueError, match="credential"):
+        registry._github_release_rows(REPO, START)
+
+
+@pytest.mark.parametrize(
+    "response,status,error,match",
+    [
+        (FakeResponse([]), 500, ValueError, "unavailable"),
+        (FakeResponse({}), 200, ValueError, "listing"),
+        (FakeResponse([{"published_at": None}]), 200, TypeError, "publication date"),
+        (
+            FakeResponse([dict(release("v1.0.0"), draft=None)]),
+            200,
+            ValueError,
+            "release status",
+        ),
+    ],
+)
+def test_release_pagination_rejects_bad_responses(
+    monkeypatch, response, status, error, match
+):
+    registry = expanded_registry
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
+    response.status_code = status
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
+    with pytest.raises(error, match=match):
+        registry._github_release_rows(REPO, START)
+    assert response.closed
+
+
+def test_release_pagination_rejects_malformed_payload_links_and_chunks(monkeypatch):
+    registry = expanded_registry
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
+    response = FakeResponse([])
+    response.links = None
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
+    with pytest.raises(TypeError, match="pagination"):
+        registry._github_release_rows(REPO, START)
+    assert response.closed
+
+    response = FakeResponse([])
+    response.links = {"next": {"url": None}}
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
+    with pytest.raises(TypeError, match="pagination"):
+        registry._github_release_rows(REPO, START)
+    assert response.closed
+
+    response = FakeResponse([])
+    response.content = "not bytes"
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
+    with pytest.raises(TypeError, match="response"):
+        registry._github_release_rows(REPO, START)
+    assert response.closed
+
+    response = FakeResponse([])
+    monkeypatch.setattr(registry, "_MAX_RELEASE_PAGE_BYTES", 1)
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
+    with pytest.raises(ValueError, match="byte limit"):
+        registry._github_release_rows(REPO, START)
+    assert response.closed

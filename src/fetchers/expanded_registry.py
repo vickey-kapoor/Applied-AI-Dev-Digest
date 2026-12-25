@@ -1,10 +1,13 @@
 """Opt-in shadow sources. No registration, network or storage work at import."""
 
 import json
+import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import partial
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
+
+import requests
 
 from src.article_fetcher import _get
 from src.collection_runner import SourceAdapter
@@ -24,6 +27,11 @@ from src.source_collection import ChangelogEntry, SourceItem, SourcePage
 
 _MAX_BYTES = 2_000_000
 _MAX_ITEMS = 100
+_MAX_RELEASE_PAGES = 100
+_RELEASES_PER_PAGE = 100
+_MAX_RELEASE_PAGE_BYTES = 12_000_000
+_MAX_RELEASE_LISTING_BYTES = 256_000_000
+_RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
 
 
@@ -52,13 +60,136 @@ def _rows(url: str) -> list[dict]:
     return rows
 
 
+def _release_page_url(repo: str, page: int) -> str:
+    """Build a releases URL only for a configured repository and page."""
+    if repo not in GITHUB_REPOS or type(page) is not int or page < 1:
+        raise ValueError("Invalid release page request")
+    return f"{GITHUB_API_BASE}/{repo}/releases?per_page={_RELEASES_PER_PAGE}&page={page}"
+
+
+def _validate_release_url(url: str, repo: str, expected_page: int) -> None:
+    """Validate a GitHub continuation; callers derive their own request URL.
+
+    GitHub emits numeric `/repositories/{id}/releases` links even when the
+    request used `/repos/{owner}/{repo}/releases`. We accept that documented
+    shape only as pagination metadata and never fetch the supplied URL.
+    """
+    try:
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query, strict_parsing=True)
+        page_values = query.get("page", [])
+        size_values = query.get("per_page", [])
+        page = int(page_values[0]) if len(page_values) == 1 else 0
+        valid = (
+            parsed.scheme == "https"
+            and parsed.netloc == "api.github.com"
+            and (
+                parsed.path == f"/repos/{repo}/releases"
+                or re.fullmatch(r"/repositories/[0-9]+/releases", parsed.path)
+                is not None
+            )
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.fragment == ""
+            and set(query) == {"page", "per_page"}
+            and size_values == [str(_RELEASES_PER_PAGE)]
+            and page_values == [str(page)]
+            and page == expected_page
+        )
+    except (TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError("Invalid GitHub release pagination URL")
+
+
+def _github_release_rows(repo: str, start: datetime) -> list[dict]:
+    """Read the complete, bounded public release listing without redirects.
+
+    GitHub does not guarantee `published_at` ordering. Every page is read
+    until the API says there is no next page; hitting a safety bound or an
+    ambiguous pagination response is an incomplete source, never a success.
+    """
+    if start.utcoffset() is None:
+        raise ValueError("Missing lookback timezone")
+    token = os.environ.get(_RELEASES_TOKEN_ENV, "")
+    if not token:
+        raise ValueError("GitHub release listing requires the shadow workflow token")
+    if token and ("\r" in token or "\n" in token):
+        raise ValueError("Invalid GitHub API credential")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Applied-AI-Dev-Digest-shadow",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    rows: list[dict] = []
+    total_bytes = 0
+    for page in range(1, _MAX_RELEASE_PAGES + 1):
+        url = _release_page_url(repo, page)
+        _validate_release_url(url, repo, page)
+        response = requests.get(
+            url,
+            timeout=15,
+            headers=headers,
+            stream=True,
+            allow_redirects=False,
+        )
+        try:
+            if response.status_code != 200 or response.is_redirect:
+                raise ValueError("GitHub release listing unavailable")
+            payload = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                if not isinstance(chunk, bytes):
+                    raise TypeError("Invalid GitHub release response")
+                payload.extend(chunk)
+                total_bytes += len(chunk)
+                if len(payload) > _MAX_RELEASE_PAGE_BYTES or total_bytes > _MAX_RELEASE_LISTING_BYTES:
+                    raise ValueError("GitHub release listing exceeds byte limit")
+            batch = json.loads(payload.decode("utf-8"))
+            if not isinstance(batch, list) or not all(
+                isinstance(row, dict) for row in batch
+            ):
+                raise ValueError("Invalid GitHub release listing")
+            for row in batch:
+                # Validate fields needed to establish temporal coverage for
+                # every record, then retain only the requested lookback. This
+                # keeps memory bounded by relevant releases, not all history.
+                published = _published(row.get("published_at"))
+                if (
+                    type(row.get("draft")) is not bool
+                    or type(row.get("prerelease")) is not bool
+                ):
+                    raise ValueError("Missing release status")
+                if published >= start:
+                    rows.append(row)
+            links = getattr(response, "links", {})
+            if not isinstance(links, dict):
+                raise TypeError("Invalid GitHub release pagination")
+            next_link = links.get("next")
+            if next_link is None:
+                # An exact multiple of the page size can end on a full page.
+                # Probe the next derived page; never infer chronology or stop
+                # early from the release timestamps.
+                if len(batch) == _RELEASES_PER_PAGE:
+                    continue
+                return rows
+            if not isinstance(next_link, dict) or not isinstance(
+                next_link.get("url"), str
+            ):
+                raise TypeError("Invalid GitHub release pagination")
+            _validate_release_url(next_link["url"], repo, page + 1)
+        finally:
+            response.close()
+    raise ValueError("GitHub release listing exceeds page limit")
+
+
 def _published(raw: object) -> datetime:
     if not isinstance(raw, str):
-        raise ValueError("Missing publication date")
+        raise TypeError("Missing publication date")
     stamp = datetime.fromisoformat(raw)
     if stamp.utcoffset() is None:
         raise ValueError("Missing publication timezone")
-    return stamp.astimezone(timezone.utc)
+    return stamp.astimezone(UTC)
 
 
 def _page(start: datetime, cursor: str | None, items: list[SourceItem]) -> SourcePage:
@@ -81,7 +212,7 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
     # Daily lists are discovery only. Use arXiv publication, never listing time.
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
-    first = start.astimezone(timezone.utc).date()
+    first = start.astimezone(UTC).date()
     items: list[SourceItem] = []
     for offset in range(4):  # inclusive 72-hour collection window
         day = first + timedelta(days=offset)
@@ -101,16 +232,7 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
 
 
 def _releases(repo: str, start: datetime, cursor: str | None) -> SourcePage:
-    rows = []
-    for page in range(1, 5):
-        batch = _rows(f"{GITHUB_API_BASE}/{repo}/releases?per_page=30&page={page}")
-        rows.extend(batch)
-        if len(batch) < 30 or all(
-            _published(row.get("published_at")) < start for row in batch
-        ):
-            break
-    else:
-        raise ValueError("Release listing may be incomplete")
+    rows = _github_release_rows(repo, start)
     items: list[SourceItem] = []
     for row in rows:
         if (

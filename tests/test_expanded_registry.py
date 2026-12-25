@@ -2,10 +2,11 @@
 
 import importlib.util
 import json
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
-from datetime import datetime, timedelta, timezone
 
 import pytest
+import requests
 
 from src import (
     collection_runner,
@@ -30,7 +31,7 @@ from src.shadow_collection import SHADOW_NAMESPACE as NS
 from src.shadow_rehearsal import _MemoryRedis
 from src.source_collection import SourcePage
 
-SLOT = datetime(2026, 12, 21, 10, 30, tzinfo=timezone.utc)
+SLOT = datetime(2026, 12, 21, 10, 30, tzinfo=UTC)
 START = SLOT - timedelta(hours=72)
 REPO = GITHUB_REPOS[0]
 RELEASE = {
@@ -57,7 +58,7 @@ def test_changelog_preserves_model_badges_without_neighboring_entries(monkeypatc
     registry = registry_module()
     monkeypatch.setattr(registry, "_read", lambda *_: PAGE)
     page = registry.expanded_adapters()[OPENAI_CHANGELOG_SOURCE](
-        datetime(2026, 9, 1, tzinfo=timezone.utc), None
+        datetime(2026, 9, 1, tzinfo=UTC), None
     )
     assert len(page.items) == 2
     feature, fix = page.items
@@ -81,7 +82,7 @@ def test_release_filters_keep_substantive_major_and_minor_changes(monkeypatch):
             dict(RELEASE, tag_name="v6", prerelease=True),
         ]
     )
-    monkeypatch.setattr(registry, "_rows", lambda _: rows)
+    monkeypatch.setattr(registry, "_github_release_rows", lambda _repo, _start: rows)
     page = registry.expanded_adapters()[f"GitHub:{REPO}"](START, None)
     assert [item.url.rsplit("/", 1)[1] for item in page.items] == ["v2.0.0", "v2.1.0"]
 
@@ -125,6 +126,15 @@ def test_collection_retry_and_review_use_same_sources(monkeypatch):
         return "[]"
 
     monkeypatch.setattr(registry, "_read", read)
+    monkeypatch.setattr(
+        registry,
+        "_github_release_rows",
+        lambda repo, _start: (
+            [dict(RELEASE, tag_name=tag) for tag in ("v1.0", "v2.0", "v2.0-rc1")]
+            if repo == REPO
+            else []
+        ),
+    )
     fetched = []
 
     def direct(url, *, allow_reader):
@@ -171,14 +181,11 @@ def test_reject_bad_and_incomplete_listings(monkeypatch):
         [dict(PAPER, publishedAt="2026-12-21")],
         [dict(PAPER, paper={"id": "../unsafe"})],
     ):
-        monkeypatch.setattr(registry, "_read", lambda *_: json.dumps(payload))
+        monkeypatch.setattr(
+            registry, "_read", lambda *_, payload=payload: json.dumps(payload)
+        )
         with pytest.raises(ValueError):
             sources["HF Papers"](START, None)
-    monkeypatch.setattr(
-        registry, "_read", lambda *_: json.dumps([dict(RELEASE, tag_name="v1")] * 30)
-    )
-    with pytest.raises(ValueError, match="incomplete"):
-        sources[f"GitHub:{REPO}"](START, None)
     with pytest.raises(ValueError, match="registry"):
         phase4_prepare.prepare(
             "process", SLOT, {}, frozenset(), lambda: SLOT, adapters={}
@@ -257,10 +264,12 @@ def test_invalid_release_metadata_never_claims_empty_success(monkeypatch):
     ):
         row = dict(RELEASE, tag_name="v2.0")
         row.update(invalid)
-        monkeypatch.setattr(registry, "_rows", lambda *_: [row])
-        with pytest.raises(ValueError):
+        monkeypatch.setattr(
+            registry, "_github_release_rows", lambda *_, row=row: [row]
+        )
+        with pytest.raises((TypeError, ValueError)):
             adapter(START, None)
-    monkeypatch.setattr(registry, "_rows", lambda *_: [])
+    monkeypatch.setattr(registry, "_github_release_rows", lambda *_: [])
     with pytest.raises(ValueError, match="timezone"):
         adapter(START.replace(tzinfo=None), None)
 
@@ -282,3 +291,147 @@ def test_paper_bounds_and_conflicting_dates(monkeypatch):
     monkeypatch.setattr(registry, "_rows", lambda *_: rows)
     with pytest.raises(ValueError, match="replay limit"):
         adapter(START, None)
+
+
+class FakeReleaseResponse:
+    def __init__(self, rows, next_url=None):
+        self.status_code = 200
+        self.is_redirect = False
+        self.links = {"next": {"url": next_url}} if next_url else {}
+        self._chunks = [json.dumps(rows).encode()]
+        self.closed = False
+
+    def iter_content(self, chunk_size):
+        return iter(self._chunks)
+
+    def close(self):
+        self.closed = True
+
+
+def test_release_pagination_finds_recent_publication_after_old_page(monkeypatch):
+    registry = registry_module()
+    monkeypatch.setenv(
+        getattr(registry, "_RELEASES_TOKEN_ENV", "SHADOW_GITHUB_RELEASES_TOKEN"),
+        "test-token",
+    )
+    page_size = getattr(registry, "_RELEASES_PER_PAGE", 100)
+    old_rows = [
+        dict(
+            RELEASE,
+            tag_name=f"old-{index}",
+            published_at=(START - timedelta(days=1)).isoformat(),
+        )
+        for index in range(page_size)
+    ]
+    recent = dict(RELEASE, tag_name="v9.2.0", published_at=SLOT.isoformat())
+    next_url = "https://api.github.com/repositories/123/releases?page=2&per_page=100"
+    responses = [FakeReleaseResponse(old_rows, next_url), FakeReleaseResponse([recent])]
+    observed = []
+
+    def old_listing_reader(url, _accept):
+        if "page=1" in url:
+            return json.dumps(old_rows[:30])
+        if "page=2" in url:
+            return json.dumps([recent])
+        return "[]"
+
+    monkeypatch.setattr(registry, "_read", old_listing_reader)
+
+    def get(url, **kwargs):
+        observed.append((url, kwargs))
+        return responses.pop(0)
+
+    monkeypatch.setattr(requests, "get", get)
+    adapter = registry.expanded_adapters()[f"GitHub:{REPO}"]
+    page = adapter(START, None)
+    assert [item.url.rsplit("/", 1)[1] for item in page.items] == ["v9.2.0"]
+    assert [entry[0] for entry in observed] == [
+        registry._release_page_url(REPO, 1),
+        registry._release_page_url(REPO, 2),
+    ]
+    assert all(entry[1]["allow_redirects"] is False for entry in observed)
+
+
+def test_release_pagination_fails_closed_at_page_and_byte_limits(monkeypatch):
+    registry = registry_module()
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
+    next_url = "https://api.github.com/repositories/123/releases?page=2&per_page=100"
+    response = FakeReleaseResponse([dict(RELEASE, tag_name="v1")], next_url)
+    monkeypatch.setattr(requests, "get", lambda *_a, **_k: response)
+    monkeypatch.setattr(registry, "_MAX_RELEASE_PAGES", 1)
+    with pytest.raises(ValueError, match="page limit"):
+        registry._github_release_rows(REPO, START)
+    assert response.closed
+
+    oversized = FakeReleaseResponse([])
+    oversized._chunks = [b"x" * (registry._MAX_RELEASE_PAGE_BYTES + 1)]
+    monkeypatch.setattr(registry, "_MAX_RELEASE_PAGES", 100)
+    monkeypatch.setattr(requests, "get", lambda *_a, **_k: oversized)
+    with pytest.raises(ValueError, match="byte limit"):
+        registry._github_release_rows(REPO, START)
+
+
+def test_release_pagination_probes_after_full_terminal_page(monkeypatch):
+    registry = registry_module()
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
+    responses = [
+        FakeReleaseResponse([dict(RELEASE, tag_name=f"v{index}") for index in range(100)]),
+        FakeReleaseResponse([]),
+    ]
+    urls = []
+
+    def get(url, **kwargs):
+        urls.append(url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(requests, "get", get)
+    assert len(registry._github_release_rows(REPO, START)) == 100
+    assert urls == [registry._release_page_url(REPO, 1), registry._release_page_url(REPO, 2)]
+
+
+def test_release_pagination_rejects_redirects_and_untrusted_links(monkeypatch):
+    registry = registry_module()
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "secret-token")
+    redirect = FakeReleaseResponse([])
+    redirect.status_code = 302
+    redirect.is_redirect = True
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        return redirect
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(ValueError, match="unavailable"):
+        registry._github_release_rows(REPO, START)
+    assert redirect.closed
+    assert len(calls) == 1
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer secret-token"
+
+    hostile = FakeReleaseResponse(
+        [dict(RELEASE, tag_name="v1")],
+        "https://example.invalid/repos/owner/repo/releases?per_page=100&page=2",
+    )
+    hostile_urls = []
+
+    def hostile_get(url, **_kwargs):
+        hostile_urls.append(url)
+        return hostile
+
+    monkeypatch.setattr(requests, "get", hostile_get)
+    with pytest.raises(ValueError, match="pagination URL"):
+        registry._github_release_rows(REPO, START)
+    assert hostile.closed
+    assert hostile_urls == [registry._release_page_url(REPO, 1)]
+
+
+def test_release_pagination_requires_sequential_pages(monkeypatch):
+    registry = registry_module()
+    monkeypatch.setenv(registry._RELEASES_TOKEN_ENV, "test-token")
+    response = FakeReleaseResponse(
+        [dict(RELEASE, tag_name="v1")],
+        "https://api.github.com/repositories/123/releases?per_page=100&page=3",
+    )
+    monkeypatch.setattr(requests, "get", lambda *_a, **_k: response)
+    with pytest.raises(ValueError, match="pagination URL"):
+        registry._github_release_rows(REPO, START)

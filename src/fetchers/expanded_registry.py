@@ -156,8 +156,14 @@ def _changes(url: str, start: datetime, cursor: str | None) -> SourcePage:
     for entry in parser.entries:
         stamp = entry["published"]
         identity = f"{prefix}:{stamp.date().isoformat()}:{slug(entry['title'])}"
-        # Use only the entry body, never neighboring entries or a linked page.
-        items.append(ChangelogEntry(url, stamp, identity, entry["body"]))
+        # Model and endpoint names can appear only in this entry's badges.
+        lines = []
+        if entry.get("category"):
+            lines.append(f"Change type: {entry['category']}")
+        if entry.get("tags"):
+            lines.append(f"Affects: {', '.join(entry['tags'])}")
+        lines.append(entry["body"])
+        items.append(ChangelogEntry(url, stamp, identity, "\n".join(lines)))
     return _page(start, cursor, items)
 
 

@@ -51,6 +51,22 @@ def registry_module():
     return expanded_registry
 
 
+def test_changelog_preserves_model_badges_without_neighboring_entries(monkeypatch):
+    from tests.test_openai_changelog_fetcher import PAGE
+
+    registry = registry_module()
+    monkeypatch.setattr(registry, "_read", lambda *_: PAGE)
+    page = registry.expanded_adapters()[OPENAI_CHANGELOG_SOURCE](
+        datetime(2026, 9, 1, tzinfo=timezone.utc), None
+    )
+    assert len(page.items) == 2
+    feature, fix = page.items
+    assert "Affects: gpt-6.1-sol, v1/responses" in feature.body
+    assert "Change type: Fix\nAffects: gpt-6-sol\nFixed a bug" in fix.body
+    assert "v1/responses" not in fix.body
+    assert "image encoding" not in feature.body
+
+
 def test_release_filters_keep_substantive_major_and_minor_changes(monkeypatch):
     registry = registry_module()
     rows = [

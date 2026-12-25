@@ -1,5 +1,6 @@
 """Offline replay of the expanded registry against the real collection store logic."""
 
+import importlib.util
 import json
 from unittest.mock import MagicMock
 from datetime import datetime, timedelta, timezone
@@ -23,7 +24,8 @@ from src.constants import (
     OPENAI_CHANGELOG_SOURCE,
     OPENAI_CHANGELOG_URL,
 )
-from src.fetchers import expanded_registry as registry
+from src.fetchers.github_fetcher import GITHUB_API_BASE
+from src.fetchers.huggingface_fetcher import HF_DAILY_PAPERS_URL
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 from src.shadow_rehearsal import _MemoryRedis
 from src.source_collection import SourcePage
@@ -41,7 +43,16 @@ BOUNDARY = START + timedelta(minutes=30)
 PAPER = {"paper": {"id": "2612.00123"}, "publishedAt": BOUNDARY.isoformat()}
 
 
+def registry_module():
+    """Allow baseline discovery before asserting the adapter contract."""
+    assert importlib.util.find_spec("src.fetchers.expanded_registry") is not None
+    from src.fetchers import expanded_registry
+
+    return expanded_registry
+
+
 def test_release_filters_keep_substantive_major_and_minor_changes(monkeypatch):
+    registry = registry_module()
     rows = [
         dict(RELEASE, tag_name=tag)
         for tag in ("b8671", "v0.33.0rc3", "v1.2.1", "1.3.10", "v2.0.0", "v2.1.0")
@@ -60,6 +71,7 @@ def test_release_filters_keep_substantive_major_and_minor_changes(monkeypatch):
 
 
 def test_collection_retry_and_review_use_same_sources(monkeypatch):
+    registry = registry_module()
     store = _MemoryRedis()
     monkeypatch.setattr(kv_client, "_kv_request", store.request)
     monkeypatch.setattr(collection_runner, "_now", lambda: SLOT)
@@ -132,6 +144,7 @@ def test_collection_retry_and_review_use_same_sources(monkeypatch):
 
 
 def test_reject_bad_and_incomplete_listings(monkeypatch):
+    registry = registry_module()
     sources = registry.expanded_adapters()
     monkeypatch.setattr(registry, "_read", lambda *_: "<html>redesigned</html>")
     with pytest.raises(ValueError):
@@ -157,6 +170,7 @@ def test_reject_bad_and_incomplete_listings(monkeypatch):
 
 
 def test_untrusted_entry_cannot_supply_text_for_another_source(monkeypatch):
+    assert hasattr(source_collection, "ChangelogEntry")
     monkeypatch.setattr(source_collection, "read_checkpoint", lambda *_: None)
     item = source_collection.ChangelogEntry(
         OPENAI_CHANGELOG_URL, SLOT, "fake", "Not an official release"
@@ -168,6 +182,7 @@ def test_untrusted_entry_cannot_supply_text_for_another_source(monkeypatch):
 
 
 def test_preparation_uses_explicit_source_set(monkeypatch):
+    registry = registry_module()
     adapters = registry.expanded_adapters()
     observed = {}
 
@@ -188,11 +203,12 @@ def test_preparation_uses_explicit_source_set(monkeypatch):
     [
         (OPENAI_CHANGELOG_URL, "https://developers.openai.com/api/docs/changelog"),
         (ANTHROPIC_RELEASE_NOTES_URL, ANTHROPIC_RELEASE_NOTES_URL),
-        (registry.HF_DAILY_PAPERS_URL, registry.HF_DAILY_PAPERS_URL),
-        (registry.GITHUB_API_BASE, registry.GITHUB_API_BASE),
+        (HF_DAILY_PAPERS_URL, HF_DAILY_PAPERS_URL),
+        (GITHUB_API_BASE, GITHUB_API_BASE),
     ],
 )
 def test_listing_accepts_only_expected_final_url(monkeypatch, requested, final):
+    registry = registry_module()
     request = MagicMock()
     response = request.return_value.__enter__.return_value
     response.status_code = 200
@@ -208,3 +224,45 @@ def test_listing_accepts_only_expected_final_url(monkeypatch, requested, final):
         with pytest.raises(ValueError, match="Unconfirmed"):
             registry._read(requested, "text/html")
     response.iter_content.assert_called_once()
+    response.url = requested
+    response.iter_content.return_value = [b"x" * registry._MAX_BYTES, b"x"]
+    with pytest.raises(ValueError, match="byte limit"):
+        registry._read(requested, "text/html")
+
+
+def test_invalid_release_metadata_never_claims_empty_success(monkeypatch):
+    registry = registry_module()
+    adapter = registry.expanded_adapters()[f"GitHub:{REPO}"]
+    for invalid in (
+        {"draft": None},
+        {"tag_name": ".."},
+        {"body": []},
+        {"published_at": None},
+    ):
+        row = dict(RELEASE, tag_name="v2.0")
+        row.update(invalid)
+        monkeypatch.setattr(registry, "_rows", lambda *_: [row])
+        with pytest.raises(ValueError):
+            adapter(START, None)
+    monkeypatch.setattr(registry, "_rows", lambda *_: [])
+    with pytest.raises(ValueError, match="timezone"):
+        adapter(START.replace(tzinfo=None), None)
+
+
+def test_paper_bounds_and_conflicting_dates(monkeypatch):
+    registry = registry_module()
+    adapter = registry.expanded_adapters()["HF Papers"]
+    with pytest.raises(ValueError, match="timezone"):
+        adapter(START.replace(tzinfo=None), None)
+    old = dict(PAPER, publishedAt=(START - timedelta(seconds=1)).isoformat())
+    monkeypatch.setattr(registry, "_rows", lambda *_: [old])
+    assert adapter(START, None).items == ()
+    monkeypatch.setattr(
+        registry, "_rows", lambda *_: [PAPER, dict(PAPER, publishedAt=SLOT.isoformat())]
+    )
+    with pytest.raises(ValueError, match="Ambiguous"):
+        adapter(START, None)
+    rows = [dict(PAPER, paper={"id": f"2612.{n:05}"}) for n in range(101)]
+    monkeypatch.setattr(registry, "_rows", lambda *_: rows)
+    with pytest.raises(ValueError, match="replay limit"):
+        adapter(START, None)

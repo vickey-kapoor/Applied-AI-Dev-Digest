@@ -3,6 +3,9 @@ name: Recheck waiting pull requests
 on:
   pull_request_target:
     types: [labeled]
+  workflow_run:
+    workflows: ["Archive quality receipt"]
+    types: [completed]
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
@@ -24,7 +27,7 @@ jobs:
           ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
-      - name: Accept late labels and reviews, then update one stale branch
+      - name: Accept late decisions, ask for cost approvals, then update one stale branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: python quality/recheck.py

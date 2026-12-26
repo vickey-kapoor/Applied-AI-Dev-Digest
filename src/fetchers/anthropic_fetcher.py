@@ -24,6 +24,10 @@ read as a post, so moving the payload between `self.__next_f`, an inline
 `__NEXT_DATA__` or whatever comes next costs nothing. A shape change that
 defeats it yields zero posts and a warning, never an exception: a redesign
 should cost Anthropic coverage for a day, not the digest.
+
+The posts are spread over several chunks in no useful order, so all of them
+are read. Stopping at the first chunk with posts hid the newest ones from
+21-Oct-2026: that chunk usually holds only "related article" cards.
 """
 
 import json
@@ -49,6 +53,16 @@ _POST_FIELD = '"publishedOn"'
 # A post object must carry a slug too; `publishedOn` alone also appears on
 # the site's other content types.
 _SLUG_FIELD = '"slug"'
+
+# Post dates as they appear anywhere in the raw page, escaped or not. Compared
+# with the posts actually read, this shows when a newer one was missed.
+_ANY_DATE = re.compile(r'publishedOn\\*"\s*:\s*\\*"(\d{4}-\d{2}-\d{2})')
+
+# Content types that are posts. Objects without a type are read as posts too.
+_POST_TYPES = {"article", "post"}
+
+# Article types that are also the path a post lives under.
+_ARTICLE_PATHS = {"news": "/news/", "research": "/research/"}
 
 # Each chunk of the streamed payload is a JSON string literal, so the document
 # holds the content escaped once over. Decoding the literals turns \" back into
@@ -105,10 +119,10 @@ def _object_start(text: str, from_index: int) -> int | None:
     return None
 
 
-def _posts_in(text: str) -> list[dict]:
-    """Every JSON object in text that reads as a post."""
+def _dated_in(text: str) -> list[dict]:
+    """Every JSON object in text that carries a publication date."""
     decoder = json.JSONDecoder()
-    posts, seen_starts = [], set()
+    dated, seen_starts = [], set()
 
     for match in re.finditer(re.escape(_POST_FIELD), text):
         start = _object_start(text, match.start())
@@ -119,10 +133,15 @@ def _posts_in(text: str) -> list[dict]:
             obj, _ = decoder.raw_decode(text, start)
         except ValueError:
             continue
-        if isinstance(obj, dict) and obj.get("publishedOn") and obj.get("slug"):
-            posts.append(obj)
+        if isinstance(obj, dict) and obj.get("publishedOn"):
+            dated.append(obj)
 
-    return posts
+    return dated
+
+
+def _posts_in(text: str) -> list[dict]:
+    """Every JSON object in text that reads as a post."""
+    return [obj for obj in _dated_in(text) if obj.get("slug")]
 
 
 def _slug_of(post: dict) -> str:
@@ -133,6 +152,20 @@ def _slug_of(post: dict) -> str:
     return (slug or "").strip().strip("/") if isinstance(slug, str) else ""
 
 
+def _path_of(post: dict, slug: str, prefix: str) -> str | None:
+    """The post's own path, or None when its type has no known path.
+
+    The listing a post was found on does not decide this: /engineering lists
+    posts that live under /research/, and launches have a page of their own.
+    """
+    linked = post.get("linkedUrl")
+    if isinstance(linked, str) and re.match(r"/[^/]", linked):
+        return linked
+    kind = post.get("articleType")
+    base = _ARTICLE_PATHS.get(kind) if kind else prefix
+    return f"{base}{slug}" if base else None
+
+
 def _item_from(post: dict, source: str, prefix: str) -> dict | None:
     """Turn one payload post into a digest item, or None if it is unusable."""
     slug = _slug_of(post)
@@ -140,47 +173,79 @@ def _item_from(post: dict, source: str, prefix: str) -> dict | None:
     published = (post.get("publishedOn") or "").strip()
     if not slug or not title or not published:
         return None
+    path = _path_of(post, slug, prefix)
+    if path is None or post.get("_type", "post") not in _POST_TYPES:
+        return None
 
     return {
         "title": title,
         # The listing's own summary, written by Anthropic. The summarizer reads
         # the full post anyway; this is what the ranker screens on.
         "summary": (post.get("summary") or "").strip(),
-        "url": f"https://www.anthropic.com{prefix}{slug}",
+        "url": f"https://www.anthropic.com{path}",
         "source": source,
-        # Dates arrive two ways: /news gives a timestamp with a trailing Z,
-        # /engineering gives a bare date. fetcher._parse_published reads both,
-        # treating the bare date as UTC midnight.
+        # Dates arrive two ways, as a timestamp with a trailing Z or as a bare
+        # date. fetcher._parse_published reads both, treating the bare date as
+        # UTC midnight.
         "published": published,
         "type": "announcement",
     }
 
 
-def _fetch_listing(url: str, source: str, prefix: str, max_items: int) -> list[dict]:
-    """Fetch and parse one listing page."""
+def _merged(posts: list[dict]) -> list[dict]:
+    """One post per slug: the most complete copy, with gaps filled from others."""
+    copies: dict[str, list[dict]] = {}
+    for post in posts:
+        copies.setdefault(_slug_of(post), []).append(post)
+
+    merged = []
+    for same in copies.values():
+        full: dict = {}
+        for post in sorted(same, key=lambda p: sum(map(bool, p.values()))):
+            full.update({k: v for k, v in post.items() if v or k not in full})
+        merged.append(full)
+    return merged
+
+
+def _fetch_listing(
+    url: str, source: str, prefix: str, max_items: int
+) -> tuple[list[dict], bool]:
+    """Fetch and parse one listing page.
+
+    Returns its newest items and whether the listing was read completely. It
+    was not when it held no posts, or when the page shows a date newer than
+    every returned item that belongs to nothing we could read. Age alone is
+    never a reason: Anthropic may simply not have posted.
+    """
     document = _get(url)
 
-    posts: list[dict] = []
-    for text in _decoded_payloads(document):
-        posts = _posts_in(text)
-        if posts:
-            break
-
+    dated = [obj for text in _decoded_payloads(document) for obj in _dated_in(text)]
+    posts = [obj for obj in dated if obj.get("slug")]
     if not posts:
         logger.warning("No posts found in the %s listing — the page shape may have changed", source)
-        return []
+        return [], False
 
-    items: dict[str, dict] = {}
-    for post in posts:
-        item = _item_from(post, source, prefix)
-        # A post appears more than once in the payload; the first copy wins,
-        # and keying on the URL keeps one item per post.
-        if item and item["url"] not in items:
-            items[item["url"]] = item
+    merged = _merged(posts)
+    # Only the page's own cards have a summary field. The compact ones link to
+    # related posts from anywhere on the site and would crowd out the listing.
+    listed = [post for post in merged if "summary" in post] or merged
+    # Dates often have no time, so same-day posts tie and the central cap keeps
+    # the first ones. Launches have a page of their own; put those first.
+    listed.sort(key=lambda post: not post.get("linkedUrl"))
+    items = [item for post in listed if (item := _item_from(post, source, prefix))]
 
-    newest = sorted(items.values(), key=lambda i: i["published"], reverse=True)
-    logger.info("Parsed %d %s posts, keeping the newest %d", len(newest), source, max_items)
-    return newest[:max_items]
+    newest = sorted(items, key=lambda i: i["published"], reverse=True)
+    logger.info(
+        "Parsed %d %s posts, keeping the newest %d (%d related, %d unusable)",
+        len(newest), source, max_items, len(merged) - len(listed), len(listed) - len(items),
+    )
+
+    read = {str(obj["publishedOn"])[:10] for obj in dated}
+    latest = newest[0]["published"][:10] if newest else ""
+    missed = {day for day in _ANY_DATE.findall(document) if day > latest} - read
+    if missed:
+        logger.warning("The %s listing has unread posts up to %s", source, max(missed))
+    return newest[:max_items], bool(newest) and not missed
 
 
 def fetch_anthropic_posts(max_items: int = ANTHROPIC_MAX_ITEMS) -> list[dict]:
@@ -198,12 +263,18 @@ def fetch_anthropic_posts(max_items: int = ANTHROPIC_MAX_ITEMS) -> list[dict]:
     attempted = 0
     succeeded = 0
     failed = 0
+    error = ""
 
     for url, (source, prefix) in ANTHROPIC_LISTINGS.items():
         attempted += 1
         try:
-            items.extend(_fetch_listing(url, source, prefix, max_items))
-            succeeded += 1
+            found, complete = _fetch_listing(url, source, prefix, max_items)
+            items.extend(found)
+            if complete:
+                succeeded += 1
+            else:
+                failed += 1
+                error = "anthropic_listing_incomplete"
         except Exception:
             failed += 1
             logger.error("Failed to fetch the %s listing from %s", source, url)
@@ -213,7 +284,7 @@ def fetch_anthropic_posts(max_items: int = ANTHROPIC_MAX_ITEMS) -> list[dict]:
         attempted=attempted,
         succeeded=succeeded,
         failed=failed,
-        error="all_anthropic_listings_failed" if attempted and succeeded == 0 else "",
+        error=error or ("all_anthropic_listings_failed" if attempted and succeeded == 0 else ""),
     )
 
     return items

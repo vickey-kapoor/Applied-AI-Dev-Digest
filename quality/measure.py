@@ -12,6 +12,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+import correction
 from plan import ROOT
 
 
@@ -67,9 +68,13 @@ def materialize(work, base, candidate, revision):
         snapshot(work, candidate, *added)
 
 
-def measure(base, candidate, revision, tmp):
+def measure(base, candidate, revision, tmp, *, replay=False):
     work = tmp / "tree"
     materialize(work, base, candidate, revision)
+    if replay:
+        if not correction.match(base, candidate):
+            raise ValueError("Unpinned calendar replay")
+        snapshot(work, candidate, correction.CLOCK, correction.WATCHDOG)
     (work / "tests/test_quality_memory.py").write_bytes((ROOT / "replay.py").read_bytes())
     files = [p for d in ("tests", "evals") for p in (work / d).rglob("*") if p.is_file()]
     evidence = {
@@ -129,6 +134,13 @@ def measure(base, candidate, revision, tmp):
     code, output = run("evals.run_eval", "--mode", "deterministic")
     evidence["eval_exit"] = code
     evidence["evaluation"] = json.loads(output[re.search(r"^\{$", output, re.M).start():])
+    if (not replay and os.environ.get("PR_NUMBER") == str(correction.PR)
+            and correction.match(base, candidate)):
+        evidence["clock_failure"] = correction.clock_failure(work / "cases.xml")
+        # Fresh tree, home, test process, policy tests, coverage and evaluations.
+        with tempfile.TemporaryDirectory() as other:
+            evidence["calendar_replay"] = measure(
+                base, candidate, revision, Path(other), replay=True)
     return evidence
 
 

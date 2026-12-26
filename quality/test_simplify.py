@@ -104,7 +104,15 @@ class SimplifyTests(unittest.TestCase):
                         history=dict(status="PASS", escalate=False))
         run = dict(event="pull_request", conclusion="success")
         current.return_value = {"auto_merge": None}
-        enforce.enforce(evidence, record, run, "org/repo", "merge")
+        with self.assertRaisesRegex(ValueError, "current owner authorization"):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
+        self.assertEqual([c.args[1]["state"] for c in send.call_args_list], ["pending", "failure"])
+        send.reset_mock()
+        current.reset_mock()
+        # The pinned calendar correction stays manual even with owner approval.
+        record["pr"] = 142
+        with patch("enforce.owner_approved", return_value=True):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
         current.assert_called_once_with(record, "org/repo")
         self.assertEqual([c.args[1]["state"] for c in send.call_args_list], ["pending", "success"])
         current.return_value = {"auto_merge": {"enabled": True}}

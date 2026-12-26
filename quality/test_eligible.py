@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import enforce
+from history import fingerprint
 from routine import LEDGER, additions, routine
 
 
@@ -50,6 +51,12 @@ class Eligibility(unittest.TestCase):
         self.assertFalse(routine(source, dict(contract, kind="fix")))
         self.assertFalse(routine(source + ["quality/policy.json"], contract))
 
+    def test_unrelated_test_cannot_qualify_a_lesson(self):
+        paths = ["src/grounding.py", "tests/test_unrelated.py", LEDGER]
+        self.assertFalse(
+            routine(paths, None, [LEDGER], added=[{"test": "test_existing"}])
+        )
+
     def test_additive_lesson_only(self):
         old = {"id": "old"}
         row = dict(
@@ -72,6 +79,7 @@ class Eligibility(unittest.TestCase):
 
         new = check([old, row])
         self.assertEqual(new, [row])
+        fixed = {fingerprint("tests.test_order::test_order")}
         self.assertTrue(
             routine(
                 paths,
@@ -79,10 +87,21 @@ class Eligibility(unittest.TestCase):
                 [LEDGER],
                 added=new,
                 protected=enforce.POLICY["protected"],
+                fixed=fixed,
             )
         )
-        self.assertFalse(routine(paths[:-1], contract, [LEDGER], added=new))
-        self.assertFalse(routine(paths, contract, [LEDGER, paths[-1]], added=new))
+        for wrong in (
+            set(),
+            {fingerprint("tests.test_old::test_order")},
+            {fingerprint("tests.test_order::test_different")},
+        ):
+            self.assertFalse(routine(paths, contract, [LEDGER], added=new, fixed=wrong))
+        self.assertFalse(
+            routine(paths[:-1], contract, [LEDGER], added=new, fixed=fixed)
+        )
+        self.assertFalse(
+            routine(paths, contract, [LEDGER, paths[-1]], added=new, fixed=fixed)
+        )
         for records in (
             [row],
             [old],
@@ -125,7 +144,6 @@ class OwnerDecision(unittest.TestCase):
         self.assertFalse(
             enforce.owner_approved(self.pr, dict(self.record, head="a" * 40))
         )
-        self.assertFalse(enforce.owner_approved(self.pr, dict(self.record, pr=142)))
         self.assertFalse(enforce.owner_approved(dict(self.pr, labels=[]), self.record))
         for rows in (
             [],
@@ -153,6 +171,15 @@ class OwnerDecision(unittest.TestCase):
         ):
             api.return_value = [approval, dict(approval, **change)]
             self.assertFalse(enforce.owner_approved(pr, self.record))
+
+    @patch("enforce.api")
+    def test_owner_label_after_old_review(self, api):
+        pr = dict(self.pr, user=dict(id=2))
+        stale = dict(user=self.owner, state="APPROVED", commit_id="old")
+        api.side_effect = [[stale], [self.event]]
+        self.assertTrue(enforce.owner_approved(pr, self.record))
+        api.side_effect = [[dict(stale, state="CHANGES_REQUESTED")]]
+        self.assertFalse(enforce.owner_approved(pr, self.record))
 
     @patch("enforce.send")
     @patch("enforce.current")
@@ -216,6 +243,15 @@ class OwnerDecision(unittest.TestCase):
                 [call.args[1]["state"] for call in send.call_args_list],
                 ["pending", expected],
             )
+
+        # No owner action means no green status, even with auto-merge switched off.
+        current.side_effect = [dict(self.pr, labels=[], auto_merge=None)]
+        send.reset_mock()
+        with self.assertRaisesRegex(ValueError, "current owner authorization"):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
+        self.assertEqual(
+            [c.args[1]["state"] for c in send.call_args_list], ["pending", "failure"]
+        )
 
         # A push invalidates inherited enrollment even if GitHub left the switch on.
         current.side_effect = [self.pr]

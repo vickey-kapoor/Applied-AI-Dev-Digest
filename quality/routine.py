@@ -4,6 +4,8 @@ import json
 import re
 from fnmatch import fnmatchcase
 
+from history import fingerprint
+
 LEDGER = "quality/lessons.json"
 DOC = re.compile(r"README\.md|docs/(?:[\w-]+/)*[\w-]+\.md")
 TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
@@ -82,7 +84,7 @@ def additions(paths, base, head, number, git):
     return new
 
 
-def routine(paths, contract, touched=(), *, added=(), protected=()):
+def routine(paths, contract, touched=(), *, added=(), protected=(), fixed=()):
     paths = set(paths)
     changed = set(touched)
     if contract is not None:
@@ -102,7 +104,15 @@ def routine(paths, contract, touched=(), *, added=(), protected=()):
         ):
             return False
     if added:
-        if not any(TEST.fullmatch(p) for p in paths):
+        # The archive retains SHA-256 fingerprints of red-to-green case IDs.
+        # A different new file or a preexisting passing case cannot qualify.
+        modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p)]
+        if any(
+            not any(
+                fingerprint(f"{module}::{row['test']}") in fixed for module in modules
+            )
+            for row in added
+        ):
             return False
         paths.discard(LEDGER)
         changed.discard(LEDGER)

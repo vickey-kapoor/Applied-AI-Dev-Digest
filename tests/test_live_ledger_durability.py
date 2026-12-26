@@ -171,13 +171,16 @@ class World:
             output.write_text("")
             result = subprocess.run(
                 ["bash", "-e", "-c", script],
+                check=False,
                 cwd=work,
                 env=env,
                 capture_output=True,
                 text=True,
                 timeout=120,
             )
-            print(f"[{run}] {name}: {result.returncode}\n{result.stdout}{result.stderr}")
+            print(
+                f"[{run}] {name}: {result.returncode}\n{result.stdout}{result.stderr}"
+            )
             if result.returncode:
                 return name
             for line in output.read_text().splitlines():

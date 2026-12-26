@@ -1,4 +1,9 @@
-"""Verify a generated data commit before a protected main push."""
+"""Verify a generated data commit before a protected main push.
+
+`publication.py gate` runs the same application suite on the checked-out
+revision before anything is spent or sent. Without an argument it verifies the
+generated data commit afterwards.
+"""
 import json
 import os
 from pathlib import Path
@@ -22,6 +27,23 @@ def validate(paths, digests, state, run):
         raise ValueError("Missing schedule state")
 
 
+def run_suite(sha):
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot(Path(tmp), sha)
+        # Application tests deliberately exercise failure summaries. Keep those
+        # diagnostics and runner command files outside the delivery workflow.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GH_", "GITHUB_", "ACTIONS_"))}
+        subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp, env=env, check=True)
+
+
+def gate():
+    # A run that could not publish its record must not send.
+    if os.environ["GITHUB_REF"] != "refs/heads/main":
+        raise ValueError("Publishing requires main")
+    run_suite(git("rev-parse", "HEAD"))
+
+
 def main():
     if os.environ["GITHUB_REF"] != "refs/heads/main":
         raise ValueError("Publishing requires main")
@@ -38,17 +60,16 @@ def main():
     run = os.environ["GITHUB_RUN_ID"]
     validate(paths, json.loads(git("show", sha + ":data/digests.json")),
              json.loads(git("show", sha + ":data/schedule_state.json")), run)
-    with tempfile.TemporaryDirectory() as tmp:
-        snapshot(Path(tmp), sha)
-        # Application tests deliberately exercise failure summaries. Keep those
-        # diagnostics and runner command files outside the delivery workflow.
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("GH_", "GITHUB_", "ACTIONS_"))}
-        subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp, env=env, check=True)
+    # The message may already be sent, so keep the validated record on the remote
+    # before running anything that can fail. GitHub also needs the object before
+    # it can associate results with its SHA. Main still requires both statuses.
+    stage = f"digest-stage/{run}-{sha}"
+    subprocess.run(["git", "push", "origin", f"{sha}:refs/heads/{stage}"], check=True)
+    print(f"Record staged on {stage}. If this step fails, recover it from there. "
+          "Never resend.", flush=True)
+    run_suite(sha)
     repo = os.environ["GITHUB_REPOSITORY"]
     url = f"https://github.com/{repo}/actions/runs/{run}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}"
-    # GitHub needs the object before it can associate results with its SHA.
-    subprocess.run(["git", "push", "origin", f"{sha}:refs/heads/digest-stage/{run}-{sha}"], check=True)
     for context, result in [("Python tests", "Application tests passed on generated data revision"),
                             ("verified-quality", "Validated daily data scope, receipt and schedule")]:
         subprocess.run(["gh", "api", f"repos/{repo}/statuses/{sha}", "-f", "state=success",
@@ -59,4 +80,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["gate"]:
+        gate()
+    elif sys.argv[1:]:
+        raise SystemExit("usage: publication.py [gate]")
+    else:
+        main()

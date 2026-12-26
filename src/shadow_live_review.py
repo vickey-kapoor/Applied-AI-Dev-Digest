@@ -4,7 +4,7 @@ Runs strictly under DELIVERY_DRY_RUN=true with zero Telegram or production Redis
 access, bounded candidate/draft caps, and redacted token-usage reporting.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, time, timezone
 import json
 import logging
@@ -19,7 +19,7 @@ from src import constants
 from src.brief_model import draft_candidate
 from src.cloud_inputs import LEDGER, _history, key as cloud_key
 from src.collect_digest import collection_run_id
-from src.collection_runner import read_run
+from src.collection_runner import SourceAdapter, read_run
 from src.collection_schedule import expected_collection_slots
 from src.collection_store import _utc, read_revision
 from src.daily_snapshot import _LOOKBACK
@@ -105,6 +105,8 @@ def _reader() -> _ShadowReader:
 
 def _collect_pool(
     cutoff: datetime,
+    *,
+    adapters: Mapping[str, SourceAdapter] | None = None,
 ) -> tuple[list[PreparationEvidence], dict[str, str]]:
     cutoff_utc = datetime.fromisoformat(_utc(cutoff))
     slots = expected_collection_slots(
@@ -112,7 +114,11 @@ def _collect_pool(
     )
     if read_run(NS, collection_run_id(slots[-1])) is None:
         raise ValueError("Latest pre-cutoff collection sweep is still pending")
-    expected_sources = tuple(sorted(curated_blog_adapters()))
+    expected_sources = tuple(
+        sorted(curated_blog_adapters() if adapters is None else adapters)
+    )
+    if not expected_sources:
+        raise ValueError("Collection source registry is empty")
     coverage = dict.fromkeys(expected_sources, "pending")
     latest_runs: dict[str, tuple[datetime, str]] = {}
     observations: dict[str, datetime] = {}

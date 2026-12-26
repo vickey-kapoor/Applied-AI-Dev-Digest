@@ -15,6 +15,38 @@ from src.shadow_redis_readiness import SHADOW_IDENTITY_KEY
 
 ENV = os.environ
 
+_SAFE_ERROR_CODES = {
+    "Unreviewed input": "reviewed_input_hash_mismatch",
+    "Invalid shadow environment": "shadow_environment_invalid",
+    "Unknown shadow store": "shadow_store_identity_mismatch",
+    "Unsafe dispatch": "unsafe_dispatch",
+    "Retry no longer belongs to this slot": "stale_retry_slot",
+    "Unknown shadow operator": "unknown_operator",
+    "Unauthorized cloud window": "unauthorized_window",
+    "Missing manifest": "collection_manifest_missing",
+    "Invalid revision": "invalid_revision",
+    "Missing frozen snapshot": "snapshot_missing",
+    "Wrong snapshot policy or cutoff": "snapshot_mismatch",
+    "Invalid quiet day": "quiet_day_invalid",
+    "Missing selected revision": "selected_revision_missing",
+    "Invalid editorial record": "editorial_record_invalid",
+    "Prepared payload mismatch": "prepared_payload_mismatch",
+    "Shadow history scope mismatch": "reviewed_history_scope_mismatch",
+}
+
+
+def _safe_error_code(error: Exception) -> str:
+    """Return a fixed diagnostic code without exposing exception text or inputs."""
+    if type(error) is json.JSONDecodeError:
+        return "malformed_json"
+    if type(error) is KeyError:
+        return "missing_required_field"
+    if type(error) is ValueError:
+        if len(error.args) == 1 and type(error.args[0]) is str:
+            return _SAFE_ERROR_CODES.get(error.args[0], "validation_failed")
+        return "validation_failed"
+    return "unexpected_error"
+
 
 def _reviewed(name):
     raw = ENV[name].encode()
@@ -150,8 +182,11 @@ def main() -> int:
         report = _run(
             stage, datetime.fromisoformat(created), lambda: datetime.now(timezone.utc)
         )
-    except Exception:
+    except Exception as error:  # noqa: BLE001
+        code = _safe_error_code(error)
         report = {"status": "unavailable"}
+        if code not in {"validation_failed", "unexpected_error"}:
+            report["error"] = code
     finally:
         logging.disable(previous)
     print(json.dumps(report, sort_keys=True))

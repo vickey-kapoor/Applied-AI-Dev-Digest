@@ -1,9 +1,11 @@
 """Prepare with reviewed V2 replies. Never construct a live model client."""
 
+from collections.abc import Mapping
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 import json
 
+from src.collection_runner import SourceAdapter
 from src.collection_schedule import expected_collection_slots
 from src.daily_snapshot import _LOOKBACK
 from src.editorial_scope import VERSION, VERIFIER_VERSION
@@ -46,11 +48,19 @@ def recorded_adapters(rows: dict):
 
 
 def prepare(
-    stage: str, cutoff: datetime, rows: dict, history: frozenset[str], clock
+    stage: str,
+    cutoff: datetime,
+    rows: dict,
+    history: frozenset[str],
+    clock,
+    *,
+    adapters: Mapping[str, SourceAdapter] | None = None,
 ) -> dict:
     day = cutoff.astimezone(CT).date()
     slots = expected_collection_slots(cutoff - _LOOKBACK, cutoff, TIMES["collect"])
-    sources = curated_blog_adapters()
+    sources = curated_blog_adapters() if adapters is None else adapters
+    if not sources:
+        raise ValueError("Collection source registry is empty")
 
     def state(namespace, current_day):
         return _state(

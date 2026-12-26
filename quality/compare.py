@@ -1,10 +1,12 @@
 """Compare measurements without importing candidate code. Decisions are advisory."""
 from collections import Counter
 import json
+import os
 import re
 
+from history import fingerprint
 from measure import git, digest
-from routine import routine
+from routine import additions, corpora_retained, lessons_proven, patch, spending, tests_retained
 from plan import LESSONS, POLICY, ROOT, plan
 
 
@@ -98,8 +100,9 @@ def compare(base, head, candidate, a, b):
     paths = git("diff", "--no-renames", "--name-only", base, candidate).splitlines()
     scope = plan(paths)
     contract = contract_for(base, candidate)
+    added = additions(paths, base, candidate, int(os.environ.get("PR_NUMBER") or 0), git)
     lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
-                                  governance=row["area"] == "governance") for row in LESSONS}
+                                  governance=row["area"] == "governance") for row in [*LESSONS, *added]}
     mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
               for name in (contract or {}).get("tests", [])}
     green = {"PASS", "RED_TO_GREEN"}
@@ -112,7 +115,14 @@ def compare(base, head, candidate, a, b):
               for k in ("lint", "types", "format")}
     touched = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
-    scope["owner_review"] = not routine(paths, contract, touched)
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D",
+                  base, candidate).splitlines()
+    fixed = [k for k, v in a["cases"].items() if v == "failure" and b["cases"].get(k) == "passed"]
+    scope["cost"] = spending(base, candidate, POLICY["cost"], git)
+    scope["owner_review"] = bool(scope["cost"])
+    retained = tests_retained(patch(base, candidate, git), deleted) and corpora_retained(
+        base, candidate, git) and (not int(os.environ.get("PR_NUMBER") or 0) or lessons_proven(
+        paths, touched, added, {fingerprint(k) for k in fixed}))
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate
             and a["cases"].keys() <= b["cases"].keys()
@@ -124,7 +134,7 @@ def compare(base, head, candidate, a, b):
         "G02 static": verdict(not any(static.values())),
         "G03 tests": verdict(b["pytest_exit"] == b["policy_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
         "G04 evaluation": verdict(b["eval_exit"] == 0 and all(r[2] == "PASS" for r in results.values())),
-        "G05 regression": verdict(set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
+        "G05 regression": verdict(retained and set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
                                   and b["coverage"] - a["coverage"] >= POLICY["coverage_delta_minimum"]),
         "G06 security": "BLOCKED", "G07 review": "BLOCKED",
         "G08 evidence": "PASS" if same else "BLOCKED",
@@ -137,6 +147,5 @@ def compare(base, head, candidate, a, b):
             "changed_harness": touched, "metrics": results, "new_static": static,
             "coverage": [a["coverage"], b["coverage"]], "changed_lines": changed,
             "counts": [dict(Counter(o["cases"].values())) for o in (a, b)],
-            "red_to_green": [k for k, v in a["cases"].items()
-                             if v == "failure" and b["cases"].get(k) == "passed"],
+            "red_to_green": fixed,
             "failed": [k for k, v in b["cases"].items() if v != "passed"]}

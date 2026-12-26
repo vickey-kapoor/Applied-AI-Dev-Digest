@@ -7,7 +7,6 @@ import enforce
 import report
 import reviews
 from history import feedback, fingerprint
-from routine import routine
 
 
 class SimplifyTests(unittest.TestCase):
@@ -31,12 +30,12 @@ class SimplifyTests(unittest.TestCase):
             return report.review(7, self.head, "b", codex=True)[0]
 
     def test_routine_without_contract(self):
-        for path in ["docs/readme.md", "README.md", "tests/test_new.py"]:
-            self.assertTrue(routine([path], None))
-        for path in ["tests/test_quality_memory.py", "tests/conftest.py", "quality/policy.json",
-                     "quality/contracts/bad.json", "src/fetch.py", ".github/workflows/ci.yml"]:
-            self.assertFalse(routine(["README.md", path], None))
-        self.assertFalse(routine(["tests/test_new.py"], None, ["tests/test_new.py"]))
+        from plan import plan
+        for path in ["README.md", "tests/test_new.py", "src/telegram_sender.py", "requirements.txt",
+                     ".github/workflows/daily-news.yml", "quality/compare.py"]:
+            self.assertFalse(plan([path])["owner_review"], path)
+        for path in enforce.POLICY["cost"]:
+            self.assertTrue(plan(["README.md", path])["owner_review"], path)
 
     def test_codex_summary(self):
         self.assertEqual(self.check([self.summary]), "PASS")
@@ -104,7 +103,15 @@ class SimplifyTests(unittest.TestCase):
                         history=dict(status="PASS", escalate=False))
         run = dict(event="pull_request", conclusion="success")
         current.return_value = {"auto_merge": None}
-        enforce.enforce(evidence, record, run, "org/repo", "merge")
+        with self.assertRaisesRegex(ValueError, "current owner authorization"):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
+        self.assertEqual([c.args[1]["state"] for c in send.call_args_list], ["pending", "failure"])
+        send.reset_mock()
+        current.reset_mock()
+        # The pinned calendar correction stays manual even with owner approval.
+        record["pr"] = 142
+        with patch("enforce.owner_approved", return_value=True):
+            enforce.enforce(evidence, record, run, "org/repo", "merge")
         current.assert_called_once_with(record, "org/repo")
         self.assertEqual([c.args[1]["state"] for c in send.call_args_list], ["pending", "success"])
         current.return_value = {"auto_merge": {"enabled": True}}

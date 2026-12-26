@@ -27,6 +27,14 @@ def receipt(report):
                         if re.fullmatch("[a-z_.]{1,60}", k)},
                digests={k: v for k, v in {**report["hashes"], **report["inputs"]}.items()
                         if re.fullmatch("[a-z_.]{1,50}", k) and re.fullmatch("[a-f0-9]{64}", v)})
+    if "calendar_correction" in report:
+        from correction import BOTH, CASE, PR, original
+        pin = report["calendar_correction"]
+        original(pin)
+        failed = [CASE] if pin == BOTH else []
+        if row["pr"] != PR or report["frozen_failed"] != failed:
+            raise ValueError("Unknown calendar evidence")
+        row.update(calendar_correction=pin, frozen_failed=list(map(fingerprint, failed)))
     return row
 
 

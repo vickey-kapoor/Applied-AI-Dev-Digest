@@ -44,7 +44,7 @@ The same atomic write that stores the verified Telegram payload also records the
 
 ## Spending cap
 
-`src/model_budget.py` meters every request made with a real client. Set `DIGEST_DAILY_MODEL_BUDGET_USD` and `DIGEST_MONTHLY_MODEL_BUDGET_USD` to the approved dollar amounts, for example `0.75`. Days and months follow Chicago time. While either is unset, zero or malformed, no paid request is sent and preparation fails with `budget_refused`.
+`src/model_budget.py` meters every request, whatever the client type. Only tests with recorded replies may pass `offline=True`. That is refused for a real client or when `OPENAI_API_KEY` is set, and a test rejects it in production modules. Set `DIGEST_DAILY_MODEL_BUDGET_USD` and `DIGEST_MONTHLY_MODEL_BUDGET_USD` to the approved dollar amounts, for example `0.75`. Days and months follow Chicago time. While either is unset, zero or malformed, no paid request is sent and preparation fails with `budget_refused`.
 
 Before each request the meter reserves its worst possible cost: the prompt's size in bytes as tokens plus the full reply ceiling, at the prices in `PRICES`. A request that could pass either cap is refused before it is sent. The reported usage then replaces the reservation. One Redis record, `model-budget:YYYY-MM`, holds a whole month, so one atomic write reserves against both caps. All namespaces share it.
 

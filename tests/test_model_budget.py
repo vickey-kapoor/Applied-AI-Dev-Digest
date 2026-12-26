@@ -1,9 +1,11 @@
 """A real client cannot spend without a cap, nor past it. No network is used."""
 
+import ast
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 from openai import BadRequestError, OpenAI
 
-from src import kv_client
+from src import editorial_v2, kv_client
 from src.constants import OPENAI_MODEL_RANKING, OPENAI_MODEL_SUMMARY
 from src.model_budget import (
     DAILY_ENV,
@@ -21,7 +23,8 @@ from src.model_budget import (
     ModelBudget,
 )
 from src.shadow_rehearsal import _MemoryRedis
-from tests.test_editorial_v2 import DRAFT, ROW, reply, stage
+from tests.offline_stage import metered_stage
+from tests.test_editorial_v2 import DRAFT, ROW, client_for, reply
 from tests.test_openai_call import bad_request
 
 NOW = datetime(2026, 12, 18, 11, tzinfo=timezone.utc)
@@ -96,7 +99,7 @@ def call(budget, api, **changes):
 def test_no_usable_cap_means_no_request(monkeypatch, period, cap):
     set_caps(monkeypatch, **{period: cap})
     api = Api()
-    result, state, _ = stage(monkeypatch, ["event"], api)
+    result, state, _ = metered_stage(monkeypatch, ["event"], api)
     assert (result.status, result.reason) == ("failed", "budget_refused")
     assert api.sent == [] and "payload" not in state
 
@@ -104,7 +107,9 @@ def test_no_usable_cap_means_no_request(monkeypatch, period, cap):
 def test_prepared_record_reports_usage_by_stage_and_model(monkeypatch):
     set_caps(monkeypatch)
     api = Api()
-    result, state, _ = stage(monkeypatch, [f"event-{n}" for n in range(30)], api)
+    result, state, _ = metered_stage(
+        monkeypatch, [f"event-{n}" for n in range(30)], api
+    )
     assert result.status == "ready" and len(api.sent) == 3
     stages = state["usage"]["stages"]
     assessed = stages[f"assessment:{OPENAI_MODEL_RANKING}"]
@@ -130,7 +135,9 @@ def test_cap_is_checked_before_sending_and_shared_by_the_whole_day(budget, monke
 def test_failed_day_still_records_what_was_spent(monkeypatch):
     set_caps(monkeypatch, daily="0.20")
     api = Api()
-    result, state, _ = stage(monkeypatch, [f"event-{n}" for n in range(30)], api)
+    result, state, _ = metered_stage(
+        monkeypatch, [f"event-{n}" for n in range(30)], api
+    )
     assert result.reason == "budget_refused" and len(api.sent) == 1
     assert float(state["usage"]["committed_usd"]) == pytest.approx(ASSESS_COST / 1e9)
 
@@ -308,3 +315,56 @@ def test_client_with_uncontrolled_retries_is_refused(budget):
     with pytest.raises(BudgetRefused, match="retries"):
         budget.client(client, "draft").chat.completions.create(**REQUEST)
     client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.parametrize("caps", [None, "0.50"])
+def test_unknown_client_types_are_metered(monkeypatch, caps):
+    """A wrapper or stand-in must not spend just because it is not `OpenAI`."""
+    set_caps(monkeypatch, daily=caps)
+    client = client_for(reply({"assessments": [ROW]}), reply(DRAFT))
+    client.with_options.return_value = client
+    result, state, _ = metered_stage(monkeypatch, ["event"], client)
+    if caps is None:
+        assert result.reason == "budget_refused"
+        client.chat.completions.create.assert_not_called()
+    else:
+        assert result.status == "ready"
+        assert sum(r["unsettled"] for r in state["usage"]["stages"].values()) == 2
+
+
+@pytest.mark.parametrize("real_client", [True, False])
+def test_offline_is_refused_where_a_paid_call_is_possible(monkeypatch, real_client):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    client = Api() if real_client else client_for()
+    if not real_client:
+        monkeypatch.setenv("OPENAI_API_KEY", "present")
+    with pytest.raises(ValueError, match="paid model"):
+        editorial_v2.run_editorial_preparation(
+            "offline",
+            NOW,
+            client=client,
+            collection_slots=[NOW],
+            expected_sources={"primary"},
+            clock=lambda: NOW,
+            read_delivered_identities=lambda _: set(),
+            offline=True,
+        )
+
+
+def test_no_production_module_passes_the_offline_flag():
+    root = Path(editorial_v2.__file__).resolve().parents[1]
+    modules = [*root.glob("*.py"), *(root / "src").rglob("*.py")]
+    assert root / "src" / "editorial_v2.py" in modules
+    for path in modules:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = getattr(node, "func", None)
+            called = getattr(name, "id", getattr(name, "attr", None))
+            if isinstance(node, ast.Call) and called in (
+                "run_editorial_preparation",
+                "partial",
+            ):
+                # A bare `**options` could carry the flag unseen.
+                named = {keyword.arg for keyword in node.keywords}
+                targets = {getattr(arg, "id", None) for arg in node.args}
+                if called != "partial" or "run_editorial_preparation" in targets:
+                    assert not named & {"offline", None}, path

@@ -1,5 +1,6 @@
 """Opt-in Stage 2. No scheduler, transport or production side effects on import."""
 
+import os
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from functools import partial
@@ -43,18 +44,19 @@ def run_editorial_preparation(
     clock: Callable[[], datetime],
     read_delivered_identities: Callable[[str], Collection[str]],
     lease_for: timedelta = timedelta(minutes=10),
+    offline: bool = False,
 ) -> PreparationStageResult:
     """Assess a frozen pool, then publish one grounded brief or a quiet day.
 
-    A real client is always metered, so it cannot spend without configured
-    daily and monthly budgets. Recorded replies used offline cost nothing and stay unmetered.
+    Every client is metered, so nothing is spent without configured daily and
+    monthly budgets. `offline` is for recorded replies in tests only. It is
+    refused where a paid call is possible, and no production module may set it.
     """
-    assessor, drafter = client, client
-    budget = None
-    if isinstance(client, OpenAI):
-        budget = ModelBudget(clock)
-        assessor = budget.client(client, "assessment")
-        drafter = budget.client(client, "draft")
+    if offline and (isinstance(client, OpenAI) or os.environ.get("OPENAI_API_KEY")):
+        raise ValueError("Offline preparation must not have access to a paid model")
+    budget = None if offline else ModelBudget(clock)
+    assessor = client if budget is None else budget.client(client, "assessment")
+    drafter = client if budget is None else budget.client(client, "draft")
     return run_preparation(
         namespace,
         cutoff,

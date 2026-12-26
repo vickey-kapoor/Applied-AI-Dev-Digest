@@ -10,7 +10,8 @@ import pytest
 from src import editorial_v2
 from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.prepare_snapshot import PreparationEvidence, prepare_evidence
-from tests.test_editorial_v2 import DRAFT, ROW, TEXT, reply, stage
+from tests.offline_stage import stage
+from tests.test_editorial_v2 import DRAFT, ROW, TEXT, reply
 
 NOW = datetime(2026, 12, 18, tzinfo=timezone.utc)
 STRONG = (

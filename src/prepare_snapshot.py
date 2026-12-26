@@ -295,6 +295,7 @@ def prepare_evidence(
                 brief={
                     name: proposed[key].strip() for key, name in BRIEF_NAMES.items()
                 },
+                word_count=brief.word_count,
                 grounding_report={
                     "deterministic_checks_passed": True,
                     "verification_scope": "deterministic_artifacts_only",

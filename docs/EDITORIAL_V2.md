@@ -38,6 +38,8 @@ The shortlist is not a judgment. It never selects an item and an omitted item is
 
 Candidates are assessed in batches of 15 so a complete reply fits the output ceiling. A truncated, refused or malformed batch fails the whole preparation. Partial assessments are discarded.
 
+The drafting prompt asks for 180 to 250 words. `MAX_BRIEF_WORDS` in `src/prepared_brief.py` refuses any message over 300 words, counting labels and the link. A longer draft fails preparation and can be retried. Verified text is never truncated. `editorial.word_count` reports the length of each accepted brief.
+
 The same atomic write that stores the verified Telegram payload also records the decisions by revision, selected event, focus area, artifact check and structured brief under `editorial`. The model provides six narrative fields. Trusted code attaches the seventh field from the collected source. Use `BRIEF_NAMES` in `src/editorial_scope.py` to map the archive and renderer's short keys to the V2 schema. Never reconstruct the delivery payload from a later generation. No raw evidence or model quotes are included in the decision log.
 
 ## Offline verification

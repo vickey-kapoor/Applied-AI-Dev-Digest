@@ -20,6 +20,10 @@ _SECTIONS = (
 )
 DRAFT_FIELDS = tuple(field for field, _ in _SECTIONS if field != "primary_source")
 _REQUIRED_DETAIL = {"what_changed", "how_it_works", "why_it_matters", "experiment"}
+# The reader is promised 180 to 250 words. Anything past the hard limit fails
+# preparation; verified text is never cut to fit.
+TARGET_WORDS = (180, 250)
+MAX_BRIEF_WORDS = 300
 _PLACEHOLDERS = {"unknown", "not stated", "not available", "n/a"}
 
 
@@ -35,6 +39,11 @@ class PreparedBrief:
     payload_sha256: str
     primary_source: str
     evidence_revision: str
+
+    @property
+    def word_count(self) -> int:
+        """Words in the message the reader receives, labels and link included."""
+        return len(self.payload.split())
 
 
 def prepare_brief(
@@ -104,4 +113,7 @@ def render_brief(brief: dict[str, str]) -> str:
     )
     if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
         raise ValueError("Prepared brief exceeds Telegram's single-message limit")
+    words = len(payload.split())
+    if words > MAX_BRIEF_WORDS:
+        raise ValueError(f"Prepared brief has {words} words, over {MAX_BRIEF_WORDS}")
     return payload

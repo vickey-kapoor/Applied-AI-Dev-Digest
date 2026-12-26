@@ -71,6 +71,13 @@ class Eligibility(unittest.TestCase):
                      '+    "Example": "https://example.com",'):
             self.assertEqual(costs(patch_for(path, line), COST), [], line)
 
+        paid = ".github/workflows/daily-news.yml"
+        for line in ('+          DIGEST_MIN_CANDIDATES: "20"', "+          MAX_ITEMS_PER_SOURCE: ${{ vars.MAX_ITEMS_PER_SOURCE }}",
+                     "+        run: DIGEST_MIN_CANDIDATES=20 python main.py", '+          "HN_MAX_STORIES": 50'):
+            self.assertTrue(costs(patch_for(paid, line), COST, {paid}), line)
+            self.assertEqual(costs(patch_for(paid, line), COST), [], line)
+        self.assertEqual(costs(patch_for(paid, "+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}"), COST, {paid}), [])
+
     def test_evaluation_cases_are_append_only(self):
         path, old = "evals/dataset.json", {"version": 1, "items": [{"id": 1}, {"id": 2}]}
 

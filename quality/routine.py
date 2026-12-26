@@ -27,6 +27,8 @@ POOL = re.compile(
     r".*getenv\(\s*[\"'](?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*[\"']|"
     r".*\b(?:max|min)_(?:results|items|candidates|age_hours)\s*(?::\s*int\s*)?=\s*\d"
 )
+# The same limits as environment settings in a workflow that holds a paid key.
+POOL_SETTING = re.compile(r"\b(?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\b[\"']?\s*[:=]")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -105,7 +107,7 @@ def costs(diff, files, paid=(), models=()):
         if path in files:
             reasons.add(f"{path}: cost controls")
         elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
-                                 or path in paid and SCHEDULE.search(text)):
+                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text))):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
                 and (SPEND.search(text) or path in models and SIZE.match(text)

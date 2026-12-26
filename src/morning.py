@@ -1,7 +1,8 @@
 """Production morning path: collect, prepare, recover, deliver and archive.
 
-Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". No workflow runs this
-module yet. Stage data has its own namespace, while the daily claim is the same
+Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". Only the archive stage
+runs with any switch value, because it cannot send and a rollback still has to
+finish earlier records. No workflow runs this module yet. Stage data has its own namespace, while the daily claim is the same
 Redis record the current sender uses, so both can never send on one day.
 """
 
@@ -10,10 +11,11 @@ import json
 import logging
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from typing import NoReturn
 
 from openai import OpenAI
 
@@ -397,9 +399,21 @@ STAGES: dict[str, Callable[[Runtime], dict]] = {
 }
 
 
+def _not_for_repair() -> NoReturn:
+    raise RuntimeError("Archive repair cannot fetch, call a model or send")
+
+
 def run(stage: str, runtime: Runtime) -> dict:
     """Refuse before any storage, network or model access unless switched on."""
-    if not runtime.active():
+    if stage == "archive":
+        # Take away every factory that could send or spend, whatever the switch.
+        runtime = replace(
+            runtime,
+            transport=_not_for_repair,
+            model_client=_not_for_repair,
+            sources=_not_for_repair,
+        )
+    elif not runtime.active():
         return {"stage": stage, "status": "sender_inactive"}
     if runtime.trusted is not True:
         return {"stage": stage, "status": "untrusted_invocation"}

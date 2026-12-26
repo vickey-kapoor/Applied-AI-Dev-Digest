@@ -8,7 +8,8 @@ import pytest
 
 from tests.morning_support import World
 
-STAGES = ("collect", "prepare", "recover", "deliver", "archive")
+# Archive repair ignores the switch. tests/test_archive_repair_switch.py covers it.
+STAGES = ("collect", "prepare", "recover", "deliver")
 
 
 @pytest.fixture

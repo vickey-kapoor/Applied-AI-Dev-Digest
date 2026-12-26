@@ -481,6 +481,28 @@
     "test": "test_late_supervisor_never_retargets"
   },
   {
+    "id": "137-changelog-badges",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "0d853c077375b6b01632abb31933878a47b258d6",
+    "corrected": "124944ca898d8e92f1b284095bd0c605b6368559",
+    "observation": "The shadow adapter omitted model and endpoint badges when a changelog entry named the affected component only in its metadata.",
+    "invariant": "Keep the category and tags belonging to each changelog entry alongside its primary text without borrowing neighboring details.",
+    "test": "test_changelog_preserves_model_badges_without_neighboring_entries"
+  },
+  {
+    "id": "137-release-pagination",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "b09b2bcfcc0c174ef2e9737327b0341b9655b282",
+    "corrected": "88bbd09984f55d92ce8ba0dbab2af534c6c981d7",
+    "observation": "A published release on a later page was omitted when an earlier page contained only older published_at dates.",
+    "invariant": "Exhaust the bounded GitHub release listing without assuming publication-date ordering; fail the source closed when pagination or resource bounds leave coverage incomplete.",
+    "test": "test_release_pagination_finds_recent_publication_after_old_page"
+  },
+  {
     "id": "130-replay",
     "pr": 130,
     "area": "selection",
@@ -490,5 +512,137 @@
     "observation": "An eligible local outcome concealed a cloud reviewer decision to skip the same evidence.",
     "invariant": "Report a separate read-only cloud replay and compare the actual outcome before handoff.",
     "test": "test_audit_replays_cloud_choices_separately"
+  },
+  {
+    "id": "139-archive-link",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "Windows rejected symlink creation before the archive rejection assertion ran.",
+    "invariant": "Stage a mode 120000 entry directly in Git and require the archive reader to reject it.",
+    "test": "test_git_archive_rejects_bad_branch_inputs_and_no_ack"
+  },
+  {
+    "id": "139-guard-shell",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "The Windows WSL launcher returned 1 instead of the guard's exit code 17.",
+    "invariant": "Use Git Bash when available on Windows and assert both workflow guards preserve the failing exit code.",
+    "test": "test_guards_propagate_shell_exit_codes"
+  },
+  {
+    "id": "139-review-clock",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "40b37875c425499dcac208b34fb7099db1d8c7fa",
+    "observation": "After the live window closed, the CLI returned inactive instead of exercising the stale ledger error.",
+    "invariant": "Supply an in-window clock to the real review path and verify both redacted failure and inactive success.",
+    "test": "test_guards_window_stale_ledger_and_redacted_cli"
+  },
+  {
+    "id": "139-replay-bytes",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "Automatic CRLF checkout changed the recorded replay file checksum on Windows.",
+    "invariant": "Check out quality/replay.py with LF endings and retain the exact historical checksum comparison.",
+    "test": "test_historical_witnesses"
+  },
+  {
+    "id": "145-owner-status",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "A protected change could receive a passing status without owner evidence when native enrollment was off.",
+    "invariant": "Require head-bound owner authorization for protected success even before enrollment, and recheck it after a native request.",
+    "test": "test_enrollment_withdrawn_before_success"
+  },
+  {
+    "id": "145-owner-label",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An earlier approval masked an explicit owner action for the new revision.",
+    "invariant": "Extend 88-reviews by checking current owner label evidence after stale approvals, without overriding change requests.",
+    "test": "test_owner_label_after_old_review"
+  },
+  {
+    "id": "145-lesson-proof",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
+    "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
+    "test": "test_unrelated_test_cannot_qualify_a_lesson"
+  },
+  {
+    "id": "138-safe-phase4-errors",
+    "pr": 138,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "d72136f2fd9108a7d2d73cba6d258b37dc0c3578",
+    "corrected": "596c46cda362a5698ac3588dd24ad2a4153849f7",
+    "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
+    "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
+    "test": "test_main_redacts_reviewed_history_scope_failure"
+  },
+  {
+    "id": "144-thread-refresh",
+    "pr": 144,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "40b37875c425499dcac208b34fb7099db1d8c7fa",
+    "corrected": "821614a07bc91addb77462c81fd6fadf9d32e30c",
+    "observation": "A blocking thread ended the report immediately even when resolved during the existing review wait.",
+    "invariant": "Extend 88-reviews by checking live thread state within the original wait budget and rejecting stale revisions or unresolved findings.",
+    "test": "test_thread_rechecked_in_existing_wait"
+  },
+  {
+    "id": "144-copied-measurements",
+    "pr": 144,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "6971cb98ae17ddc9643915bed9fc819f167d1844",
+    "corrected": "592c79649be8539bba2b36a2f28175e665e0f213",
+    "observation": "Run 51881332269 attempt 2 copied both successful jobs with new IDs and attempt numbers. The report requested measurement-base-2 even though only attempt 1 uploaded measurements.",
+    "invariant": "Extend 88-attempts by binding a copied job to one completed successful original on the same run, head, side, runner and execution interval. Reject incomplete or ambiguous history.",
+    "test": "test_copied_measurements_use_original_artifacts"
+  },
+  {
+    "id": "146-papers-page",
+    "pr": 146,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "69a2032049d9f5b7c05f3530a2c39b56db73c235",
+    "corrected": "06f442eed8b16136542f10ef3ea77c2fffd6f4e3",
+    "observation": "The papers adapter omitted entries past row 50 of a daily listing because it relied on the API default page size and reported success.",
+    "invariant": "Request the documented maximum listing size and fail the source closed when a listing fills the page.",
+    "test": "test_papers_beyond_default_page_are_collected"
+  },
+  {
+    "id": "149-anthropic-chunks",
+    "pr": 149,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "404e42617a414d54c02638d40eb0460819b4e8d8",
+    "corrected": "e3d1913b2a07af07400f7bbce89a0c53fcd0762a",
+    "observation": "The Anthropic listing scan stopped at the first streamed chunk with posts, so newer posts in later chunks were missed while source health reported success.",
+    "invariant": "Read every chunk, keep the most complete copy of each post, and report a listing as incomplete when the page shows a newer post that could not be read.",
+    "test": "test_newest_post_in_a_later_chunk_is_returned"
   }
 ]

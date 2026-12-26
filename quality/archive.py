@@ -8,6 +8,7 @@ import zipfile
 from base64 import b64encode
 from pathlib import Path
 
+from correction import check_bundle
 from history import receipt
 from report import api
 
@@ -31,6 +32,7 @@ def main():
         if info.file_size > 1_000_000:
             raise ValueError("Oversize decision")
         report = json.loads(bundle.read(info))
+        check_bundle(report, bundle)
     record = receipt(report)
     if (report["repo"] != repo or report["head"] != run["head_sha"]
             or str(report["run"]) != str(number) or int(report["attempt"]) != attempt
@@ -53,6 +55,9 @@ def main():
     if run["event"] == "pull_request" and any(
             p["number"] == record["pr"] and p.get("base", {}).get("ref") == "main"
             for p in run["pull_requests"]):
+        # Archive every attempt, but never publish over a newer attempt.
+        if api(f"/actions/runs/{number}")["run_attempt"] != attempt:
+            return
         from enforce import enforce
         mode = "merge" if api("")["allow_auto_merge"] else "check"
         enforce(report, record, run, repo, mode)

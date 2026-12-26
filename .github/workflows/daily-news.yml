@@ -33,6 +33,16 @@ name: Daily Applied AI Dev Digest
 # a claim in KV, which exactly one concurrent run can win — see
 # src/digest_claim.py.
 #
+# A run also starts from the commit it was created at, which can be hours old
+# after a hold or a wait in the queue. So it moves to the tip of main before
+# deciding anything. A healthy abstention closes the day like a send does: no
+# later run retries it unless someone ticks `force`. An operational failure
+# records nothing, so the next tick does retry it.
+#
+# DIGEST_ACTIVE_SENDER selects the one sender allowed to deliver. This workflow
+# acts only when it is unset or `legacy`. GitHub fixes the value when the run
+# starts, so after changing it cancel any daily-digest run already waiting.
+#
 # The target is local noon evaluated in America/Chicago, not a fixed UTC hour,
 # so it stays at noon when CDT gives way to CST in November.
 #
@@ -59,6 +69,7 @@ permissions:
 
 jobs:
   send-news:
+    if: vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy'
     runs-on: ubuntu-latest
     # Generous because the hold step can wait up to DAILY_MAX_WAIT_SECONDS
     # (3h) for the target hour. The steps that can actually run away carry
@@ -87,6 +98,12 @@ jobs:
             sleep "$seconds"
           fi
 
+      # Everything below, code and state alike, uses main as it is now.
+      - name: Load the current branch tip
+        run: |
+          git fetch origin "$GITHUB_REF_NAME"
+          git reset --hard FETCH_HEAD
+
       - name: Check what is due
         id: guard
         run: |
@@ -97,6 +114,11 @@ jobs:
             echo "daily=true" >> "$GITHUB_OUTPUT"
           else
             daily=$(python3 -m src.schedule_guard check daily) || exit $?
+            if [ "$daily" = "true" ]; then
+              # Today may have an outcome that never reached main.
+              staged=$(python3 -m src.staged_record) || exit $?
+              if [ "$staged" = "true" ]; then daily=false; fi
+            fi
             echo "daily=$daily" >> "$GITHUB_OUTPUT"
           fi
 
@@ -150,6 +172,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # The same suite the publisher runs after the send. A suite that already
+      # fails would leave a delivered message without a record, so stop while
+      # nothing has been spent. It also refuses a branch that cannot publish.
+      - name: Verify the revision before sending
+        if: steps.guard.outputs.daily == 'true' && steps.claim.outputs.claimed == 'true'
+        timeout-minutes: 10
+        run: python quality/publication.py gate
+
       # Sending is driven by the guard's own decision, not by which cron
       # fired. Keying off github.event.schedule broke once before, when two
       # crons collapsed into a single polling cron and the string stopped
@@ -159,6 +189,7 @@ jobs:
         if: steps.guard.outputs.daily == 'true' && steps.claim.outputs.claimed == 'true'
         timeout-minutes: 10
         env:
+          DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           # Repository variables, not secrets, and unset by default: the code
           # falls back to its own default when these arrive empty. They are
@@ -204,11 +235,15 @@ jobs:
           # since — another run's digest, a merge — makes this push a
           # non-fast-forward. Rebasing onto it and retrying turns that from a
           # red run with a lost commit into a normal push.
+          # publication.py stages the record first, so if this step fails the
+          # record is on a digest-stage branch. Recover it; never resend.
+          staged=()
           for attempt in 1 2 3 4; do
             revision=$(git rev-parse HEAD)
+            staged+=("digest-stage/$GITHUB_RUN_ID-$revision")
             python quality/publication.py
             if git push origin "$revision:refs/heads/$GITHUB_REF_NAME"; then
-              git push origin --delete "digest-stage/$GITHUB_RUN_ID-$revision" || echo "::warning::Check staging branch"
+              git push origin --delete "${staged[@]}" || echo "::warning::Check staging branch"
               exit 0
             fi
             if [ "$attempt" = 4 ]; then exit 1; fi

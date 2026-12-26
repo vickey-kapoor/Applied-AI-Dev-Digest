@@ -154,6 +154,8 @@ delete the branch. Keep a delivered or ambiguous record over a skipped or
 failed one for the same day. Until it is recovered, the item it names can be
 picked again on a later day.
 
+Moving to the staged morning pipeline, or back, follows [CUTOVER.md](CUTOVER.md).
+
 ## Local development
 
 Start with the [offline checks](../README.md#run-the-offline-checks).

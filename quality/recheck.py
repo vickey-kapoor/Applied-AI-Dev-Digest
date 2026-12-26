@@ -18,9 +18,11 @@ from enforce import CONTEXT, EVENTS, current, enforce, inspect_tree, owner_appro
 from measure import git
 from plan import POLICY
 from report import api
+from reviews import lineage
 from routine import spending
 
 REVIEW = "G07 review"
+NONE = "no evidence for this head"
 
 
 def settled(head):
@@ -50,7 +52,7 @@ def evidence(pr, repo):
     runs = [run for run in api(f"/actions/workflows/quality.yml/runs?head_sha={head}&per_page=100")["workflow_runs"]
             if run["event"] in EVENTS and run["conclusion"] not in ("cancelled", "action_required", "skipped")]
     if not runs:
-        return "no evidence for this head"
+        return NONE
     run = max(runs, key=lambda r: r["id"])
     if run["status"] != "completed":
         return "checks are running"
@@ -74,6 +76,11 @@ def update(pr, repo, main):
         return "waiting for the owner's cost approval"
     subprocess.run(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
                     "-f", "expected_head_sha=" + old], check=True, capture_output=True, timeout=30)
+    return "updated" if start(number, repo, main, old) else "branch updated, checks not started"
+
+
+def start(number, repo, main, old=None):
+    """Pushes made with the Actions token start nothing. A dispatch does."""
     for _ in range(12):
         time.sleep(5)
         new = api(f"/pulls/{number}")
@@ -82,14 +89,13 @@ def update(pr, repo, main):
                 == [main, new["head"]["sha"]]):
             break
     else:
-        return "branch updated, checks not started"
-    # Pushes made with the Actions token start nothing. A dispatch does.
+        return False
     inputs = dict(pr=str(number), base=main, candidate=new["merge_commit_sha"])
     for name, body in (("ci.yml", {}), ("quality.yml", dict(inputs=inputs))):
         subprocess.run(["gh", "api", "--input", "-", f"repos/{repo}/actions/workflows/{name}/dispatches"],
                        input=json.dumps(dict(body, ref=new["head"]["ref"])).encode(),
                        check=True, capture_output=True, timeout=30)
-    return "updated"
+    return True
 
 
 def recheck(number, repo, main, may_update=True):
@@ -103,6 +109,9 @@ def recheck(number, repo, main, may_update=True):
     if not stale and settled(pr["head"]["sha"]):
         return "nothing to recheck"
     found = evidence(pr, repo)
+    if found == NONE and not stale and may_update and len(lineage(pr["head"]["sha"])) > 1:
+        # An earlier sweep updated this branch but could not start its checks.
+        return "updated" if start(number, repo, main) else "checks not started"
     if isinstance(found, str):
         return found
     report, record, run = found

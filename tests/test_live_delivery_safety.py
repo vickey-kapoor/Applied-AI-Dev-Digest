@@ -21,12 +21,73 @@ def _text(path):
     return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
 
 
-def test_exactly_one_workflow_can_send():
-    senders = [path.name for path in WORKFLOWS if re.search(r"secrets\.TELEGRAM_", _text(path))]
-    assert senders == [LIVE]
-    # The production claim store belongs to that sender too.
-    stores = [path.name for path in WORKFLOWS if re.search(r"secrets\.KV_REST_", _text(path))]
-    assert stores == [LIVE]
+def _jobs(text):
+    parts = re.split(r"^  ([\w-]+):$", text.partition("\njobs:\n")[2], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def _unsafe_senders(texts):
+    """Jobs that could send beside the live one.
+
+    Another sender may exist only behind the DIGEST_ACTIVE_SENDER switch, so a
+    single variable value selects one of them, and only with the same claim
+    store, because the shared daily claim is what prevents a second message.
+    """
+    problems, chosen = [], []
+    others = False
+    for name, text in texts.items():
+        if name == LIVE:
+            continue
+        for job, body in _jobs(text).items():
+            sends = "secrets.TELEGRAM_" in body
+            if not sends and not re.search(r"secrets\.KV_REST_", body):
+                continue
+            others = True
+            gate = re.search(r"^    if: (.+)$", body, re.M)
+            value = gate and re.fullmatch(
+                r"(?:\$\{\{ )?vars\.DIGEST_ACTIVE_SENDER == '(\w+)'(?: && [^|]+)?", gate[1].removesuffix(" }}")
+            )
+            if not value or value[1] == "legacy":
+                problems.append(f"{name}:{job} is not behind the sender switch")
+            elif sends:
+                chosen.append(value[1])
+            if sends and not all(f"secrets.KV_REST_API_{key}" in body for key in ("URL", "TOKEN")):
+                problems.append(f"{name}:{job} does not share the daily claim")
+        outside = text.partition("\njobs:\n")[0]
+        if re.search(r"secrets\.(?:TELEGRAM_|KV_REST_)", outside):
+            problems.append(f"{name} exposes live secrets to every job")
+    if len(chosen) != len(set(chosen)):
+        problems.append("two senders answer to one switch value")
+    if others and "vars.DIGEST_ACTIVE_SENDER == 'legacy'" not in texts[LIVE]:
+        problems.append(f"{LIVE} ignores the sender switch")
+    return problems
+
+
+def test_only_one_sender_can_be_active():
+    texts = {path.name: _text(path) for path in WORKFLOWS}
+    assert re.search(r"secrets\.TELEGRAM_", texts[LIVE])
+    assert _unsafe_senders(texts) == []
+
+
+def test_second_sender_needs_the_switch_and_the_shared_claim():
+    live = "name: a\njobs:\n  send:\n    if: vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy'\n"
+    store = "      A: ${{ secrets.KV_REST_API_URL }}\n      B: ${{ secrets.KV_REST_API_TOKEN }}\n"
+    bot = "      C: ${{ secrets.TELEGRAM_BOT_TOKEN }}\n"
+    gate = "    if: vars.DIGEST_ACTIVE_SENDER == 'morning'\n"
+    head = "name: b\njobs:\n  send:\n"
+    good = head + gate + store + bot
+    assert _unsafe_senders({LIVE: live, "b.yml": good}) == []
+    for texts in (
+        {LIVE: "name: a\njobs:\n  send:\n", "b.yml": good},
+        {LIVE: live, "b.yml": head + store + bot},
+        {LIVE: live, "b.yml": head + store},
+        {LIVE: live, "b.yml": head + gate + bot},
+        {LIVE: live, "b.yml": good.replace("morning", "legacy")},
+        {LIVE: live, "b.yml": good.replace("'morning'", "'morning' || true")},
+        {LIVE: live, "b.yml": good, "c.yml": good},
+        {LIVE: live, "b.yml": "env:\n" + bot + "\njobs:\n"},
+    ):
+        assert _unsafe_senders(texts), texts
 
 
 def test_no_workflow_hands_over_all_secrets():

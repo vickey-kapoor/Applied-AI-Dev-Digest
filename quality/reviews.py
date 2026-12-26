@@ -85,7 +85,7 @@ def decision(pr, effective, messages):
     if (state.get("commit_sha") != head and state.get("commit_sha") not in lineage(head)) or state.get("status") != "completed":
         return "BLOCKED", "Waiting for current Codex review"
     bot = effective.get(BOT, {})
-    if bot.get("state") == "DISMISSED" and bot["commit_id"] == head:
+    if bot.get("state") == "DISMISSED" and bot["commit_id"] in (head, state["commit_sha"]):
         return "BLOCKED", "Review dismissed"
     if type(state.get("has_unresolved_findings")) is not bool:
         return "BLOCKED", "Incomplete review"

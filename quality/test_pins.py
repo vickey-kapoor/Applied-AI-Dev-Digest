@@ -1,11 +1,13 @@
 """Version-only updates and carried-forward decisions, on real git history."""
 
+import json
 import os
 import subprocess
 import tempfile
 import unittest
 from contextlib import chdir
 from pathlib import Path
+from unittest.mock import patch
 
 import pins
 import reviews
@@ -91,6 +93,22 @@ class Lineage(unittest.TestCase):
         head = self.git("rev-parse", "HEAD")
         self.assertEqual(self.lineage(head), [head])
         self.assertEqual(self.lineage("f" * 40), ["f" * 40])
+
+    @patch("reviews.threads_clear", return_value=True)
+    def test_dismissed_review_is_not_revived_by_a_merge(self, clear):
+        old, new = "a" * 40, "b" * 40
+        state = json.dumps(dict(code_review=dict(commit_sha=old, status="completed", has_unresolved_findings=False)))
+        summary = dict(id=1, updated_at="now", html_url="review",
+                       user=dict(login=reviews.BOT, type="Bot", id=199175422),
+                       body=f"{reviews.SUMMARY}\n<!-- codex-review-state:v1 {state} -->")
+        pr = dict(number=7, head=dict(sha=new))
+        with patch("reviews.lineage", return_value=[new, old]):
+            self.assertEqual(reviews.decision(pr, {}, [summary])[0], "PASS")
+            for commit, expected in ((old, "BLOCKED"), (new, "BLOCKED"), ("c" * 40, "PASS")):
+                dismissed = {reviews.BOT: dict(state="DISMISSED", commit_id=commit)}
+                self.assertEqual(reviews.decision(pr, dismissed, [summary])[0], expected)
+        with patch("reviews.lineage", return_value=[new]):
+            self.assertEqual(reviews.decision(pr, {}, [summary])[0], "BLOCKED")
 
     def test_dependabot_versions_need_no_review(self):
         base = self.git("merge-base", "trunk", self.own)

@@ -100,6 +100,18 @@ class Recheck(unittest.TestCase):
         self.report["gates"]["G03 tests"] = "FAIL"
         self.refused("a check failed")
 
+    def test_missing_checks_are_started_on_a_later_sweep(self):
+        self.runs, self.states = [], []
+        with patch("recheck.lineage", return_value=[HEAD, NEXT]), patch(
+                "recheck.start", side_effect=[False, True]) as start:
+            self.refused("checks not started")
+            self.refused("updated")
+            start.assert_called_with(7, "org/repo", MAIN)
+            self.refused(recheck.NONE, may_update=False)
+        with patch("recheck.lineage", return_value=[HEAD]), patch("recheck.start") as start:
+            self.refused(recheck.NONE)
+            start.assert_not_called()
+
     @patch("recheck.time.sleep")
     @patch("recheck.subprocess.run")
     @patch("recheck.git", return_value=NEXT)

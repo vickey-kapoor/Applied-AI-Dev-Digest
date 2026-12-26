@@ -10,9 +10,9 @@ LEDGER = "quality/lessons.json"
 NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
 TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
 SPEND = re.compile(
-    r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\bcall_json\(|"
+    r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
     r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
-    r"reasoning_effort|\bgpt-\d|_CHAR_BUDGET|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
+    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
     r"max_budget_usd|confirm.paid"
 )
 # Standard hosted runners are free for this public repository.

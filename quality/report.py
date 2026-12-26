@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 
 import correction
-from reviews import decision
+from reviews import DEPENDABOT, decision, threads_clear, version_update
 from compare import compare
 from measure import digest
 from plan import LESSONS, POLICY
@@ -82,7 +82,13 @@ def review(number, head, base, *, codex=False):
     if any(row["state"] == "CHANGES_REQUESTED" for row in effective.values()):
         return "BLOCKED", "changes requested"
     if codex:
-        return decision(pr, effective, comments)
+        result = decision(pr, effective, comments)
+        # Codex does not review Dependabot. Exact version updates need none.
+        if (result[1] == "Waiting for Codex review" and pr["user"].get("id") == DEPENDABOT
+                and version_update(pr, base, api(f"/pulls/{number}/commits?per_page=100"))
+                and threads_clear(number, False)):
+            return "PASS", pr["html_url"]
+        return result
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
     for item in effective.values():
@@ -155,7 +161,7 @@ def render(r):
         rows += ["", "**Blocking gates** · " + ", ".join(blocked)]
     rows += review_help(r)
     rows += ["", f"Independent review · {r['review']}",
-             f"Owner review required · {r['scope']['owner_review']}",
+             "Owner approval for cost · " + (", ".join(r["scope"].get("cost") or []) or "not needed"),
              f"Existing harness files changed · {len(r['changed_harness'])}",
              f"New static findings · {sum(map(len, r['new_static'].values()))}",
              "", "## Test comparison", "",

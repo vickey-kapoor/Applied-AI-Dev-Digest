@@ -7,8 +7,8 @@ from datetime import date, time, timedelta
 from pathlib import Path
 
 from src.collection_store import _decode_revision, _revision_key
-from src.digest_archive import bootstrap, ledger, sent_ids
-from src.json_exporter import _entry_local_date, _paper_id_for_item
+from src.digest_archive import bootstrap, ledger, legacy_item_ids, sent_ids
+from src.json_exporter import _entry_local_date
 from src.kv_client import kv_set_if_absent
 from src.openai_call import unique_fields
 from src.phase4_schedule import CT, instant
@@ -76,10 +76,7 @@ def _validated(get, day, packet):
         canonical = source["canonical_id"]
         if not isinstance(canonical, str) or not canonical.strip():
             raise ValueError("Invalid event")
-        if any(
-            _paper_id_for_item({"url": url}) in ids
-            for url in (canonical, source["source_url"])
-        ):
+        if ids & legacy_item_ids(canonical, source["source_url"]):
             ids.add(canonical)
     return _digest(raw), frozenset(ids), rows
 

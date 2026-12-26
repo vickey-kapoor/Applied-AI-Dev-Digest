@@ -147,7 +147,12 @@ def _stage_day(
             abstention_reason=prepared["reason"],
         )
     else:
-        (terminal,) = [event for event in events if event.event_type != "claimed"]
+        # Earlier attempts on this day can only be proven non-deliveries.
+        (terminal,) = [
+            event
+            for event in events
+            if event.event_type not in {"claimed", "proven_non_delivery"}
+        ]
         source = read_revision(namespace, prepared["evidence_revision"])
         if (
             prepared.get("payload_sha256") != terminal.payload_sha256
@@ -185,6 +190,14 @@ def _stage_day(
     archive_batch.enqueue_day(
         namespace, day, entry=entry, candidates=candidates, detail=detail, events=events
     )
+
+
+def _outcomes(intent: DeliveryIntent, events: list[DeliveryAuditEvent]) -> list[str]:
+    return [
+        event.event_type
+        for event in events
+        if event.attempt_id == intent.attempt_id and event.event_type != "claimed"
+    ]
 
 
 def _archived_outcomes(intent: DeliveryIntent, content: str) -> list[str]:
@@ -243,13 +256,13 @@ def settle_day(
         # An earlier run may have stopped between publishing and confirming.
         and not _archived_outcomes(intent, archive.read_history().content)
     ):
-        if all(event.event_type == "claimed" for event in pending):
+        if not _outcomes(intent, pending):
             inferred = _infer_outcome(intent, today, now)
             if inferred is None:
                 return Settlement.UNRESOLVED
             enqueue_archive_event(namespace, inferred)
             pending = pending_archive_events(namespace, day)
-        if not any(event.event_type == "proven_non_delivery" for event in pending):
+        if _outcomes(intent, pending) != ["proven_non_delivery"]:
             prepared = read_preparation(namespace, day)
             if prepared is None or prepared["status"] != "ready":
                 raise ValueError("Delivered day lost its prepared brief")

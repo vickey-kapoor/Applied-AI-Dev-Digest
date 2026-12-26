@@ -8,6 +8,7 @@ from pathlib import Path
 
 from src import phase4_profile
 from src.collection_store import _decode_revision, _revision_key
+from src.constants import ANTHROPIC_RELEASE_NOTES_URL, OPENAI_CHANGELOG_URL
 from src.digest_archive import bootstrap, ledger, sent_ids
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_set_if_absent
@@ -58,6 +59,25 @@ def _history(raw, day):
     return ids
 
 
+def _legacy_ids(canonical: str, source_url: str) -> set[str]:
+    """Recover legacy item IDs without rewriting primary-source evidence."""
+    prefix = {
+        OPENAI_CHANGELOG_URL: "openai-changelog:",
+        ANTHROPIC_RELEASE_NOTES_URL: "anthropic-release-notes:",
+    }.get(source_url)
+    if prefix and canonical.startswith(prefix):
+        # A release-notes page is shared by many unrelated entries.
+        return {_paper_id_for_item({"identity": canonical})}
+
+    urls = {canonical, source_url}
+    paper = re.fullmatch(
+        r"https://arxiv[.]org/abs/([0-9]{4}[.][0-9]{4,5}(?:v[1-9][0-9]*)?)", source_url
+    )
+    if paper and canonical == source_url:
+        urls.add("https://huggingface.co/papers/" + paper[1])
+    return {_paper_id_for_item({"url": url}) for url in urls}
+
+
 def _validated(get, day, packet):
     if (
         packet.keys() != {"namespace", "day", "delivery", "responses"}
@@ -80,10 +100,10 @@ def _validated(get, day, packet):
         canonical = source["canonical_id"]
         if not isinstance(canonical, str) or not canonical.strip():
             raise ValueError("Invalid event")
-        if any(
-            _paper_id_for_item({"url": url}) in ids
-            for url in (canonical, source["source_url"])
-        ):
+        source_url = source["source_url"]
+        if not isinstance(source_url, str) or not source_url.strip():
+            raise ValueError("Invalid source URL")
+        if _legacy_ids(canonical, source_url) & ids:
             ids.add(canonical)
     return _digest(raw), frozenset(ids), rows
 

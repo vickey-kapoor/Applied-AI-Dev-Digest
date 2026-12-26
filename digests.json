@@ -1,0 +1,761 @@
+{
+  "digests": [
+    {
+      "date": "2026-12-25",
+      "local_date": "2026-12-25",
+      "run_at": "2026-12-25T22:37:20Z",
+      "top_paper_id": "8463d7a1-0c17-5d80-be61-9029d5adc4e1",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "51858436171",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-24",
+      "local_date": "2026-12-24",
+      "run_at": "2026-12-24T18:01:14Z",
+      "top_paper_id": "2cd14556-87da-5ac1-839d-69c4da45efa7",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "51615351791",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-23",
+      "local_date": "2026-12-23",
+      "run_at": "2026-12-23T18:01:20.904349Z",
+      "top_paper_id": "4accdbdf-ed39-53b0-b717-45a9e7e14d43",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "51401095441",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-22",
+      "local_date": "2026-12-22",
+      "run_at": "2026-12-22T18:01:05.481046Z",
+      "top_paper_id": "6d38917b-de77-5328-aefc-db91437acc6c",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "51130116600",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-21",
+      "local_date": "2026-12-21",
+      "run_at": "2026-12-21T18:01:11.343968Z",
+      "top_paper_id": "4c1b4df3-5626-55c5-8814-afe2467f94a1",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "50864116422",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-20",
+      "local_date": "2026-12-20",
+      "run_at": "2026-12-20T18:01:09.209915Z",
+      "top_paper_id": "00469146-8942-56a8-994a-b7013ee21767",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "50647193906",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-19",
+      "local_date": "2026-12-19",
+      "run_at": "2026-12-19T18:02:54.226895Z",
+      "top_paper_id": "4750b472-ea3e-5ab3-ba65-1f04a3cba027",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "50520760217",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-18",
+      "local_date": "2026-12-18",
+      "run_at": "2026-12-18T18:01:15.789137Z",
+      "top_paper_id": "1fac29fd-a579-5364-9a8f-3d708d239fd6",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "50341066852",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-17",
+      "local_date": "2026-12-17",
+      "run_at": "2026-12-17T18:02:01.646237Z",
+      "top_paper_id": "",
+      "papers_fetched": 18,
+      "telegram_sent": false,
+      "workflow_run_id": "50120752575",
+      "delivery_status": "skipped",
+      "abstention_reason": "grounding_verification_failed"
+    },
+    {
+      "date": "2026-12-16",
+      "local_date": "2026-12-16",
+      "run_at": "2026-12-16T18:02:12.122543Z",
+      "top_paper_id": "50360b3a-2cb4-5414-9a9b-a08a5c4051e6",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "49866359598",
+      "delivery_status": "delivered"
+    },
+    {
+      "date": "2026-12-14",
+      "run_at": "2026-12-14T18:01:50.318864Z",
+      "top_paper_id": "6657bf2b-33c4-51ae-8706-dc5e8184c356",
+      "papers_fetched": 10,
+      "telegram_sent": true,
+      "workflow_run_id": "49354891765"
+    },
+    {
+      "date": "2026-12-13",
+      "run_at": "2026-12-13T18:01:49.306166Z",
+      "top_paper_id": "54f1208b-aed5-5e58-a329-d04867afb79b",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "49144079928"
+    },
+    {
+      "date": "2026-12-12",
+      "run_at": "2026-12-12T18:01:50.081931Z",
+      "top_paper_id": "c5be9add-2ba3-5573-b4c4-88e70fcfca86",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "49007291535"
+    },
+    {
+      "date": "2026-12-11",
+      "run_at": "2026-12-11T18:01:47.620785Z",
+      "top_paper_id": "9fff1038-414e-5b30-82b4-3d8fe3d85a70",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "48842625184"
+    },
+    {
+      "date": "2026-12-10",
+      "run_at": "2026-12-10T18:01:54.935065Z",
+      "top_paper_id": "f30ae759-cbc8-5101-9d28-656fdf290bf2",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "48611115111"
+    },
+    {
+      "date": "2026-12-09",
+      "run_at": "2026-12-09T18:01:12.164907Z",
+      "top_paper_id": "08960ab8-6c50-54cc-bc43-a4511bd0df5e",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "48345261194"
+    },
+    {
+      "date": "2026-12-08",
+      "run_at": "2026-12-08T18:01:22.792888Z",
+      "top_paper_id": "b425abe7-c474-51bf-a076-a321a4b33096",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "48105242248"
+    },
+    {
+      "date": "2026-12-07",
+      "run_at": "2026-12-07T18:01:56.311714Z",
+      "top_paper_id": "f9e0dcb1-baaf-5d6d-90f4-39ba0a9fecde",
+      "papers_fetched": 14,
+      "telegram_sent": true,
+      "workflow_run_id": "47885622410"
+    },
+    {
+      "date": "2026-12-06",
+      "run_at": "2026-12-06T18:01:40.155601Z",
+      "top_paper_id": "2a80f523-deaf-5bec-b519-1751c0c52495",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "47682602650"
+    },
+    {
+      "date": "2026-12-05",
+      "run_at": "2026-12-05T18:01:05.080991Z",
+      "top_paper_id": "1627a1d5-7a88-53aa-94f6-c5285aec2144",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "47540559486"
+    },
+    {
+      "date": "2026-12-04",
+      "run_at": "2026-12-04T18:01:12.641937Z",
+      "top_paper_id": "c523ad03-393a-5811-b674-62faca7bab8b",
+      "papers_fetched": 19,
+      "telegram_sent": true,
+      "workflow_run_id": "47379063989"
+    },
+    {
+      "date": "2026-12-03",
+      "run_at": "2026-12-03T18:01:47.655786Z",
+      "top_paper_id": "1fad3211-d8a6-5d71-b7f3-b440cbbeb92b",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "47168968138"
+    },
+    {
+      "date": "2026-12-02",
+      "run_at": "2026-12-02T18:01:54.452237Z",
+      "top_paper_id": "234253e5-127b-5319-8571-cf6d2e4189b9",
+      "papers_fetched": 14,
+      "telegram_sent": true,
+      "workflow_run_id": "46935355970"
+    },
+    {
+      "date": "2026-12-01",
+      "run_at": "2026-12-01T18:01:57.229303Z",
+      "top_paper_id": "a6da4701-10c8-5243-a3a5-f441b2762267",
+      "papers_fetched": 19,
+      "telegram_sent": true,
+      "workflow_run_id": "46709828792"
+    },
+    {
+      "date": "2026-11-30",
+      "run_at": "2026-11-30T18:01:59.830188Z",
+      "top_paper_id": "66a934b9-7fb6-5771-949c-06f160fc9c6c",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "46479652569"
+    },
+    {
+      "date": "2026-11-29",
+      "run_at": "2026-11-29T18:00:57.158556Z",
+      "top_paper_id": "45d2d4d0-4425-56b2-a390-ddcecbaa6cba",
+      "papers_fetched": 2,
+      "telegram_sent": true,
+      "workflow_run_id": "46289920965"
+    },
+    {
+      "date": "2026-11-28",
+      "run_at": "2026-11-28T18:01:50.132461Z",
+      "top_paper_id": "2731c1ed-ecf9-5dcd-b715-46c5f9e11f14",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "46173537624"
+    },
+    {
+      "date": "2026-11-27",
+      "run_at": "2026-11-27T18:01:11.705318Z",
+      "top_paper_id": "b2762a5a-7aa7-5cb6-9b53-5790e3afcb63",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "46045705560"
+    },
+    {
+      "date": "2026-11-26",
+      "run_at": "2026-11-26T18:01:47.232417Z",
+      "top_paper_id": "a4badc29-cbd6-5ee7-93ee-2b1dc030b31f",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "45872502373"
+    },
+    {
+      "date": "2026-11-25",
+      "run_at": "2026-11-25T18:01:55.666891Z",
+      "top_paper_id": "f2d87bdc-2779-552c-8eee-e498b7953b37",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "45670763431"
+    },
+    {
+      "date": "2026-11-24",
+      "run_at": "2026-11-24T18:01:08.531274Z",
+      "top_paper_id": "0b6c29e2-3e4d-5705-a9e3-32246597d281",
+      "papers_fetched": 14,
+      "telegram_sent": true,
+      "workflow_run_id": "45446213248"
+    },
+    {
+      "date": "2026-11-23",
+      "run_at": "2026-11-23T18:01:54.320499Z",
+      "top_paper_id": "8ddb9555-2640-58d9-8867-7d60cdf6d5e2",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "45233828849"
+    },
+    {
+      "date": "2026-11-22",
+      "run_at": "2026-11-22T18:01:46.004729Z",
+      "top_paper_id": "1c65cc8e-b4f0-5d59-9c1f-38a7365bbb3c",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "45052646205"
+    },
+    {
+      "date": "2026-11-21",
+      "run_at": "2026-11-21T18:01:05.183270Z",
+      "top_paper_id": "40bf6757-e2b1-5ebf-b4b7-237ba38c353f",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "44928819933"
+    },
+    {
+      "date": "2026-11-20",
+      "run_at": "2026-11-20T18:02:01.914064Z",
+      "top_paper_id": "f0583e5d-f091-5d3e-944c-b3e7cdccf684",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "44788755065"
+    },
+    {
+      "date": "2026-11-19",
+      "run_at": "2026-11-19T18:01:48.481598Z",
+      "top_paper_id": "43c2096c-6a59-56f3-9132-bbd66706f07a",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "44583300374"
+    },
+    {
+      "date": "2026-11-18",
+      "run_at": "2026-11-18T18:01:43.310037Z",
+      "top_paper_id": "fef22859-e43c-5fc3-b3ca-4d718293a8c5",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "44365024520"
+    },
+    {
+      "date": "2026-11-17",
+      "run_at": "2026-11-17T18:01:52.288851Z",
+      "top_paper_id": "25f3bb74-73d9-5863-a24b-e8522ea920f7",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "44143257803"
+    },
+    {
+      "date": "2026-11-16",
+      "run_at": "2026-11-16T18:01:49.540286Z",
+      "top_paper_id": "590f7479-a452-5014-b6bb-dedf0fdd7e7f",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "43924376406"
+    },
+    {
+      "date": "2026-11-15",
+      "run_at": "2026-11-15T18:01:03.509857Z",
+      "top_paper_id": "3a50f6ca-a1a9-5260-aa53-c24ec1668329",
+      "papers_fetched": 9,
+      "telegram_sent": true,
+      "workflow_run_id": "43734399404"
+    },
+    {
+      "date": "2026-11-14",
+      "run_at": "2026-11-14T18:00:59.645982Z",
+      "top_paper_id": "bae2a82b-b394-5873-a50c-70e99f03a94c",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "43615838140"
+    },
+    {
+      "date": "2026-11-13",
+      "run_at": "2026-11-13T18:01:51.292412Z",
+      "top_paper_id": "d0450759-c243-565a-b681-0f1d587c69a8",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "43478447465"
+    },
+    {
+      "date": "2026-11-12",
+      "run_at": "2026-11-12T18:01:07.466617Z",
+      "top_paper_id": "a19636ab-c3dd-558b-aab5-dbb584efcf48",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "43275114978"
+    },
+    {
+      "date": "2026-11-11",
+      "run_at": "2026-11-11T18:01:45.055377Z",
+      "top_paper_id": "c9667df4-9aa9-5564-b174-9e06680dc55a",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "43073679953"
+    },
+    {
+      "date": "2026-11-10",
+      "run_at": "2026-11-10T18:01:16.539967Z",
+      "top_paper_id": "3aa044ee-f662-5c80-acf3-3a21a4d8115e",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "42866167027"
+    },
+    {
+      "date": "2026-11-09",
+      "run_at": "2026-11-09T18:01:56.644795Z",
+      "top_paper_id": "76482567-5996-52b8-aab3-2669e8b4126b",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "42670179472"
+    },
+    {
+      "date": "2026-11-08",
+      "run_at": "2026-11-08T18:01:15.246612Z",
+      "top_paper_id": "d7a7656e-701a-55b2-b1e3-4952009aed61",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "42500748523"
+    },
+    {
+      "date": "2026-11-07",
+      "run_at": "2026-11-07T18:01:48.101285Z",
+      "top_paper_id": "a7602cae-2cca-5f57-ac6f-4ba4475a5a58",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "42399133829"
+    },
+    {
+      "date": "2026-11-06",
+      "run_at": "2026-11-06T18:01:49.887586Z",
+      "top_paper_id": "3ccb156d-4f66-5cc0-b2e2-1b63fbb56664",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "42266856459"
+    },
+    {
+      "date": "2026-11-05",
+      "run_at": "2026-11-05T18:01:20.097264Z",
+      "top_paper_id": "61c5cf67-8eba-5014-93e4-092a4c9d6bcc",
+      "papers_fetched": 20,
+      "telegram_sent": true,
+      "workflow_run_id": "42079160050"
+    },
+    {
+      "date": "2026-11-04",
+      "run_at": "2026-11-04T18:02:09.083619Z",
+      "top_paper_id": "1fae18d5-9b5b-51c4-baf9-ec53cc05bd39",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "41882782184"
+    },
+    {
+      "date": "2026-11-03",
+      "run_at": "2026-11-03T18:01:58.821888Z",
+      "top_paper_id": "329d6f93-979e-5d83-9c5a-ab4b14ca9171",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "41689737370"
+    },
+    {
+      "date": "2026-11-02",
+      "run_at": "2026-11-02T18:01:46.408585Z",
+      "top_paper_id": "1ec0f508-ba38-5bc3-9ad6-0f5446bd085a",
+      "papers_fetched": 5,
+      "telegram_sent": true,
+      "workflow_run_id": "41496541338"
+    },
+    {
+      "date": "2026-10-31",
+      "run_at": "2026-10-31T17:01:58.962256Z",
+      "top_paper_id": "f8e47482-c349-5f16-aab0-af2231850146",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "41222435700"
+    },
+    {
+      "date": "2026-10-30",
+      "run_at": "2026-10-30T17:01:16.321288Z",
+      "top_paper_id": "bf5fb312-6b6d-5f5d-b6fa-7a7136fc8188",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "41083200696"
+    },
+    {
+      "date": "2026-10-29",
+      "run_at": "2026-10-29T17:01:15.994268Z",
+      "top_paper_id": "765b0363-7310-529d-bd7a-286a03f61a6d",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "40914682139"
+    },
+    {
+      "date": "2026-10-28",
+      "run_at": "2026-10-28T17:02:23.381178Z",
+      "top_paper_id": "216f4990-60d5-56fb-8616-cb72e0120029",
+      "papers_fetched": 18,
+      "telegram_sent": true,
+      "workflow_run_id": "40731610932"
+    },
+    {
+      "date": "2026-10-27",
+      "run_at": "2026-10-27T17:01:21.325645Z",
+      "top_paper_id": "7fd411cb-a1fd-57d8-b183-5f9b97d77d95",
+      "papers_fetched": 14,
+      "telegram_sent": true,
+      "workflow_run_id": "40518689718"
+    },
+    {
+      "date": "2026-10-26",
+      "run_at": "2026-10-26T17:01:50.923149Z",
+      "top_paper_id": "f23651e6-57f3-55dc-9e05-9ce458ba7f11",
+      "papers_fetched": 7,
+      "telegram_sent": true,
+      "workflow_run_id": "40364637729"
+    },
+    {
+      "date": "2026-10-25",
+      "run_at": "2026-10-25T17:01:48.586807Z",
+      "top_paper_id": "6ed3fd79-e5ef-52a9-a448-b55045d9a01f",
+      "papers_fetched": 7,
+      "telegram_sent": true,
+      "workflow_run_id": "40214419858"
+    },
+    {
+      "date": "2026-10-24",
+      "run_at": "2026-10-24T17:01:09.499267Z",
+      "top_paper_id": "2cdec759-9141-54c2-a3c9-f4f6478e8971",
+      "papers_fetched": 14,
+      "telegram_sent": true,
+      "workflow_run_id": "40102094795"
+    },
+    {
+      "date": "2026-10-23",
+      "run_at": "2026-10-23T17:01:10.186594Z",
+      "top_paper_id": "a2642691-a761-57f1-b840-b14f380d05ee",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "39972377195"
+    },
+    {
+      "date": "2026-10-22",
+      "run_at": "2026-10-22T17:01:21.977180Z",
+      "top_paper_id": "f792477b-5131-5abd-b5bc-f41b78078fd2",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "39800220674"
+    },
+    {
+      "date": "2026-10-21",
+      "run_at": "2026-10-21T17:01:15.106715Z",
+      "top_paper_id": "e5999ace-1df9-525e-acfc-1db38fb8535e",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "39621350138"
+    },
+    {
+      "date": "2026-10-20",
+      "run_at": "2026-10-20T17:01:19.442514Z",
+      "top_paper_id": "a12bd062-c872-5906-8739-f4d75431b3ef",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "39442783131"
+    },
+    {
+      "date": "2026-10-19",
+      "run_at": "2026-10-19T17:01:53.856959Z",
+      "top_paper_id": "a5114807-e200-57fe-893f-c844f9948c91",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "39290488760"
+    },
+    {
+      "date": "2026-10-18",
+      "run_at": "2026-10-18T17:00:54.069971Z",
+      "top_paper_id": "e5050e6b-1e7f-5d13-8a26-65131f364ee6",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "39135657921"
+    },
+    {
+      "date": "2026-10-17",
+      "run_at": "2026-10-17T17:01:37.532983Z",
+      "top_paper_id": "a7778d2b-9eeb-5fe4-a9a6-456883601681",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "39051905843"
+    },
+    {
+      "date": "2026-10-16",
+      "run_at": "2026-10-16T17:01:41.520355Z",
+      "top_paper_id": "ece3ea5e-795b-52d5-bcd0-618e91acd1d2",
+      "papers_fetched": 15,
+      "telegram_sent": true,
+      "workflow_run_id": "38936421676"
+    },
+    {
+      "date": "2026-10-15",
+      "run_at": "2026-10-15T17:00:57.074600Z",
+      "top_paper_id": "ba9c4861-1178-56a8-b30f-3dced0d937fb",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "38770342334"
+    },
+    {
+      "date": "2026-10-14",
+      "run_at": "2026-10-14T17:01:46.379820Z",
+      "top_paper_id": "b6319f99-39a3-5320-b6f7-310596632cf3",
+      "papers_fetched": 13,
+      "telegram_sent": true,
+      "workflow_run_id": "38603021825"
+    },
+    {
+      "date": "2026-10-13",
+      "run_at": "2026-10-13T17:00:56.387463Z",
+      "top_paper_id": "be2f9a4e-792d-59d2-b686-26b509d6a662",
+      "papers_fetched": 8,
+      "telegram_sent": true,
+      "workflow_run_id": "38424432936"
+    },
+    {
+      "date": "2026-10-12",
+      "run_at": "2026-10-12T17:01:28.411172Z",
+      "top_paper_id": "",
+      "papers_fetched": 2,
+      "telegram_sent": false,
+      "workflow_run_id": "38281395920"
+    },
+    {
+      "date": "2026-10-11",
+      "run_at": "2026-10-11T17:00:45.959962Z",
+      "top_paper_id": "",
+      "papers_fetched": 5,
+      "telegram_sent": false,
+      "workflow_run_id": "38151299743"
+    },
+    {
+      "date": "2026-10-10",
+      "run_at": "2026-10-10T17:01:32.914683Z",
+      "top_paper_id": "b53bf1be-4f23-58e3-9c83-ce6aa9ab28a1",
+      "papers_fetched": 9,
+      "telegram_sent": true,
+      "workflow_run_id": "38070007618"
+    },
+    {
+      "date": "2026-10-09",
+      "run_at": "2026-10-09T17:00:58.344400Z",
+      "top_paper_id": "4a0d56d3-1d1b-5452-82da-ecee676b381f",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "37955455193"
+    },
+    {
+      "date": "2026-10-08",
+      "run_at": "2026-10-08T17:01:02.857846Z",
+      "top_paper_id": "acaf40f2-f486-5ca8-9536-882029b66dba",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "37807000835"
+    },
+    {
+      "date": "2026-10-07",
+      "run_at": "2026-10-07T17:00:56.650611Z",
+      "top_paper_id": "55e47687-789d-5d27-b8cd-f2ce20fa7652",
+      "papers_fetched": 16,
+      "telegram_sent": true,
+      "workflow_run_id": "37650061033"
+    },
+    {
+      "date": "2026-10-06",
+      "run_at": "2026-10-06T21:29:21.008833Z",
+      "top_paper_id": "4be9508d-2b39-5a1d-845b-831c15666a91",
+      "papers_fetched": 17,
+      "telegram_sent": true,
+      "workflow_run_id": "37534169837"
+    },
+    {
+      "date": "2026-10-05",
+      "run_at": "2026-10-05T22:23:27.699577Z",
+      "top_paper_id": "cd70d423-d6e2-5691-b048-224fa84d6941",
+      "papers_fetched": 10,
+      "telegram_sent": true,
+      "workflow_run_id": "37382102468"
+    },
+    {
+      "date": "2026-10-04",
+      "run_at": "2026-10-04T17:21:37.069613Z",
+      "top_paper_id": "eee2e636-fb51-5f4e-b965-387343f427bd",
+      "papers_fetched": 10,
+      "telegram_sent": true,
+      "workflow_run_id": "37220181758"
+    },
+    {
+      "date": "2026-10-03",
+      "run_at": "2026-10-03T17:05:49.478027Z",
+      "top_paper_id": "44d78bd4-46fb-51dd-98b2-0609bbd4b6b7",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "37139226332"
+    },
+    {
+      "date": "2026-10-02",
+      "run_at": "2026-10-02T20:30:21.200442Z",
+      "top_paper_id": "21211411-a76d-518d-85b5-2af7cfa6dcb7",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "37060953789"
+    },
+    {
+      "date": "2026-10-01",
+      "run_at": "2026-10-01T21:40:34.257216Z",
+      "top_paper_id": "a0185a63-a05c-567c-94fb-40a4ab57328f",
+      "papers_fetched": 7,
+      "telegram_sent": true,
+      "workflow_run_id": "36930185274"
+    },
+    {
+      "date": "2026-09-30",
+      "run_at": "2026-09-30T18:56:35.814600Z",
+      "top_paper_id": "f56d0d5e-11fa-50ee-bb6c-ca46bf5968cd",
+      "papers_fetched": 6,
+      "telegram_sent": true,
+      "workflow_run_id": "36762099509"
+    },
+    {
+      "date": "2026-09-29",
+      "run_at": "2026-09-29T20:33:25.688243Z",
+      "top_paper_id": "7ab62c7d-abc3-53cb-825c-fc85a07ee2fe",
+      "papers_fetched": 5,
+      "telegram_sent": true,
+      "workflow_run_id": "36627104662"
+    },
+    {
+      "date": "2026-09-28",
+      "run_at": "2026-09-28T21:41:54.440801Z",
+      "top_paper_id": "6bdcf939-beae-5b72-9fd6-4a0e1e3152be",
+      "papers_fetched": 2,
+      "telegram_sent": true,
+      "workflow_run_id": "36487762620"
+    },
+    {
+      "date": "2026-09-27",
+      "run_at": "2026-09-27T18:08:50.266482Z",
+      "top_paper_id": "698b93b1-8f93-5ec6-ac82-3abb6f2d738a",
+      "papers_fetched": 2,
+      "telegram_sent": true,
+      "workflow_run_id": "36339534358"
+    },
+    {
+      "date": "2026-09-26",
+      "run_at": "2026-09-26T19:41:26.148262Z",
+      "top_paper_id": "fc5db527-0d29-5732-b06a-42842f9b95b1",
+      "papers_fetched": 1,
+      "telegram_sent": true,
+      "workflow_run_id": "36266893181"
+    },
+    {
+      "date": "2026-09-25",
+      "run_at": "2026-09-25T18:20:53.668125Z",
+      "top_paper_id": "",
+      "papers_fetched": 0,
+      "telegram_sent": false,
+      "workflow_run_id": "36172793608"
+    },
+    {
+      "date": "2026-09-24",
+      "run_at": "2026-09-24T18:53:44.094364Z",
+      "top_paper_id": "19428e1c-a851-5f9b-8449-adc0f5d6e294",
+      "papers_fetched": 5,
+      "telegram_sent": true,
+      "workflow_run_id": "36044347102"
+    },
+    {
+      "date": "2026-09-23",
+      "run_at": "2026-09-23T20:01:49.431726Z",
+      "top_paper_id": "7304146e-dad5-560b-b4bd-b18e43f80148",
+      "papers_fetched": 4,
+      "telegram_sent": true,
+      "workflow_run_id": "35913155761"
+    }
+  ]
+}

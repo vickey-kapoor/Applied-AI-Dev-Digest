@@ -39,3 +39,10 @@ Use concise, imperative commit subjects such as `Preserve pending sources`. A pr
 PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions.
 
 Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Repeat failures on the same revision count once. Report-only results never authorize merging.
+
+## Efficient Codex handoffs
+
+- The coordinator delegates every execution task, including small checks, to a worker with narrow scope, expected evidence, and a pinned base/head. Workers execute their assigned tasks directly; they do not re-delegate. Pass concise task context instead of bulk conversation history.
+- Parallelize only independent tasks with non-overlapping files and one writer per PR.
+- Iterate with focused tests; run the required full offline suite and deterministic evaluation once per final revision. Reuse evidence only when base, candidate, inputs, and workflow attempt match.
+- Start one watcher per CI run and query status deltas instead of repeating full listings. Handoffs report findings, commands/results, links, blockers, and next action. Recheck live base, head, review, and owner controls before merge.

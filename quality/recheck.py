@@ -1,18 +1,24 @@
-"""Finish PRs whose label or review arrived after their evidence was archived.
+"""Finish waiting PRs from the default branch, without a person.
 
-Default-branch only. Reuses the archived measurements of the current head, so no
-one has to rerun a workflow. Never merges and never accepts a failed gate: the
-trusted controller repeats every check before it publishes a status.
+A label or review can arrive after the evidence was archived, and every merge
+leaves the other branches behind main. This reuses the archived measurements of
+a current head, and updates one stale branch at a time and starts its checks.
+It never merges and never accepts a failed gate: the trusted controller repeats
+every check before it publishes a status.
 """
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import correction
 from archive import load
-from enforce import CONTEXT, current, enforce, inspect_tree, owner_approved
+from enforce import CONTEXT, EVENTS, current, enforce, inspect_tree, owner_approved
+from measure import git
+from plan import POLICY
 from report import api
+from routine import spending
 
 REVIEW = "G07 review"
 
@@ -21,7 +27,7 @@ def settled(head):
     """The controller already accepted this head, or is deciding right now."""
     states = [row["state"] for row in api(f"/commits/{head}/statuses?per_page=100")
               if row["context"] == CONTEXT]
-    return not states or states[0] != "failure"
+    return bool(states) and states[0] != "failure"
 
 
 def refresh(report, record):
@@ -33,24 +39,77 @@ def refresh(report, record):
     return True
 
 
-def recheck(number, repo):
-    pr = api(f"/pulls/{number}")
+def eligible(pr, repo):
+    return (pr["state"] == "open" and not pr["draft"] and pr["base"]["ref"] == "main"
+            and (pr["head"]["repo"] or {}).get("full_name") == repo and pr["number"] != correction.PR)
+
+
+def evidence(pr, repo):
+    """The newest finished evidence for this head, or the reason there is none."""
     head = pr["head"]["sha"]
-    if (pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main"
-            or (pr["head"]["repo"] or {}).get("full_name") != repo or number == correction.PR):
-        return "not eligible"
-    if settled(head):
-        return "nothing to recheck"
-    runs = api(f"/actions/workflows/quality.yml/runs?head_sha={head}&event=pull_request&per_page=100")
-    runs = [r for r in runs["workflow_runs"] if number in [p["number"] for p in r["pull_requests"]]]
+    runs = [run for run in api(f"/actions/workflows/quality.yml/runs?head_sha={head}&per_page=100")["workflow_runs"]
+            if run["event"] in EVENTS and run["conclusion"] not in ("cancelled", "action_required", "skipped")]
     if not runs:
         return "no evidence for this head"
     run = max(runs, key=lambda r: r["id"])
-    if run["status"] != "completed" or run["conclusion"] != "success":
-        return "checks have not succeeded"
-    report, record = load(run, repo)
-    if not refresh(report, record):
+    if run["status"] != "completed":
+        return "checks are running"
+    if run["conclusion"] != "success":
         return "a check failed"
+    report, record = load(run, repo)
+    if record["pr"] != pr["number"] or not refresh(report, record):
+        return "a check failed"
+    return report, record, run
+
+
+def update(pr, repo, main):
+    """Merge main into one ready but stale branch, then start its checks."""
+    number, old = pr["number"], pr["head"]["sha"]
+    try:
+        base = git("merge-base", main, old)
+        cost = spending(base, old, POLICY["cost"], git)
+    except subprocess.SubprocessError:
+        return "history unavailable"
+    if cost and not owner_approved(pr, dict(pr=number, head=old)):
+        return "waiting for the owner's cost approval"
+    subprocess.run(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
+                    "-f", "expected_head_sha=" + old], check=True, capture_output=True, timeout=30)
+    for _ in range(12):
+        time.sleep(5)
+        new = api(f"/pulls/{number}")
+        if (new["head"]["sha"] != old and new["mergeable"] is True and new["base"]["sha"] == main
+                and [p["sha"] for p in api("/git/commits/" + new["merge_commit_sha"])["parents"]]
+                == [main, new["head"]["sha"]]):
+            break
+    else:
+        return "branch updated, checks not started"
+    # Pushes made with the Actions token start nothing. A dispatch does.
+    inputs = dict(pr=str(number), base=main, candidate=new["merge_commit_sha"])
+    for name, body in (("ci.yml", {}), ("quality.yml", dict(inputs=inputs))):
+        subprocess.run(["gh", "api", "--input", "-", f"repos/{repo}/actions/workflows/{name}/dispatches"],
+                       input=json.dumps(dict(body, ref=new["head"]["ref"])).encode(),
+                       check=True, capture_output=True, timeout=30)
+    return "updated"
+
+
+def recheck(number, repo, main, may_update=True):
+    pr = api(f"/pulls/{number}")
+    if not eligible(pr, repo):
+        return "not eligible"
+    try:
+        stale = git("merge-base", main, pr["head"]["sha"]) != main
+    except subprocess.SubprocessError:
+        return "history unavailable"
+    if not stale and settled(pr["head"]["sha"]):
+        return "nothing to recheck"
+    found = evidence(pr, repo)
+    if isinstance(found, str):
+        return found
+    report, record, run = found
+    if stale:
+        if pr["mergeable"] is False:
+            return "conflicts with main"
+        return update(pr, repo, main) if may_update else "waiting for its turn"
     try:
         # Decide before writing, so waiting PRs do not collect failed statuses.
         live = current(record, repo)
@@ -58,7 +117,7 @@ def recheck(number, repo):
     except ValueError as reason:
         return str(reason)
     if protected and not owner_approved(live, record):
-        return "waiting for the owner's label"
+        return "waiting for the owner's cost approval"
     enforce(report, record, run, repo, "merge" if api("")["allow_auto_merge"] else "check")
     return "accepted"
 
@@ -66,19 +125,23 @@ def recheck(number, repo):
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
+    tip = git("rev-parse", "HEAD")
     labeled = "pull_request" in event
     if labeled:
         numbers = [event["pull_request"]["number"]]
     else:
-        numbers = [pr["number"] for pr in api("/pulls?state=open&base=main&per_page=100")]
-    failed = False
+        numbers = sorted(pr["number"] for pr in api("/pulls?state=open&base=main&per_page=100"))
+    failed = busy = False
     for number in numbers:
         try:
-            print(f"PR #{number}: {recheck(number, repo)}")
+            result = recheck(number, repo, tip, may_update=not busy)
+            # Updating several branches at once wastes runs: the first merge
+            # makes the others stale again.
+            busy = busy or result in ("accepted", "updated", "checks are running")
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError) as error:
             # One malformed PR must not stop the others.
-            print(f"PR #{number}: {type(error).__name__}")
-            failed = True
+            result, failed = type(error).__name__, True
+        print(f"PR #{number}: {result}")
     # Expired evidence on an old PR must not turn every scheduled sweep red.
     if failed and labeled:
         raise SystemExit(1)

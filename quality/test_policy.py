@@ -24,7 +24,7 @@ class PolicyTests(unittest.TestCase):
             self.assertTrue(row["test"].startswith("test_"))
 
     def test_scope(self):
-        scope = plan(["src/grounding.py", "src/telegram_sender.py"])
+        scope = plan(["src/grounding.py", "src/openai_call.py"])
         self.assertTrue(scope["owner_review"])
         self.assertIn("85-paraphrase", [r["id"] for r in scope["prior_failures"]])
         self.assertTrue(plan(["quality/policy.json"])["owner_review"])

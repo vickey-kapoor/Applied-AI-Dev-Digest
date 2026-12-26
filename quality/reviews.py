@@ -4,8 +4,43 @@ import os
 import re
 import subprocess
 
+from measure import git
+from pins import bumps_only
+
 BOT = "chatgpt-codex-connector[bot]"
 SUMMARY = "<!-- codex-pull-request-review-summary -->"
+DEPENDABOT = 49699333
+
+
+def lineage(head):
+    """This head, then earlier heads that differ only by a clean merge of main.
+
+    A decision on an earlier one still covers every line the PR changes.
+    """
+    heads = [head]
+    try:
+        while len(heads) < 30:
+            parents = git("rev-list", "--parents", "-n1", heads[-1]).split()[1:]
+            if len(parents) != 2:
+                break
+            git("merge-base", "--is-ancestor", parents[1], "origin/main")
+            tree = git("merge-tree", "--write-tree", *parents).splitlines()[0]
+            if tree != git("rev-parse", heads[-1] + "^{tree}"):
+                break
+            heads.append(parents[0])
+    except (subprocess.SubprocessError, OSError, IndexError):
+        pass  # A conflict or missing history proves nothing about earlier heads.
+    return heads
+
+
+def version_update(pr, base, commits):
+    """Dependabot's own signed commits, changing nothing except pinned versions."""
+    user, heads = pr["user"], lineage(pr["head"]["sha"])
+    own = [row for row in commits if row["sha"] not in heads[:-1]]
+    return (user["type"] == "Bot" and user["id"] == DEPENDABOT and 0 < len(own) <= len(commits) < 100
+            and all((row["author"] or {}).get("id") == DEPENDABOT
+                    and row["commit"]["verification"]["verified"] is True for row in own)
+            and bumps_only(git("diff", "--no-renames", "--no-ext-diff", "-U0", f"{base}...{heads[0]}")))
 
 
 def threads_clear(number, unresolved, blockers=None):
@@ -47,7 +82,7 @@ def decision(pr, effective, messages):
         return "BLOCKED", "Waiting for Codex review"
     match = re.search(r"^<!-- codex-review-state:v1 (.+) -->$", summary["body"], re.M)
     state = json.loads(match[1])["code_review"] if match else {}
-    if state.get("commit_sha") != head or state.get("status") != "completed":
+    if (state.get("commit_sha") != head and state.get("commit_sha") not in lineage(head)) or state.get("status") != "completed":
         return "BLOCKED", "Waiting for current Codex review"
     bot = effective.get(BOT, {})
     if bot.get("state") == "DISMISSED" and bot["commit_id"] == head:

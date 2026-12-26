@@ -16,7 +16,7 @@ from report import api
 def load(run, repo):
     """Read and bind one run's evidence. Raises on any identity mismatch."""
     if (run["head_repository"]["full_name"] != repo or run["path"] != ".github/workflows/quality.yml"
-            or run["event"] not in ("pull_request", "push")):
+            or run["event"] not in ("pull_request", "push", "workflow_dispatch")):
         raise ValueError("Unexpected workflow")
     number, attempt = int(run["id"]), int(run["run_attempt"])
     artifacts = api(f"/actions/runs/{number}/artifacts?per_page=100")["artifacts"]
@@ -40,6 +40,11 @@ def load(run, repo):
     if run["event"] == "pull_request":
         if record["pr"] not in [p["number"] for p in run["pull_requests"]]:
             raise ValueError("PR mismatch")
+    elif run["event"] == "workflow_dispatch":
+        # The controller also checks the base, head and merge commit live.
+        head = api(f"/pulls/{record['pr']}")["head"]
+        if (head["sha"], head["ref"]) != (run["head_sha"], run["head_branch"]):
+            raise ValueError("PR mismatch")
     elif record["pr"] or run["head_branch"] != "main":
         raise ValueError("Unexpected push")
     record.update(run=number, attempt=attempt, artifact=ident, created_at=run["updated_at"])
@@ -59,7 +64,7 @@ def main():
                     f"repos/{repo}/contents/runs/{number}-{attempt}.json"],
                    input=json.dumps(body).encode(), check=True, stdout=subprocess.DEVNULL)
 
-    if run["event"] == "pull_request" and any(
+    if run["event"] == "workflow_dispatch" or run["event"] == "pull_request" and any(
             p["number"] == record["pr"] and p.get("base", {}).get("ref") == "main"
             for p in run["pull_requests"]):
         # Archive every attempt, but never publish over a newer attempt.

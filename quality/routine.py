@@ -1,19 +1,23 @@
-"""Shared path and evidence checks for the reporter and the trusted controller."""
+"""Shared cost, lesson and test-retention checks for the reporter and the controller."""
 
 import json
 import re
-from fnmatch import fnmatchcase
 
 from history import fingerprint
+from pins import bump, changes, workflow
 
 LEDGER = "quality/lessons.json"
-DOC = re.compile(r"README\.md|AGENTS\.md|docs/(?:[\w-]+/)*[\w-]+\.md")
+NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
 TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
-TESTS = re.compile(r"tests/(?:[\w-]+/)*[\w-]+\.(?:py|json|html|md|txt|xml)")
-DATA = re.compile(r"data/[\w-]+\.json")
-CODE = re.compile(r"(?:src/(?:[a-z_][a-z0-9_]*/)*[a-z_][a-z0-9_]*|preview)\.py")
-# Everything else, and every "protected" pattern in policy.json, needs the
-# owner: merge checks, workflows, dependencies and live sending.
+SPEND = re.compile(
+    r"OPENAI_(?!CHANGELOG)|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\bcall_json\(|"
+    r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
+    r"reasoning_effort|\bgpt-\d|_CHAR_BUDGET|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
+    r"max_budget_usd|confirm.paid"
+)
+# Standard hosted runners are free for this public repository.
+RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
+SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
 
 
 def unique(pairs):
@@ -75,54 +79,66 @@ def additions(paths, base, head, number, git):
     return new
 
 
-def routine(paths, contract, touched=(), *, deleted=(), added=(), protected=(), fixed=()):
-    """Whether passing checks and review are enough, without an owner decision."""
-    paths = set(paths)
-    # Editing a test is routine because the frozen original still runs on the
-    # candidate. Deleting one would silently drop its coverage after the merge.
-    changed = {p for p in touched if not TESTS.fullmatch(p)}
-    changed.update(p for p in deleted if p.startswith(("tests/", "data/")))
-    if contract is not None:
-        form = contract["path"]
-        if (
-            form not in paths
-            or not re.fullmatch(r"quality/contracts/[a-z0-9_-]+\.json", form)
-            or contract["kind"] not in {"docs", "feature", "fix"}
-        ):
-            return False
-        paths.remove(form)
-        source = any(CODE.fullmatch(p) for p in paths)
-        if (
-            (source and contract["kind"] == "docs")
-            or (not source and contract["kind"] != "docs")
-            or (contract["kind"] == "fix" and not added)
-        ):
-            return False
-    if added:
-        # The archive retains SHA-256 fingerprints of red-to-green case IDs.
-        # A different new file or a preexisting passing case cannot qualify.
-        modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p) and p not in touched]
-        if any(
-            not any(
-                fingerprint(f"{module}::{row['test']}") in fixed for module in modules
-            )
-            for row in added
-        ):
-            return False
-        paths.discard(LEDGER)
-        changed.discard(LEDGER)
-    return (
-        bool(paths)
-        and not changed
-        and all(
-            (
-                DOC.fullmatch(p)
-                or TESTS.fullmatch(p)
-                or DATA.fullmatch(p)
-                or CODE.fullmatch(p)
-            )
-            and p != "tests/test_quality_memory.py"
-            and not any(fnmatchcase(p, pattern) for pattern in protected)
-            for p in paths
-        )
+
+def costs(diff, files, paid=()):
+    """Why a change may alter spending. Only these need the owner.
+
+    `files` decide what counts as cost, so they cannot vouch for themselves.
+    `paid` are workflows that hold a paid key, where timing also matters.
+    """
+    reasons = set()
+    for path, _, text in changes(diff):
+        if bump(path, text) or text.lstrip().startswith("#"):
+            continue
+        if path in files:
+            reasons.add(f"{path}: cost controls")
+        elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
+                                 or path in paid and SCHEDULE.search(text)):
+            reasons.add(f"{path}: paid key, runner or schedule")
+        elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
+                and SPEND.search(text):
+            reasons.add(f"{path}: model use")
+    return sorted(reasons)
+
+
+def patch(base, head, git):
+    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
+
+
+def spending(base, head, files, git):
+    """Read the change from git. Never trust the report for this decision."""
+    diff = patch(base, head, git)
+    paid = set()
+    for ref in (base, head):
+        for path in git("ls-tree", "-r", "--name-only", ref, "--", ".github/workflows").splitlines():
+            if "OPENAI_API_KEY" in git("show", f"{ref}:{path}"):
+                paid.add(path)
+    return costs(diff, files, paid)
+
+
+def lessons_proven(paths, touched, added, fixed):
+    """New lessons need a new test that failed before. Old lessons never change."""
+    if LEDGER not in paths:
+        return True
+    modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p) and p not in touched]
+    return bool(added) and all(
+        row["area"] == "governance"  # Its own tests are not frozen. The replay still requires a pass.
+        or any(fingerprint(f"{module}::{row['test']}") in fixed for module in modules)
+        for row in added
     )
+
+
+def tests_retained(diff, deleted):
+    """Named tests may only go together with application code they covered.
+
+    The frozen suite hides a removed test on its own PR. The next PR would
+    freeze the smaller suite, so the loss has to be caught here.
+    """
+    if any(p.startswith("src/") and p.endswith(".py") for p in deleted):
+        return True
+    kept, lost = set(), set()
+    for path, sign, text in changes(diff):
+        match = path.startswith("tests/") and NAMED.match(text)
+        if match:
+            (kept if sign == "+" else lost).add((path, match[1]))
+    return lost <= kept

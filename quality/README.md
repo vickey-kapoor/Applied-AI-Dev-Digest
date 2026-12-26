@@ -7,7 +7,7 @@ GitHub requires **Python tests** and **verified-quality**. The first runs the pr
 | Tests | Passing tests, lint and type comparisons, coverage and historical regressions |
 | Offline evaluations | No metric regressions or adversarial failures |
 | Security | Gitleaks and dependency audit |
-| Review | Completed Codex summary on the current SHA, no changes requested or open P0/P1 or unclassified threads |
+| Review | Completed Codex summary on the current changes, no changes requested or open P0/P1 or unclassified threads |
 | Evidence | Comparable measurements and successful replay of earlier failures |
 
 Before coding run `python quality/plan.py <paths>`. Keep failures as regression tests and record confirmed lessons. Contracts are optional. If supplied, one new contract must validate and its named tests must pass. Fix contracts require a reproduced failure.
@@ -20,7 +20,7 @@ If only review blocked the result and the head and base are unchanged, the sched
 
 GitHub can copy completed jobs into a later attempt without uploading their artifacts again. The report looks up the original execution for each copied measurement in the same run. If the job history is incomplete or ambiguous, rerun the full Quality evidence workflow on the unchanged revision.
 
-If the PR head or main changed, update the PR branch and wait for a new run against the current revisions. Rerunning the old job cannot update its original event or commit. If measurement artifacts expired, repeat the full checks on a fresh revision.
+If main changed, the recheck updates the PR branch once its turn comes. If the PR has conflicts, merge main yourself. Rerunning the old job cannot update its original event or commit. If measurement artifacts expired, repeat the full checks on a fresh revision.
 
 The archive checks the security job on the same run and head, and reads the live review before publishing success. A successful report job means the report was generated. The two required checks on the PR determine whether it can merge.
 
@@ -34,15 +34,18 @@ The archive checks the security job on the same run and head, and reads the live
 
 The trusted controller checks the actual integration tree and current independent review. With all eight quality gates passing, it requests native squash for the exact head while **verified-quality** is pending. It checks the PR again before posting success. GitHub waits for **Python tests** and **verified-quality** on the current revision. A changed head must pass the checks again.
 
-- Application code under `src/`, `preview.py`, tests and fixtures, documentation Markdown including `AGENTS.md`, and existing JSON files under `data/` qualify by default. Optional contracts still have to pass their named tests. Fix contracts require a reproduced failure.
-- An append-only `quality/lessons.json` change can accompany new regression tests. Prior records must remain intact and in order. Each new record must belong to the PR, have a unique ID, include distinct failure and correction revisions, and name a top-level test in a newly added standalone module. The exact case must fail on the base and pass on the candidate. Other test layouts require owner authorization.
-- The `protected` patterns in `quality/policy.json` need the owner's label: the merge checks themselves, workflows, dependencies, evaluation data, test configuration, the paid model client, and everything that sends or claims a live digest. Deleting a test or data file, and any path the rules do not recognize, also needs it. PR 142 remains manual under its separate pinned correction rules.
+Every PR merges on its own once these checks pass. The owner decides only on cost.
 
-An edited test merges without a label because the base version of that test still runs against the change. Name a new module that sends, claims or delivers so that a `protected` pattern matches it, or add one.
+- **Cost needs the owner's label.** That covers lines that touch model names, token limits, prompt budgets, paid keys or paid clients, the schedule of a workflow that holds a paid key, and non-standard runners. The rules are in `costs()` in `quality/routine.py`. The files listed under `cost` in `quality/policy.json` also need it, because they decide what counts as cost and cannot vouch for themselves.
+- **Removed tests fail the Tests gate.** A named test may only go together with application code. Keep the name when you change a test.
+- **Lessons are proven or fail.** An append-only `quality/lessons.json` change keeps prior records intact and in order. Each new record belongs to the PR, has a unique ID and distinct failure and correction revisions. Outside the governance area it names a test in a new standalone module, and that exact case must fail on the base and pass on the candidate.
+- **Dependencies must be exact pins** and pass the vulnerability audit of the proposed versions. Dependabot's own signed, version-only updates need no Codex review, because Codex does not review them.
+- **Live sending** is held to `tests/test_live_delivery_safety.py` and the existing claim, guard and wiring tests. The base copy of every test runs against the change, so one PR cannot alter both a rule and its test.
+- PR 142 remains manual under its separate pinned correction rules.
 
-Sensitive work needs owner authorization before verified-quality can pass, even if auto-merge is currently off. The repository owner can approve the current head of another author's PR, or explicitly apply the label `squash-<full 40-character head SHA>` to the PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, stale revisions, self-authored approvals, comments and the auto-merge switch alone cannot authorize sensitive changes. A visible label without a matching owner action is insufficient.
+To approve a cost, the owner applies the label `squash-<full 40-character head SHA>`, or approves another author's PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, self-authored approvals, comments and the auto-merge switch cannot approve a cost. The approval, like a Codex review, carries over clean merges of main. Any other new commit needs a new one.
 
-When a previously eligible branch gains sensitive changes, any existing native request requires fresh owner authorization. Without it, the new head stays blocked even if auto-merge is disabled. **Recheck waiting pull requests** runs when a `squash-` label is added, and about every 30 minutes for reviews that clear late. It reuses the archived evidence of the current head and repeats every live check, so no manual rerun is needed while main has not moved. The archived receipt keeps the original gate results. No PR gains permission to modify its own checks.
+**Recheck waiting pull requests** runs when a label is added and every 15 minutes. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
 
 ## Local reproduction
 

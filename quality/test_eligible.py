@@ -6,85 +6,56 @@ from unittest.mock import Mock, patch
 
 import enforce
 from history import fingerprint
-from routine import LEDGER, additions, routine
+from routine import LEDGER, additions, costs, lessons_proven, tests_retained
 
-PROTECTED = enforce.POLICY["protected"]
+COST = enforce.POLICY["cost"]
+
+
+def patch_for(path, *lines):
+    return "\n".join([f"diff --git a/{path} b/{path}", "@@ -1 +1 @@", *lines]) + "\n"
 
 
 class Eligibility(unittest.TestCase):
     def test_business_code_and_protected_boundaries(self):
-        for path in (
-            "src/grounding.py",
-            "src/fetchers/new_feed.py",
-            "src/features/search/ranking.py",
-            "src/editorial_selection.py",
-            "src/selection/filters.py",
-            "src/formatting/summary.py",
-            "src/news_ranker.py",
-            "src/news_summarizer.py",
-            "src/fetchers/github_fetcher.py",
-            "src/features/__init__.py",
-            "src/phase4.py",
-            "preview.py",
-            "AGENTS.md",
-            "data/digests.json",
-            "tests/fixtures/final_selection_v1.json",
+        for path, line in (
+            ("src/telegram_sender.py", "+    send(message)"),
+            ("src/news_ranker.py", "+from src.openai_call import unique_fields"),
+            ("src/news_ranker.py", "+# OPENAI_MODEL is chosen elsewhere"),
+            ("src/fetchers/feed.py", "+    OPENAI_CHANGELOG_MAX_ITEMS"),
+            ("tests/test_x.py", '+    env["OPENAI_API_KEY"] = "test"'),
+            ("docs/x.md", "+Set OPENAI_API_KEY"),
+            (".github/workflows/collect.yml", "+    - cron: '0 1 * * *'"),
+            (".github/workflows/ci.yml", "+    runs-on: ubuntu-latest"),
+            (".github/workflows/quality.yml", "+      - uses: actions/checkout@" + "a" * 40),
+            ("requirements.txt", "+openai==3.74.1"),
         ):
-            self.assertTrue(routine([path, "docs/feature.md"], None, protected=PROTECTED), path)
-        for path in ("src/grounding.py", "src/selection/filters.py"):
-            self.assertFalse(routine([path], None, protected=["src/*"]))
-        for path in (
-            "main.py",
-            "src/telegram_sender.py",
-            "src/openai_call.py",
-            "src/digest_claim.py",
-            "src/kv_client.py",
-            "src/schedule_guard.py",
-            "src/json_exporter.py",
-            "src/fenced_delivery.py",
-            "src/delivery_intent.py",
-            "src/active_sender.py",
-            "src/shadow_live_review.py",
-            "src/features/redis_client.py",
-            "src/../unsafe.py",
-            "src/new.sh",
-            "unknown.py",
-            "tests/conftest.py",
-            "tests/nested/conftest.py",
-            "tests/test_quality_memory.py",
-            "pytest.ini",
-            ".github/workflows/ci.yml",
-            "quality/compare.py",
-            "requirements.txt",
-            "data/nested/example.json",
-            "evals/holdout.json",
+            self.assertEqual(costs(patch_for(path, line), COST), [], (path, line))
+        paid = ".github/workflows/daily-news.yml"
+        for path, line in (
+            ("src/constants.py", '-    os.getenv("OPENAI_MODEL_RANKING") or "gpt-6-luna"'),
+            ("src/constants.py", "+OPENAI_MAX_TOKENS_BUNDLE = 64000"),
+            ("src/news_summarizer.py", "+ARTICLE_CHAR_BUDGET = 80000"),
+            ("src/new.py", "+    client = Anthropic()"),
+            ("src/new.py", "+    reply = call_json(client)"),
+            ("main.py", '+    key = os.getenv("OPENAI_API_KEY")'),
+            ("src/new.py", '+++ OpenAI("x")'),
+            (paid, "+    - cron: '*/5 * * * *'"),
+            (".github/workflows/new.yml", "+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}"),
+            (".github/workflows/ci.yml", "+    runs-on: ubuntu-latest-16-cores"),
+            ("quality/policy.json", "+{}"),
         ):
-            self.assertFalse(
-                routine([path, "src/grounding.py"], None, protected=PROTECTED), path
-            )
-
-    def test_edited_tests_are_routine_but_deletions_are_not(self):
-        old = ["tests/test_old.py"]
-        self.assertTrue(routine(old, None, old, protected=PROTECTED))
-        self.assertFalse(routine(old, None, old, deleted=old, protected=PROTECTED))
-        data = ["data/digests.json"]
-        self.assertFalse(routine(data, None, deleted=data, protected=PROTECTED))
-        gone = ["src/news_ranker.py"]
-        self.assertTrue(routine(gone, None, deleted=gone, protected=PROTECTED))
+            self.assertTrue(costs(patch_for(path, line), COST, {paid}), (path, line))
 
     def test_optional_contract_cannot_expand_scope(self):
-        contract = dict(path="quality/contracts/example.json", kind="feature")
-        source = [contract["path"], "src/fetchers/new_feed.py"]
-        self.assertTrue(routine(source, contract))
-        self.assertFalse(routine(source, dict(contract, kind="docs")))
-        self.assertFalse(routine(source, dict(contract, kind="fix")))
-        self.assertFalse(routine(source + ["quality/policy.json"], contract))
+        # A contract file is just another path. It cannot waive a cost.
+        contract = patch_for("quality/contracts/example.json", '+{"kind": "feature"}')
+        self.assertEqual(costs(contract, COST), [])
+        self.assertTrue(costs(contract + patch_for("quality/policy.json", "+{}"), COST))
 
     def test_unrelated_test_cannot_qualify_a_lesson(self):
         paths = ["src/grounding.py", "tests/test_unrelated.py", LEDGER]
-        self.assertFalse(
-            routine(paths, None, [LEDGER], added=[{"test": "test_existing"}])
-        )
+        row = dict(test="test_existing", area="selection")
+        self.assertFalse(lessons_proven(paths, [LEDGER], [row], set()))
 
     def test_additive_lesson_only(self):
         old = {"id": "old"}
@@ -99,8 +70,7 @@ class Eligibility(unittest.TestCase):
             invariant="Preserve ordering",
             test="test_order",
         )
-        contract = dict(path="quality/contracts/order.json", kind="fix")
-        paths = [contract["path"], LEDGER, "src/topic_config.py", "tests/test_order.py"]
+        paths = [LEDGER, "src/topic_config.py", "tests/test_order.py"]
 
         def check(records):
             read = Mock(side_effect=[json.dumps([old]), json.dumps(records)])
@@ -109,28 +79,16 @@ class Eligibility(unittest.TestCase):
         new = check([old, row])
         self.assertEqual(new, [row])
         fixed = {fingerprint("tests.test_order::test_order")}
-        self.assertTrue(
-            routine(
-                paths,
-                contract,
-                [LEDGER],
-                added=new,
-                protected=enforce.POLICY["protected"],
-                fixed=fixed,
-            )
-        )
+        self.assertTrue(lessons_proven(paths, [LEDGER], new, fixed))
         for wrong in (
             set(),
             {fingerprint("tests.test_old::test_order")},
             {fingerprint("tests.test_order::test_different")},
         ):
-            self.assertFalse(routine(paths, contract, [LEDGER], added=new, fixed=wrong))
-        self.assertFalse(
-            routine(paths[:-1], contract, [LEDGER], added=new, fixed=fixed)
-        )
-        self.assertFalse(
-            routine(paths, contract, [LEDGER, paths[-1]], added=new, fixed=fixed)
-        )
+            self.assertFalse(lessons_proven(paths, [LEDGER], new, wrong))
+        self.assertFalse(lessons_proven(paths[:-1], [LEDGER], new, fixed))
+        self.assertFalse(lessons_proven(paths, [LEDGER, paths[-1]], new, fixed))
+        self.assertTrue(lessons_proven(paths[1:], [], [], set()))
         for records in (
             [row],
             [old],
@@ -144,7 +102,20 @@ class Eligibility(unittest.TestCase):
             [dict(old, changed=True), row],
         ):
             self.assertFalse(check(records))
-            self.assertFalse(routine(paths, contract, [LEDGER], added=check(records)))
+            self.assertFalse(lessons_proven(paths, [LEDGER], check(records), fixed))
+
+    def test_tests_leave_only_with_their_code(self):
+        lost = patch_for("tests/test_old.py", "-    def test_rule(self):", "-        assert rule()")
+        self.assertFalse(tests_retained(lost, []))
+        self.assertFalse(tests_retained(lost + patch_for("tests/test_new.py", "+def test_rule():"), []))
+        self.assertTrue(tests_retained(lost, ["tests/test_old.py", "src/old.py"]))
+        for harmless in (
+            "",
+            patch_for("tests/test_old.py", "-def test_rule():", "+def test_rule(env):"),
+            patch_for("tests/test_old.py", "-    assert old", "+    assert new"),
+            patch_for("src/old.py", "-def test_connection():"),
+        ):
+            self.assertTrue(tests_retained(harmless, []))
 
 
 class OwnerDecision(unittest.TestCase):

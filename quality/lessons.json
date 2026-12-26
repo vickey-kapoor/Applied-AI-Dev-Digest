@@ -492,12 +492,89 @@
     "test": "test_audit_replays_cloud_choices_separately"
   },
   {
-    "id": "131-safe-phase4-errors",
-    "pr": null,
+    "id": "139-archive-link",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "Windows rejected symlink creation before the archive rejection assertion ran.",
+    "invariant": "Stage a mode 120000 entry directly in Git and require the archive reader to reject it.",
+    "test": "test_git_archive_rejects_bad_branch_inputs_and_no_ack"
+  },
+  {
+    "id": "139-guard-shell",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "The Windows WSL launcher returned 1 instead of the guard's exit code 17.",
+    "invariant": "Use Git Bash when available on Windows and assert both workflow guards preserve the failing exit code.",
+    "test": "test_guards_propagate_shell_exit_codes"
+  },
+  {
+    "id": "139-review-clock",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "40b37875c425499dcac208b34fb7099db1d8c7fa",
+    "observation": "After the live window closed, the CLI returned inactive instead of exercising the stale ledger error.",
+    "invariant": "Supply an in-window clock to the real review path and verify both redacted failure and inactive success.",
+    "test": "test_guards_window_stale_ledger_and_redacted_cli"
+  },
+  {
+    "id": "139-replay-bytes",
+    "pr": 139,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
+    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "observation": "Automatic CRLF checkout changed the recorded replay file checksum on Windows.",
+    "invariant": "Check out quality/replay.py with LF endings and retain the exact historical checksum comparison.",
+    "test": "test_historical_witnesses"
+  },
+  {
+    "id": "145-owner-status",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "A protected change could receive a passing status without owner evidence when native enrollment was off.",
+    "invariant": "Require head-bound owner authorization for protected success even before enrollment, and recheck it after a native request.",
+    "test": "test_enrollment_withdrawn_before_success"
+  },
+  {
+    "id": "145-owner-label",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An earlier approval masked an explicit owner action for the new revision.",
+    "invariant": "Extend 88-reviews by checking current owner label evidence after stale approvals, without overriding change requests.",
+    "test": "test_owner_label_after_old_review"
+  },
+  {
+    "id": "145-lesson-proof",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
+    "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
+    "test": "test_unrelated_test_cannot_qualify_a_lesson"
+  },
+  {
+    "id": "138-safe-phase4-errors",
+    "pr": 138,
     "area": "governance",
     "requirement": "4",
-    "failed": "4c3d370ebee24bb7946e9ae75b9f091fdfe00644",
-    "corrected": null,
+    "failed": "d72136f2fd9108a7d2d73cba6d258b37dc0c3578",
+    "corrected": "596c46cda362a5698ac3588dd24ad2a4153849f7",
     "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
     "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
     "test": "test_main_redacts_reviewed_history_scope_failure"

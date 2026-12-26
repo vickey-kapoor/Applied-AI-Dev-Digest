@@ -20,8 +20,19 @@ Reports wait up to three minutes for Codex. For late reviews or resolved threads
 
 1. Protect the quality-evidence branch from deletion and force pushes. Verify daily publication as described below before requiring checks on main.
 2. Create a strict main branch ruleset requiring **Python tests** and **verified-quality** from GitHub Actions (15368). Require up-to-date branches. Keep the generated daily data push path available.
-3. Turn on **Allow auto-merge** in repository settings. The trusted archive job requests native squash auto-merge for README.md, docs Markdown and new standalone test files while verified-quality is pending. GitHub owns the queue and checks. Disabling the repository option stops new requests.
-4. For all other changes leave auto-merge off and use GitHub’s manual merge after reviewing the evidence. No comment command approves a PR. Workflow and policy changes require particular attention because a proposed workflow can affect its own artifacts.
+3. Enable **Allow auto-merge** and squash merging for native enrollment. GitHub enforces both required checks. There is no direct merge fallback.
+
+## Native squash eligibility
+
+The trusted controller checks the actual integration tree and current independent review. With all eight quality gates passing, it requests native squash for the exact head while **verified-quality** is pending. It checks the PR again before posting success. GitHub waits for **Python tests** and **verified-quality** on the current revision. A changed head must pass the checks again.
+
+- README and documentation Markdown, new standalone tests, and ordinary features and fixes in the application paths listed in `quality/routine.py` qualify by default. These include editorial selection, ranking, formatting, parsing, source adapters, and feature packages. Optional contracts still have to pass their named tests. Fix contracts require a reproduced failure.
+- An append-only `quality/lessons.json` change can accompany new regression tests. Prior records must remain intact and in order. Each new record must belong to the PR, have a unique ID, include distinct failure and correction revisions, and name a top-level test in a newly added standalone module. The exact case must fail on the base and pass on the candidate. Other test layouts require owner authorization.
+- Existing test edits, infrastructure, workflows, dependencies, delivery, policy, credentials, data and unknown paths require owner review. PR 142 remains manual under its separate pinned correction rules.
+
+Sensitive work needs owner authorization before verified-quality can pass, even if auto-merge is currently off. The repository owner can approve the current head of another author's PR, or explicitly apply the label `squash-<full 40-character head SHA>` to the PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, stale revisions, self-authored approvals, comments and the auto-merge switch alone cannot authorize sensitive changes. A visible label without a matching owner action is insufficient.
+
+When a previously eligible branch gains sensitive changes, any existing native request requires fresh owner authorization. Without it, the new head stays blocked even if auto-merge is disabled. If approval arrives after the check, rerun the report on the same revision. No PR gains permission to modify its own checks.
 
 ## Local reproduction
 
@@ -51,3 +62,15 @@ Publication checks run automatically before each data push. Neither CHECK_PUBLIC
 The guarded publisher only accepts one commit directly on the fetched main tip, limited to the two existing regular JSON files under data/. It checks the schedule state and binds changed digest records to the current run, including quiet days. It runs pytest on a clean snapshot without the GitHub token in the child environment. It stages the tested SHA on a temporary digest-stage branch, records both results with links to the run and pushes that SHA without force. A rebase requires fresh verification. A rejected push may leave a staging branch for recovery. Inspect the durable claim and the staged data before any recovery. Never repeat a send to recover publication.
 
 These data-only commits have no PR. They use publication-specific evidence.
+
+## Calendar fixture verification for PR 142
+
+The current base harness restores existing tests before measurement. That is why the archived [PR 142 result](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/blob/quality-evidence/runs/51856476330-1.json) has a failing CLI assertion on both sides even though the proposed tests passed CI. This correction keeps those original measurements.
+
+The trusted base controller recognizes only PR 142's exact changes from 42df7e6 to 9f5246c. The allowed paths are the two calendar test modules and their two lesson records. The second pinned diff is the same change after the identical CLI clock fixture is already on main. No workflow inputs select test files. Both forms require the same final file digests. Other PRs use the ordinary frozen harness.
+
+1. Both sides run the entire frozen suite and the passing watchdog control. If the original clock is present, the only admissible failure on both sides is the specific inactive CLI return value. If the fixed clock is on main, both frozen suites must pass.
+2. Each side repeats all measurements from a fresh checkout with the two exact pinned test modules. Case IDs, dependencies, unrelated inputs, static findings and deterministic evaluation results must be preserved. Coverage cannot decrease. All corrected cases must pass.
+3. The report compares both pairs. The archive checks the two original files and replay digests, records the original failure fingerprint when present, and validates the actual integration tree. Existing security checks, history, independent review of the current head, manual merge and branch rules still apply.
+
+The controller cannot approve its own installation. The existing default branch runs its own policy. A failed installation check remains a blocker. After a trusted installation, update PR 142 from main and obtain fresh results before considering a manual merge. Unrelated changes, including application changes, belong in their own PRs.

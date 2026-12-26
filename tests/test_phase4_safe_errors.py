@@ -11,8 +11,8 @@ import pytest
 _spec = importlib.util.spec_from_file_location(
     "phase4_test_support", Path(__file__).with_name("test_phase4.py")
 )
-_test_support = importlib.util.module_from_spec(_spec)
 assert _spec is not None and _spec.loader is not None
+_test_support = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_test_support)
 START, api, inputs, setup_run = (
     _test_support.START,

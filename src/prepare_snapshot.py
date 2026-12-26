@@ -10,6 +10,7 @@ from src.daily_snapshot import read_snapshot
 from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
 from src.editorial_shortlist import NOT_ASSESSED, shortlist
+from src.event_match import is_secondary, same_event
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
 
@@ -74,6 +75,17 @@ def decode_evidence(
 def _undelivered(
     evidence: dict[str, PreparationEvidence], delivered: Collection[str]
 ) -> dict[str, PreparationEvidence]:
+    return _resolve_events(evidence, delivered)[0]
+
+
+def _resolve_events(
+    evidence: dict[str, PreparationEvidence], delivered: Collection[str]
+) -> tuple[dict[str, PreparationEvidence], dict[str, dict[str, str]]]:
+    """Keep one source per undelivered event and explain every other revision.
+
+    A delivered event also blocks its copies at other URLs, but only while the
+    delivered revision is still in this frozen pool. The history holds IDs only.
+    """
     if (
         not isinstance(delivered, Collection)
         or isinstance(delivered, (str, bytes, dict))
@@ -86,20 +98,37 @@ def _undelivered(
     ):
         raise ValueError("Invalid delivered event history")
     delivered_ids = set(delivered)
-    representatives: dict[str, PreparationEvidence] = {}
-    # All revisions come from the primary-source collection path. Prefer
-    # untruncated evidence, then fuller text and a stable revision tie-break.
-    for source in sorted(
+    if any(source.canonical_id is None for source in evidence.values()):
+        raise ValueError("A canonical event identity is required when using history")
+    # Prefer the publisher over hosts that republish, then untruncated evidence,
+    # fuller text and a stable revision tie-break.
+    ordered = sorted(
         evidence.values(),
-        key=lambda item: (item.truncated, -len(item.text), item.revision),
-    ):
-        if source.canonical_id is None:
-            raise ValueError(
-                "A canonical event identity is required when using history"
-            )
-        if source.canonical_id not in delivered_ids:
-            representatives.setdefault(source.canonical_id, source)
-    return {source.revision: source for source in representatives.values()}
+        key=lambda item: (
+            is_secondary(item),
+            item.truncated,
+            -len(item.text),
+            item.revision,
+        ),
+    )
+    sent = [source for source in ordered if source.canonical_id in delivered_ids]
+    kept: list[PreparationEvidence] = []
+    explained: dict[str, dict[str, str]] = {}
+    for source in ordered:
+        for label, others in (
+            ("previously-delivered", sent),
+            ("duplicate-event", kept),
+        ):
+            match = next((other for other in others if same_event(source, other)), None)
+            if match is not None:
+                explained[source.revision] = {
+                    "reason": label,
+                    "matched": match.revision,
+                }
+                break
+        else:
+            kept.append(source)
+    return {source.revision: source for source in kept}, explained
 
 
 def prepare_snapshot(
@@ -180,15 +209,14 @@ def prepare_evidence(
         return PreparationResult("failed", "event_history_unavailable", snapshot_id)
     if read_delivered_identities is not None:
         try:
-            original = evidence
             history = read_delivered_identities(namespace)
-            evidence = _undelivered(original, history)
-            for key in original.keys() - evidence.keys():
-                reasons[key] = (
-                    "previously-delivered"
-                    if original[key].canonical_id in history
-                    else "duplicate-event"
-                )
+            evidence, explained = _resolve_events(evidence, history)
+            reasons.update({key: row["reason"] for key, row in explained.items()})
+            if editorial is not None and explained:
+                # Lets a reviewer check every merge against the kept source.
+                editorial["event_matches"] = {
+                    key: row["matched"] for key, row in explained.items()
+                }
         except Exception:
             return PreparationResult("failed", "event_history_unavailable", snapshot_id)
         if not evidence:

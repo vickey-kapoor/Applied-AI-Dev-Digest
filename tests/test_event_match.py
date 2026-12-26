@@ -1,0 +1,125 @@
+"""One event at two URLs is assessed once. Different events never merge."""
+
+from datetime import datetime, timezone
+
+import pytest
+
+from src.prepare_snapshot import PreparationEvidence, prepare_evidence
+
+NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
+TITLE = "Advancing frontier cyber defense with Gemini Titanium"
+BODY = "The harness isolates each tool call and records its trace."
+LAB = "https://deepmind.google/blog/titanium"
+COPY = "https://blog.google/technology/ai/titanium"
+
+
+def source(number, url, text, canonical=None):
+    return PreparationEvidence(f"{number:064x}", url, NOW, text, canonical or url)
+
+
+def assessed(sources, delivered=()):
+    """Return the revisions sent for assessment and the recorded decisions."""
+    seen = []
+
+    def stop(pool):
+        seen.extend(item.revision for item in pool)
+        raise ValueError("Only the assessed pool matters here")
+
+    result = prepare_evidence(
+        "offline",
+        "snapshot",
+        {item.revision: item for item in sources},
+        collection_complete=True,
+        assess=stop,
+        draft=stop,
+        v2=True,
+        read_delivered_identities=lambda _: set(delivered),
+    )
+    return seen, result
+
+
+def test_cross_posted_event_is_assessed_once():
+    first = source(1, LAB, f"{TITLE}\nDec 16, 2026\n{BODY} More detail follows.")
+    second = source(2, COPY, f"{TITLE}\nDec 16, 2026\n{BODY}")
+    assert assessed([first, second])[0] == [first.revision]
+
+
+def test_delivery_blocks_the_copy_at_another_url():
+    first = source(1, LAB, f"{TITLE}\n{BODY}")
+    second = source(2, COPY, f"{TITLE}\n{BODY} More.")
+    seen, result = assessed([first, second], delivered=[LAB])
+    assert seen == [] and result.reason == "previously_delivered"
+    assert set(result.editorial["decisions"].values()) == {"previously-delivered"}
+    assert result.editorial["event_matches"][second.revision] == first.revision
+
+
+def test_publisher_is_preferred_over_a_longer_republished_copy():
+    lab = source(1, LAB, f"{TITLE}\n{BODY}")
+    host = source(
+        2, "https://www.together.ai/blog/x", f"{TITLE}\n{BODY} " + "Our API. " * 50
+    )
+    assert assessed([host, lab])[0] == [lab.revision]
+
+
+def test_one_paper_on_two_sites_matches_by_its_identifier():
+    abstract = source(1, "https://arxiv.org/abs/2612.00001", "Title: A\nAbstract text")
+    listing = source(2, "https://huggingface.co/papers/2612.00001", "Another layout")
+    revised = source(3, "https://arxiv.org/abs/2612.00001v2", "Title: A\nNew results")
+    seen, _ = assessed([abstract, listing, revised])
+    assert set(seen) == {abstract.revision, revised.revision}
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (
+            "Introducing the Atlas 4.1 agent runtime",
+            "Introducing the Atlas 4.2 agent runtime",
+        ),
+        (
+            "Introducing the Atlas agent runtime today",
+            "Introducing the Atlas agent runtime outage",
+        ),
+        (
+            "Atlas agent runtime for long tasks",
+            "Atlas agent runtime for long tasks postmortem",
+        ),
+        (
+            "Atlas agent runtime for long tasks",
+            "Atlas agent runtime for long tasks pricing",
+        ),
+        (
+            "Atlas agent runtime for long tasks",
+            "Atlas agent runtime for long tasks update",
+        ),
+        ("Atlas agent runtime for long tasks", "Lower latency for remote sandboxes"),
+        ("Release notes", "Release notes"),
+    ],
+)
+def test_versions_incidents_prices_and_followups_stay_separate(first, second):
+    a = source(1, LAB, f"{first}\nOne body of text for this page.")
+    b = source(2, COPY, f"{second}\nAnother body with its own text.")
+    assert len(assessed([a, b])[0]) == 2
+
+
+def test_a_later_incident_in_the_opening_lines_blocks_the_match():
+    a = source(1, LAB, f"{TITLE}\nThe runtime now isolates every tool call.")
+    b = source(2, COPY, f"{TITLE}\nAn outage affected the runtime for two hours.")
+    assert len(assessed([a, b])[0]) == 2
+
+
+def test_similar_headlines_on_one_site_or_page_stay_separate():
+    page = "https://platform.example.org/changelog"
+    a = source(1, page, f"{TITLE}\nEntry one.", "changelog:one")
+    b = source(2, page, f"{TITLE}\nEntry two.", "changelog:two")
+    c = source(3, LAB, "Faster sandbox startup for the Alpha cluster\nFirst.")
+    d = source(4, LAB + "-2", "Faster sandbox startup for the Delta cluster\nSecond.")
+    assert len(assessed([a, b])[0]) == 2 and len(assessed([c, d])[0]) == 2
+
+
+def test_identical_article_matches_but_an_identical_stub_does_not():
+    article = " ".join(f"word{n}" for n in range(60))
+    one = "https://lab.example.org/a"
+    two = "https://lab.example.org/b"
+    assert len(assessed([source(1, one, article), source(2, two, article)])[0]) == 1
+    assert len(assessed([source(1, one, "stub"), source(2, two, "stub")])[0]) == 2

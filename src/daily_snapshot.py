@@ -90,6 +90,34 @@ def freeze_snapshot(
     return winner
 
 
+def observed_evidence(
+    result: dict | None, started_at: datetime, cutoff: datetime
+) -> tuple[str, dict[str, datetime]]:
+    """Return a source's status and the revisions one sweep read by the cutoff.
+
+    Degraded sources contribute what was read. Their status stays incomplete, so
+    they cannot justify a quiet day. Every reader of a manifest must use this
+    rule, or the snapshot and its review would hold different candidates.
+    """
+    if result is None:
+        return "pending", {}
+    times = {
+        revision: datetime.fromisoformat(value)
+        for revision, value in result.get("first_observed", {}).items()
+    }
+    observed_at = datetime.fromisoformat(result["observed_at"])
+    for value in (observed_at, *times.values()):
+        if value.utcoffset() is None or value < started_at:
+            raise ValueError("Invalid collection observation time")
+    status = "pending"
+    if observed_at <= cutoff:
+        status = result["status"]
+        if status in ("confirmed", "degraded"):
+            for revision in result["revision_ids"]:
+                times.setdefault(revision, observed_at)
+    return status, {key: value for key, value in times.items() if value <= cutoff}
+
+
 def freeze_from_collection_runs(
     namespace: str,
     cutoff: datetime,
@@ -124,21 +152,13 @@ def freeze_from_collection_runs(
         for source in manifest["run"]["sources"]:
             if source not in coverage:
                 continue
-            result = manifest["observations"].get(source)
-            status = "pending"
-            if result is not None:
-                observed_at = datetime.fromisoformat(result["observed_at"])
-                if observed_at.utcoffset() is None or observed_at < started_at:
-                    raise ValueError("Invalid collection observation time")
-                if observed_at <= cutoff:
-                    status = result["status"]
-                    # Degraded sources contribute what was read. Their coverage
-                    # stays incomplete, so they cannot justify a quiet day.
-                    if status in ("confirmed", "degraded"):
-                        for revision in result["revision_ids"]:
-                            observations[revision] = min(
-                                observations.get(revision, observed_at), observed_at
-                            )
+            status, seen = observed_evidence(
+                manifest["observations"].get(source), started_at, cutoff
+            )
+            for revision, observed_at in seen.items():
+                observations[revision] = min(
+                    observations.get(revision, observed_at), observed_at
+                )
 
             latest = latest_runs.get(source)
             if latest is None or started_at > latest[0]:

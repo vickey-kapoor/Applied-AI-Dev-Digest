@@ -10,6 +10,11 @@ if TYPE_CHECKING:
 
 _SIMILARITY = 0.9
 _MIN_WORDS = 4
+_MAX_WORDS = 25
+# Unrelated articles in a 32-day sample shared about 23% of the shorter one's
+# distinct words, and 61% at the 99.9th percentile. The two real copies shared all.
+_BODY_OVERLAP = 0.7
+_MIN_BODY_WORDS = 5
 # Identical short text can be a stub or placeholder rather than one article.
 _MIN_IDENTICAL_WORDS = 40
 _PAPER = re.compile(
@@ -42,14 +47,38 @@ def is_secondary(item: "PreparationEvidence") -> bool:
     return _host(item.source_url) in _SECONDARY_HOSTS
 
 
-def _headlines(text: str) -> list[str]:
-    lines = [line.strip() for line in text.split("\n") if line.strip()][:3]
-    lines = [re.sub(r"^title:\s*", "", line, flags=re.IGNORECASE) for line in lines]
-    return [
-        line
-        for line in lines
-        if len(line.split()) >= _MIN_WORDS and not _NOT_A_HEADLINE.match(line)
+def _headline(text: str) -> tuple[str, str]:
+    """Return the page's title and the text after it, or two empty strings.
+
+    Only the first real line can be the title. Later lines, and any line written
+    as a sentence, are body text that unrelated articles may share.
+    """
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    for position, line in enumerate(lines[:3]):
+        title = re.sub(r"^title:\s*", "", line, flags=re.IGNORECASE)
+        if len(title.split()) < _MIN_WORDS or _NOT_A_HEADLINE.match(title):
+            continue
+        if title.endswith((".", ":", ";")) or len(title.split()) > _MAX_WORDS:
+            break
+        return title, "\n".join(lines[position + 1 :])
+    return "", ""
+
+
+def _same_body(first: str, second: str) -> bool:
+    """Require shared detail, so that a stock title alone never matches."""
+    words = [
+        {word for word in re.findall(r"\w+", body.casefold()) if len(word) > 3}
+        for body in (first, second)
     ]
+    shorter = min(len(item) for item in words)
+    return (
+        shorter >= _MIN_BODY_WORDS
+        and len(words[0] & words[1]) >= _BODY_OVERLAP * shorter
+    )
+
+
+def _opening(text: str) -> str:
+    return " ".join([line for line in text.split("\n") if line.strip()][:3])
 
 
 def _words(line: str) -> str:
@@ -61,7 +90,7 @@ def _numbers(line: str) -> list[str]:
 
 
 def same_event(a: "PreparationEvidence", b: "PreparationEvidence") -> bool:
-    """Match one paper, one text, or one headline across two publishers."""
+    """Match one paper, one text, or one titled article across two publishers."""
     if a.canonical_id == b.canonical_id:
         return True
     if a.source_url == b.source_url:
@@ -76,16 +105,16 @@ def same_event(a: "PreparationEvidence", b: "PreparationEvidence") -> bool:
     if _host(a.source_url) == _host(b.source_url):
         # Consecutive releases on one site often differ by a single word.
         return False
-    first, second = _headlines(a.text), _headlines(b.text)
-    signals = [
-        {match.casefold() for match in _FOLLOW_UP.findall(" ".join(lines))}
-        for lines in (first, second)
-    ]
-    if signals[0] != signals[1]:
+    (first, first_body), (second, second_body) = _headline(a.text), _headline(b.text)
+    if not first or not second or _numbers(first) != _numbers(second):
         return False
-    return any(
-        _numbers(x) == _numbers(y)
-        and SequenceMatcher(None, _words(x), _words(y)).ratio() >= _SIMILARITY
-        for x in first
-        for y in second
+    openings = [_opening(item.text) for item in (a, b)]
+    signals = [
+        {match.casefold() for match in _FOLLOW_UP.findall(opening)}
+        for opening in openings
+    ]
+    return (
+        signals[0] == signals[1]
+        and SequenceMatcher(None, _words(first), _words(second)).ratio() >= _SIMILARITY
+        and _same_body(first_body, second_body)
     )

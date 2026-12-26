@@ -123,3 +123,31 @@ def test_identical_article_matches_but_an_identical_stub_does_not():
     two = "https://lab.example.org/b"
     assert len(assessed([source(1, one, article), source(2, two, article)])[0]) == 1
     assert len(assessed([source(1, one, "stub"), source(2, two, "stub")])[0]) == 2
+
+
+@pytest.mark.parametrize(
+    "shared",
+    [
+        "The source code is available on GitHub.",
+        "Today we are sharing an update from our research team",
+        "We are excited to share our latest work with the developer community.",
+    ],
+)
+def test_shared_opening_paragraph_does_not_merge_unrelated_stories(shared):
+    a = source(
+        1, LAB, f"Faster sandbox startup for remote agents\n{shared}\nWarm pools help."
+    )
+    b = source(
+        2, COPY, f"Measuring retrieval quality at scale\n{shared}\nNew judges agree."
+    )
+    assert len(assessed([a, b])[0]) == 2
+    # Delivering one must not suppress the other.
+    seen, result = assessed([a, b], delivered=[LAB])
+    assert seen == [b.revision]
+
+
+def test_page_without_a_title_does_not_match_on_its_first_paragraph():
+    shared = "Large models need careful evaluation before they reach production"
+    a = source(1, LAB, f"{shared}\nOur cache halves prompt latency for long sessions.")
+    b = source(2, COPY, f"{shared}\nReviewers disagreed about tracing failed tool use.")
+    assert len(assessed([a, b])[0]) == 2

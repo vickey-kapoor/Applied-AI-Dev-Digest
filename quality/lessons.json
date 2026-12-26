@@ -591,6 +591,17 @@
     "test": "test_unrelated_test_cannot_qualify_a_lesson"
   },
   {
+    "id": "138-safe-phase4-errors",
+    "pr": 138,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "d72136f2fd9108a7d2d73cba6d258b37dc0c3578",
+    "corrected": "596c46cda362a5698ac3588dd24ad2a4153849f7",
+    "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
+    "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
+    "test": "test_main_redacts_reviewed_history_scope_failure"
+  },
+  {
     "id": "146-papers-page",
     "pr": 146,
     "area": "selection",

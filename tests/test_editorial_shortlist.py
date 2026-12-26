@@ -17,6 +17,7 @@ STRONG = (
     "The agent harness replays tool calls in a sandbox and cuts latency by 40% "
     "against the baseline benchmark. Code is available at github.com/example/replay."
 )
+HOSTS = ("openai.com", "github.com", "mistral.ai", "somewhere.example")
 PLAIN = "A short note about the office move and what the team will do there next month."
 
 
@@ -68,8 +69,17 @@ def test_paper_flood_cannot_displace_other_sources():
     assert len(chosen.selected) == 15 and len(chosen.omitted) == 87
 
 
+def test_discovered_links_share_one_turn_whatever_their_host():
+    links = [item(n, host=f"blog{n}.example") for n in range(30)]
+    lab = item(200, PLAIN, "openai.com", hours=70)
+    paper = item(201, PLAIN, hours=70)
+    chosen = shortlist(pool(*links, lab, paper), 4)
+    assert {lab.revision, paper.revision} <= chosen.selected.keys()
+    assert {o["source"] for o in chosen.omitted.values()} == {"discovery"}
+
+
 def test_every_candidate_is_kept_or_explained_in_a_stable_order():
-    everything = pool(*(item(n, host=f"host{n % 4}.example") for n in range(40)))
+    everything = pool(*(item(n, host=HOSTS[n % 4]) for n in range(40)))
     chosen = shortlist(everything, 25)
     assert not chosen.selected.keys() & chosen.omitted.keys()
     assert chosen.selected.keys() | chosen.omitted.keys() == everything.keys()

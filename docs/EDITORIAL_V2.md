@@ -30,7 +30,7 @@ A 72-hour window over all 19 sources can hold more than 100 candidates. `ASSESSM
 
 `src/editorial_shortlist.py` decides who is assessed when the pool is larger. It is free and deterministic:
 
-1. Each source host takes a turn, so a long paper listing cannot displace changelogs or engineering blogs.
+1. Each approved publisher takes a turn, so a long paper listing cannot displace changelogs or engineering blogs. Pages found through a discussion site share a single turn, whatever their host.
 2. Within a turn, candidates with more engineering signals in their first 1,800 characters go first. The signals are the word patterns in `SIGNALS`, one per domain plus artifact, measurement and comparison.
 3. Recency and then the revision break ties. Entries under 12 words wait until all usable evidence has had a turn.
 

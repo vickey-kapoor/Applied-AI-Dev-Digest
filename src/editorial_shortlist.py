@@ -11,6 +11,12 @@ from datetime import timezone
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from src.constants import (
+    ANTHROPIC_RELEASE_NOTES_URL,
+    BLOG_FEEDS,
+    OPENAI_CHANGELOG_URL,
+)
+
 if TYPE_CHECKING:
     from src.prepare_snapshot import PreparationEvidence
 
@@ -44,8 +50,24 @@ class Shortlist:
     omitted: dict[str, dict]
 
 
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+_PUBLISHERS = {
+    *map(_host, BLOG_FEEDS.values()),
+    _host(OPENAI_CHANGELOG_URL),
+    _host(ANTHROPIC_RELEASE_NOTES_URL),
+    "anthropic.com",
+    "arxiv.org",
+    "github.com",
+}
+
+
 def _source(item: "PreparationEvidence") -> str:
-    return (urlsplit(item.source_url).hostname or "").removeprefix("www.")
+    """Name the approved publisher. Links found by discovery share one turn."""
+    host = _host(item.source_url)
+    return host if host in _PUBLISHERS else "discovery"
 
 
 def shortlist(evidence: Mapping[str, "PreparationEvidence"], limit: int) -> Shortlist:

@@ -210,13 +210,36 @@ def test_lost_terminal_event_is_recovered_from_the_claim(setup, status, outcome)
     brief = prepare()
     attempt(brief, "claimed")
     redis.values[digest_claim.claim_key(str(DAY))] = json.dumps(
-        {"status": status, "payload_hash": brief.payload_sha256, "at": NOW.isoformat()}
+        {
+            "owner": digest_claim.PREPARED_OWNER + "a" * 32,
+            "status": status,
+            "payload_hash": brief.payload_sha256,
+            "at": NOW.isoformat(),
+        }
     )
     if outcome is None:
         assert settle(module, archive) == "unresolved"
         return
     assert settle(module, archive) == "settled"
     assert read_delivery_intent(NS, DAY)[1].outcome.value == outcome
+
+
+def test_another_attempts_claim_is_not_proof(setup):
+    """Every attempt of a day has the same payload hash."""
+    module, redis, archive, _, _ = setup
+    brief = prepare()
+    attempt(brief, "claimed")
+    redis.values[digest_claim.claim_key(str(DAY))] = json.dumps(
+        {
+            "owner": digest_claim.PREPARED_OWNER + "b" * 32,
+            "status": "pre_delivery_failed",
+            "payload_hash": brief.payload_sha256,
+            "at": NOW.isoformat(),
+        }
+    )
+    assert settle(module, archive) == "unresolved"
+    assert settle(module, archive, later=timedelta(days=1)) == "settled"
+    assert read_delivery_intent(NS, DAY)[1].outcome.value == "ambiguous_delivery"
 
 
 def test_another_payloads_claim_is_not_proof(setup):

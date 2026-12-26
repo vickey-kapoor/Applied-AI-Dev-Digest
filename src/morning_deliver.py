@@ -1,15 +1,19 @@
 """Send the prepared brief at most once and archive the outcome."""
 
+from collections.abc import Callable
 from datetime import date
 from functools import partial
 
+from src.collection_store import read_revision
 from src.delivery_intent import DeliveryIntent, read_delivery_intent
 from src.delivery_preflight import DeliveryRefusal
+from src.digest_claim import SendingClaim
 from src.editorial_scope import VERIFIER_VERSION
 from src.fenced_delivery import deliver_with_intent
 from src.missed_day import read_missed
 from src.morning_archive import (
     day_is_closed,
+    read_selection_history,
 )
 from src.morning_runtime import (
     DELIVER_AT,
@@ -28,7 +32,10 @@ from src.prepared_delivery import (
     DeliveryResult,
     DeliveryStop,
     Outcome,
+    Transport,
 )
+from src.ready_record import is_complete
+from src.telegram_sender import PreDeliveryError
 
 
 def _history(
@@ -43,6 +50,7 @@ def _history(
     return (
         DeliveryHistory.TERMINAL
         if day_is_closed(day, runtime.archive, runtime.legacy_ledger)
+        or _repeats_a_delivery(runtime, day)
         else DeliveryHistory.CLEAR
     )
 
@@ -75,11 +83,61 @@ def _describe(
     return result.value
 
 
+def _proving(send: Transport) -> Transport:
+    """Report non-delivery when the transport stopped before any request.
+
+    The transport runs the guard immediately before each request. If the guard
+    never passed, for example because Redis did not answer, nothing was sent.
+    """
+
+    def transport(
+        payload: str, *, claim: SendingClaim, before_attempt: Callable[[], None]
+    ) -> bool:
+        passed = False
+
+        def guard() -> None:
+            nonlocal passed
+            before_attempt()
+            passed = True
+
+        try:
+            return send(payload, claim=claim, before_attempt=guard)
+        except PreDeliveryError:
+            raise
+        except Exception as error:
+            if passed:
+                raise
+            raise PreDeliveryError("No request was started") from error
+
+    return transport
+
+
+def _repeats_a_delivery(runtime: Runtime, day: date) -> bool:
+    """Check the prepared story again. The archive may have changed since 05:00."""
+    prepared = read_preparation(NAMESPACE, day)
+    if prepared is None or prepared["status"] != "ready":
+        return False
+    source = read_revision(NAMESPACE, prepared["evidence_revision"])
+    return source["canonical_id"] in read_selection_history(
+        NAMESPACE, day, runtime.archive, runtime.legacy_ledger
+    )
+
+
 def deliver(runtime: Runtime) -> dict:
     """Send today's exact prepared payload at most once, then archive the outcome."""
     day = today(runtime.now())
     if not settle_previous(runtime):
         return {"status": "archive_unsettled"}
+    try:
+        # Before the claim: a sender without credentials must not hold the day.
+        send = _proving(runtime.transport())
+    except Exception:
+        if close_missed(runtime, day) is not None:
+            return missed_report(runtime, day)
+        return {
+            "status": "credentials_unavailable",
+            "archive_settled": settle_today(runtime, day),
+        }
     result = deliver_with_intent(
         NAMESPACE,
         trusted_invocation=runtime.trusted,
@@ -88,8 +146,9 @@ def deliver(runtime: Runtime) -> dict:
         closes_at=DELIVERY_CLOSES,
         clock=runtime.now,
         read_history=partial(_history, runtime),
-        transport=lambda payload, **guard: runtime.transport()(payload, **guard),
+        transport=send,
         authorize=runtime.active,
+        verify_record=is_complete,
     )
     if (
         not isinstance(result, DeliveryResult)

@@ -1,6 +1,7 @@
 """In-memory services for the production path. No network, clock or model access."""
 
 import json
+import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -115,10 +116,12 @@ class World:
 
         def complete(**kwargs):
             required = kwargs["response_format"]["json_schema"]["schema"]["required"]
+            if "assessments" not in required:
+                return model_reply(_DRAFT)
+            prompt = kwargs["messages"][-1]["content"]
+            count = len(re.findall(r'"index": \d+', prompt))
             return model_reply(
-                {"assessments": [self.assessment]}
-                if "assessments" in required
-                else _DRAFT
+                {"assessments": [{**self.assessment, "index": i} for i in range(count)]}
             )
 
         self.model.chat.completions.create.side_effect = complete

@@ -5,6 +5,7 @@ the archive or raises, so a caller never mistakes missing history for a clear on
 """
 
 import json
+import subprocess
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -13,6 +14,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from src import archive_batch
+from src.archive_recovery import (
+    remember_delivery,
+    require_known_deliveries,
+    restore_confirmed,
+)
 from src.archive_replay import replay_delivery_audit
 from src.collection_store import read_revision
 from src.daily_snapshot import read_snapshot
@@ -25,12 +31,13 @@ from src.delivery_intent import (
     read_delivery_intent,
 )
 from src.digest_archive import (
+    LEDGER,
     bootstrap,
     delivered_identities,
     ledger,
     legacy_item_ids,
 )
-from src.digest_claim import claim_key
+from src.digest_claim import PREPARED_OWNER, claim_key, settle_open_claim
 from src.editorial_scope import BRIEF_NAMES
 from src.event_match import _headlines, same_event
 from src.git_digest_archive import DigestArchive
@@ -38,7 +45,12 @@ from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_get_raw
 from src.missed_day import read_missed
 from src.openai_call import unique_fields
-from src.pending_archive import enqueue_archive_event, pending_archive_events
+from src.other_sender import read_other_deliveries, remember_other_delivery
+from src.pending_archive import (
+    enqueue_archive_event,
+    pending_archive_events,
+    recorded_archive_events,
+)
 from src.preparation_state import read_preparation
 from src.prepare_snapshot import PreparationEvidence, decode_evidence
 
@@ -54,6 +66,9 @@ _CLAIM_EVENTS: dict[str, EventType] = {
     "delivered": "delivered",
     "ambiguous_delivery": "ambiguous_delivery",
     "pre_delivery_failed": "proven_non_delivery",
+}
+_CLAIM_STATUSES: dict[str, str] = {
+    event: status for status, event in _CLAIM_EVENTS.items()
 }
 _ELIGIBLE = {"selected", "lower-ranked", "grounding-rejected"}
 
@@ -73,14 +88,19 @@ def _infer_outcome(
 ) -> DeliveryAuditEvent | None:
     """Recover a terminal event that the sender could not queue.
 
-    The claim is the strongest remaining evidence. Without a matching terminal
-    claim, today's attempt may still be running and an older one stays uncertain.
+    The claim is the strongest remaining evidence, but only the claim of this
+    exact attempt. All attempts of a day share one payload. Without it, today's
+    attempt may still be running and an older one stays uncertain.
     """
     raw = kv_get_raw(claim_key(intent.day.isoformat()))
     claim = {} if raw is None else json.loads(raw, object_pairs_hook=unique_fields)
     outcome = _CLAIM_EVENTS.get(str(claim.get("status")))
     at = now
-    if outcome is not None and claim.get("payload_hash") == intent.payload_sha256:
+    if (
+        outcome is not None
+        and claim.get("owner") == PREPARED_OWNER + intent.attempt_id
+        and claim.get("payload_hash") == intent.payload_sha256
+    ):
         at = datetime.fromisoformat(claim["at"])
     elif intent.day < today:
         outcome = "ambiguous_delivery"
@@ -139,12 +159,17 @@ def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
 
 
 def _stage_missed(namespace: str, day: date, run_id: str, missed: dict) -> None:
-    prepared = read_preparation(namespace, day)
-    candidates = (
-        _candidates(namespace, day, prepared)
-        if prepared is not None and prepared["status"] == "ready"
-        else []
-    )
+    try:
+        prepared = read_preparation(namespace, day)
+        candidates = (
+            _candidates(namespace, day, prepared)
+            if prepared is not None and prepared["status"] == "ready"
+            else []
+        )
+    except (KeyError, TypeError, ValueError):
+        # The brief was never sent. A damaged or expired record of it must not
+        # stop the day from being closed, or it would block every later morning.
+        candidates = []
     archive_batch.enqueue_day(
         namespace,
         day,
@@ -204,14 +229,14 @@ def _stage_day(
         ):
             raise ValueError("Delivery evidence does not match the prepared brief")
         delivered = terminal.event_type == "delivered"
+        item_id = _ledger_id(str(source["canonical_id"]), str(source["source_url"]))
+        remember_delivery(namespace, day, item_id)
         entry.update(
             run_at=terminal._record()["occurred_at"],
             delivery_status=terminal.event_type,
             telegram_sent=delivered,
             canonical_event_id=terminal.canonical_event_id,
-            top_paper_id=_ledger_id(
-                str(source["canonical_id"]), str(source["source_url"])
-            ),
+            top_paper_id=item_id,
         )
         if delivered:
             editorial = prepared["editorial"]
@@ -256,6 +281,51 @@ def _archived_outcomes(intent: DeliveryIntent, content: str) -> list[str]:
     ]
 
 
+def _already_archived(intent: DeliveryIntent, archive: DigestArchive) -> bool:
+    """An earlier run may have stopped between publishing and confirming.
+
+    When the archive cannot answer, stage the day anyway. Its evidence expires
+    within days, a staged day never does, and publishing refuses any conflict.
+    """
+    try:
+        return bool(_archived_outcomes(intent, archive.read_history().content))
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _repair_claim(namespace: str, day: date, today: date) -> None:
+    """Close our own claim when its last write was lost.
+
+    The archived outcome of the same attempt settles it on any day. Without a
+    request, the claim stays open today, because its run may still be alive.
+    Later no run of that day is left, and the intent always precedes a request.
+    """
+    raw = kv_get_raw(claim_key(day.isoformat()))
+    claim = {} if raw is None else json.loads(raw, object_pairs_hook=unique_fields)
+    owner = str(claim.get("owner"))
+    if claim.get("status") != "sending" or not owner.startswith(PREPARED_OWNER):
+        return
+    fence = read_delivery_intent(namespace, day)
+    events = recorded_archive_events(namespace, day)
+    intent, proof = fence or (None, None)
+    if intent is not None and proof is not None:
+        if day < today or owner == PREPARED_OWNER + intent.attempt_id:
+            at = max(event.occurred_at for event in events) if events else None
+            settle_open_claim(
+                day,
+                _CLAIM_STATUSES[proof.outcome.value],
+                at=at or datetime.fromisoformat(claim["at"]),
+                owner=owner,
+            )
+    elif fence is None and not events and day < today:
+        settle_open_claim(
+            day,
+            _CLAIM_STATUSES["proven_non_delivery"],
+            at=datetime.fromisoformat(claim["at"]),
+            owner=owner,
+        )
+
+
 def _confirm_intent(
     namespace: str, intent: DeliveryIntent, archive: DigestArchive
 ) -> None:
@@ -279,6 +349,22 @@ def settle_day(
     run_id: str,
 ) -> Settlement:
     """Publish one day's recorded outcome. Safe to repeat after any failure."""
+    result = _settle_outcome(
+        namespace, day, archive, today=today, now=now, run_id=run_id
+    )
+    _repair_claim(namespace, day, today)
+    return result
+
+
+def _settle_outcome(
+    namespace: str,
+    day: date,
+    archive: DigestArchive,
+    *,
+    today: date,
+    now: datetime,
+    run_id: str,
+) -> Settlement:
     fence = read_delivery_intent(namespace, day)
     pending = pending_archive_events(namespace, day)
     staged = _staged(namespace, day)
@@ -298,12 +384,7 @@ def settle_day(
         return Settlement.SETTLED
 
     intent, proof = fence
-    if (
-        not staged
-        and proof is None
-        # An earlier run may have stopped between publishing and confirming.
-        and not _archived_outcomes(intent, archive.read_history().content)
-    ):
+    if not staged and proof is None and not _already_archived(intent, archive):
         if not _outcomes(intent, pending):
             inferred = _infer_outcome(intent, today, now)
             if inferred is None:
@@ -341,14 +422,17 @@ def settle_previous_days(
     The callback returns True after it records a day without any outcome as
     missed, which adds one more record to archive.
     """
+    restore_confirmed(namespace, archive, today)
     for back in range(SETTLE_DAYS, 0, -1):
         day = today - timedelta(days=back)
+        remember_other_delivery(namespace, day)
         settle = partial(
             settle_day, namespace, day, archive, today=today, now=now, run_id=run_id
         )
         settle()
         if close_missed(day):
             settle()
+    require_known_deliveries(namespace, archive, today)
 
 
 def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
@@ -363,6 +447,38 @@ def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
         )
         for row in rows
     )
+
+
+def _unrecorded_deliveries(
+    namespace: str, archive: DigestArchive, current: dict[str, bytes]
+) -> dict[str, bytes]:
+    """Present the other sender's deliveries that reached neither ledger."""
+    rows = ledger(current[LEDGER])
+    closed = {
+        _entry_local_date(row)
+        for row in [*archive.read_ledger(), *rows]
+        if row["telegram_sent"] or row.get("delivery_status") == "ambiguous_delivery"
+    }
+    lost = {
+        day: record
+        for day, record in read_other_deliveries(namespace).items()
+        if day not in closed
+    }
+    if any(
+        record["status"] != "delivered" or not record["top_paper_id"]
+        for record in lost.values()
+    ):
+        raise ValueError("Another sender may have sent a story that nothing names")
+    sent = [
+        {
+            "date": day,
+            "local_date": day,
+            "telegram_sent": True,
+            "top_paper_id": record["top_paper_id"],
+        }
+        for day, record in lost.items()
+    ]
+    return bootstrap(json.dumps({"digests": [*sent, *rows]}).encode())
 
 
 def _delivered_evidence(
@@ -409,10 +525,12 @@ def read_selection_history(
         else:
             layers.append({key: item})
     current = bootstrap(legacy.read_bytes())
+    others = _unrecorded_deliveries(namespace, archive, current)
     return frozenset(copies).union(
         *(
             archive.read_delivered_identities(layer)
             | delivered_identities(current, layer)
+            | delivered_identities(others, layer)
             for layer in layers
         )
     )

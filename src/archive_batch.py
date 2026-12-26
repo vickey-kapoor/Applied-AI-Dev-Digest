@@ -1,12 +1,12 @@
 """Durable, namespace-scoped replay of a daily archive bundle without sending."""
 
 import json
-from typing import cast
 from datetime import date, datetime
 from hashlib import sha256
+from typing import cast
 
-from src.delivery_audit import EventType, DeliveryAuditEvent, _unique_keys, _read_record
-from src.digest_archive import validate_day, _dump
+from src.delivery_audit import DeliveryAuditEvent, EventType, _read_record, _unique_keys
+from src.digest_archive import _dump, validate_day
 from src.git_digest_archive import DigestArchive
 from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
 from src.pending_archive import CONFIRMED_TTL_SECONDS, _commit_sha
@@ -69,6 +69,27 @@ def replay_day(namespace: str, day: date, archive: DigestArchive) -> str | None:
         raise ValueError("Mismatched day in archive batch")
     if record["commit"] is not None:
         return record["commit"]
+    commit = _publish(batch, archive)
+    record["commit"] = commit
+    if not kv_compare_and_set(key, raw, record, CONFIRMED_TTL_SECONDS):
+        raise RuntimeError("Receipt changed during archive publication")
+    return commit
+
+
+def republish_day(namespace: str, day: date, archive: DigestArchive) -> None:
+    """Write a confirmed day again after the branch lost it. Keep its receipt."""
+    key = _key(namespace, day)
+    raw = kv_get_raw(key)
+    if raw is None:
+        return
+    record = _load(raw, key)
+    if record["batch"]["entry"]["date"] != day.isoformat():
+        raise ValueError("Mismatched day in archive batch")
+    if record["commit"] is not None:
+        _publish(record["batch"], archive)
+
+
+def _publish(batch: dict, archive: DigestArchive) -> str:
     events = []
     for item in batch["events"]:
         row = _read_record(json.dumps(item))
@@ -85,7 +106,4 @@ def replay_day(namespace: str, day: date, archive: DigestArchive) -> str | None:
     commit = archive.record_day(**{**batch, "events": tuple(events)})
     if not _commit_sha(commit):
         raise ValueError("Missing archive commit")
-    record["commit"] = commit
-    if not kv_compare_and_set(key, raw, record, CONFIRMED_TTL_SECONDS):
-        raise RuntimeError("Receipt changed during archive publication")
     return commit

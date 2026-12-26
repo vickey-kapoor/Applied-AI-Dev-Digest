@@ -174,7 +174,7 @@ def test_unavailable_archive_stops_spending_and_sending(world, tmp_path):
     world.post.reset_mock()
     world.topic += "-next"
     world.at(4, 30, days=1).ready()
-    assert world.run("deliver", archive=missing)["status"] == "history_unavailable"
+    assert world.run("deliver", archive=missing)["status"] == "archive_unsettled"
     world.post.assert_not_called()
     assert world.redis.claim(world.day) is None
     # The backup can still send after the archive returns.

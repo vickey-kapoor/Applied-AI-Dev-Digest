@@ -7,12 +7,24 @@ from datetime import date, datetime
 from src.collection_store import _hash, _utc
 from src.delivery_intent import TerminalOutcome, read_delivery_intent
 from src.digest_claim import STATUS_PRE_DELIVERY_FAILED, claim_key
-from src.kv_client import kv_get_raw, kv_set_if_absent
+from src.kv_client import kv_eval, kv_get_raw
 from src.openai_call import unique_fields
 from src.pending_archive import recorded_archive_events
 from src.preparation_state import read_preparation
 
 _TTL = 14 * 24 * 60 * 60
+# One step: runners with different clocks may close the day and claim it at once.
+# The sender checks for a missed record after it has the claim.
+_CLOSE = """
+local claim = redis.call('GET', KEYS[1])
+if (claim or '') ~= ARGV[1] then
+  return 0
+end
+if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'EX', tonumber(ARGV[3])) then
+  return 0
+end
+return 1
+"""
 
 
 def _key(namespace: str, day: date) -> str:
@@ -36,9 +48,8 @@ def read_missed(namespace: str, day: date) -> dict | None:
     return record
 
 
-def _possibly_sent(namespace: str, day: date) -> bool:
+def _possibly_sent(namespace: str, day: date, raw: str | None) -> bool:
     """Either sender's claim or an attempt without proof rules out a missed day."""
-    raw = kv_get_raw(claim_key(day.isoformat()))
     if (
         raw is not None
         and json.loads(raw, object_pairs_hook=unique_fields).get("status")
@@ -89,7 +100,8 @@ def close_if_missed(
         and now < datetime.fromisoformat(prepared["expires_at"])
     ):
         return None
-    if _possibly_sent(namespace, day) or closed_elsewhere():
+    claim = kv_get_raw(claim_key(day.isoformat()))
+    if _possibly_sent(namespace, day, claim) or closed_elsewhere():
         return None
     if prepared is None or status == "processing":
         reason = f"preparation_{status}"
@@ -100,9 +112,12 @@ def close_if_missed(
     else:
         reason = "rejected"
     record = {"day": day.isoformat(), "reason": reason, "recorded_at": _utc(now)}
-    if kv_set_if_absent(_key(namespace, day), record, _TTL):
-        return record
-    winner = read_missed(namespace, day)
-    if winner is None:
-        raise RuntimeError("Missed delivery record was not confirmed")
-    return winner
+    reply = kv_eval(
+        _CLOSE,
+        [claim_key(day.isoformat()), _key(namespace, day)],
+        [claim or "", json.dumps(record), str(_TTL)],
+    )
+    if type(reply) is not int or reply not in (0, 1):
+        raise ValueError("Invalid missed delivery acknowledgement")
+    # Without our write, another run closed the day or has just claimed it.
+    return record if reply == 1 else read_missed(namespace, day)

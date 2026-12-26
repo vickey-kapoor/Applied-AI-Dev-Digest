@@ -76,6 +76,7 @@ def deliver_with_intent(
     read_history: Callable[[date, DeliveryIntent | None], DeliveryHistory],
     transport: Transport,
     authorize: Callable[[], bool] | None = None,
+    verify_record: Callable[[dict, dict], bool] | None = None,
 ) -> DeliveryResult | DeliveryStop | DeliveryRefusal:
     """Run a prepared delivery with a durable intent and a guarded transport.
 
@@ -85,6 +86,7 @@ def deliver_with_intent(
     here queue metadata only. Git reconciliation runs separately.
     """
     intent = None
+    reserved_day: date | None = None
 
     def history(day: date) -> DeliveryHistory:
         existing = read_delivery_intent(namespace, day)
@@ -104,7 +106,8 @@ def deliver_with_intent(
         )
 
     def reserve(prepared: PreparedDelivery, attempt_id: str) -> bool:
-        nonlocal intent
+        nonlocal intent, reserved_day
+        reserved_day = prepared.day
         record = read_revision(namespace, prepared.evidence_revision)
         canonical_id = record.get("canonical_id")
         if (
@@ -121,8 +124,10 @@ def deliver_with_intent(
         # The claim is held now, so no other attempt can change this evidence.
         previous = read_delivery_intent(namespace, prepared.day)
         if previous is None:
+            # Queued events without a fence mean the fence itself was lost.
             created = (
-                begin_delivery_intent(namespace, proposed, now=now)
+                not recorded_archive_events(namespace, prepared.day)
+                and begin_delivery_intent(namespace, proposed, now=now)
                 is IntentResult.CREATED
             )
         else:
@@ -145,6 +150,20 @@ def deliver_with_intent(
         )
         intent = proposed
         return True
+
+    def no_other_attempt(attempt_id: str) -> bool:
+        """Tell a failed reservation of our own from another attempt's fence."""
+        if reserved_day is None:
+            return False
+        existing = read_delivery_intent(namespace, reserved_day)
+        if existing is None:
+            return all(
+                event.attempt_id == attempt_id
+                for event in recorded_archive_events(namespace, reserved_day)
+            )
+        return existing[0].attempt_id == attempt_id or _provably_unsent(
+            namespace, *existing
+        )
 
     def archive(outcome: AttemptOutcome) -> bool:
         if intent is None or (
@@ -186,4 +205,6 @@ def deliver_with_intent(
         queue_archive=archive,
         reserve_attempt=reserve,
         authorize=authorize,
+        verify_record=verify_record,
+        no_other_attempt=no_other_attempt,
     )

@@ -7,8 +7,6 @@ from hashlib import sha256
 from tempfile import TemporaryDirectory
 
 from src.digest_archive import (
-    delivered_events,
-    delivered_identities,
     LEDGER,
     QUIET,
     REQUIRED,
@@ -17,10 +15,12 @@ from src.digest_archive import (
     _lines,
     append_day,
     bootstrap,
+    delivered_events,
+    delivered_identities,
     ledger,
     sent_ids,
 )
-from src.git_audit_archive import GitAuditArchive, _BRANCH, _git
+from src.git_audit_archive import _BRANCH, GitAuditArchive, _git
 from src.ledger_merge import merge_rows
 
 LEGACY = "data/digests.json"
@@ -216,6 +216,12 @@ class DigestArchive(GitAuditArchive):
                 raise ValueError("Unexpected candidate archive path")
             files[path] = _read(repo, revision.commit, path)
         return revision.commit, files
+
+    def read_files(self) -> dict[str, bytes]:
+        """Return every archive file from one commit of the current branch head."""
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            return self._snapshot(repo)[1]
 
     def read_sent_ids(self) -> frozenset[str]:
         with TemporaryDirectory() as repo:

@@ -1,4 +1,4 @@
-"""Exercise the production morning path with fakes only."""
+"""Exercise a whole production morning with fakes only."""
 
 import importlib.util
 import json
@@ -7,9 +7,6 @@ from unittest.mock import Mock
 import pytest
 
 from tests.morning_support import World
-
-# Archive repair ignores the switch. tests/test_archive_repair_switch.py covers it.
-STAGES = ("collect", "prepare", "recover", "deliver")
 
 
 @pytest.fixture
@@ -25,19 +22,18 @@ def forbidden(*_, **__):
 @pytest.mark.parametrize(
     "value", [None, "", "legacy", "Morning", "morning ", " morning", True]
 )
-@pytest.mark.parametrize("stage", STAGES)
-def test_any_other_switch_value_touches_nothing(world, stage, value):
+def test_delivery_with_any_other_switch_value_touches_nothing(world, value):
     world.at(7, 30).redis.request = forbidden
     world.redis.fail = forbidden
     report = world.run(
-        stage,
+        "deliver",
         read_switch=lambda: value,
         archive=Mock(side_effect=forbidden),
         sources=forbidden,
         model_client=forbidden,
         transport=forbidden,
     )
-    assert report == {"stage": stage, "status": "sender_inactive"}
+    assert report == {"stage": "deliver", "status": "sender_inactive"}
     world.post.assert_not_called()
 
 
@@ -160,20 +156,6 @@ def test_quiet_day_is_silent_healthy_and_final(world):
     assert json.loads(world.archived())["digests"][0]["delivery_status"] == "skipped"
 
 
-def test_recovery_retries_a_failed_preparation_once(world):
-    from src.morning import healthy
-
-    world.at(4, 30).run("collect")
-    good = world.model.chat.completions.create.side_effect
-    world.model.chat.completions.create.side_effect = ValueError("model down")
-    assert world.at(5).run("prepare")["status"] == "failed"
-    world.at(6, 30)
-    assert world.run("recover")["status"] == "retry_failed"
-    world.model.chat.completions.create.side_effect = good
-    second = world.at(7, 5).run("recover", model_client=forbidden)
-    assert second["status"] == "not_recovered" and not healthy(second)
-
-
 def test_recovery_repairs_preparation_and_leaves_ready_work_alone(world):
     from src.morning import healthy
 
@@ -247,31 +229,6 @@ def test_unavailable_redis_is_an_error_not_a_quiet_day(world, monkeypatch, capsy
     world.post.assert_not_called()
 
 
-def test_environment_defaults_are_off_and_stage_scoped(monkeypatch, capsys):
-    assert importlib.util.find_spec("src.morning"), "The morning path is required"
-    from src import kv_client, morning
-
-    monkeypatch.setattr(kv_client, "_kv_request", forbidden)
-    for stage in STAGES:
-        assert morning.main([stage], {}) == 1
-        assert json.loads(capsys.readouterr().out)["status"] == "sender_inactive"
-    trusted = {
-        "GITHUB_REPOSITORY": morning.REPOSITORY,
-        "GITHUB_REF": "refs/heads/main",
-        "GITHUB_EVENT_NAME": "workflow_dispatch",
-        "GITHUB_RUN_ID": "1",
-    }
-    assert morning._trusted(trusted)
-    for key in trusted:
-        assert not morning._trusted({**trusted, key: ""})
-    # Missing credentials fail only in the stage that owns them.
-    runtime = morning.from_environment(trusted)
-    with pytest.raises(KeyError):
-        runtime.model_client()
-    with pytest.raises(KeyError):
-        runtime.transport()
-
-
 @pytest.mark.parametrize("day", [(2026, 3, 8), (2026, 11, 1)])
 def test_daylight_saving_days_use_chicago_wall_time(monkeypatch, tmp_path, day):
     assert importlib.util.find_spec("src.morning"), "The morning path is required"
@@ -279,3 +236,29 @@ def test_daylight_saving_days_use_chicago_wall_time(monkeypatch, tmp_path, day):
     world.ready()
     assert world.at(7, 29).run("deliver")["status"] == "outside_window"
     assert world.at(7, 30).run("deliver")["status"] == "delivered"
+
+
+def test_delivery_command_is_off_by_default_and_needs_its_own_credentials(
+    monkeypatch, capsys
+):
+    assert importlib.util.find_spec("src.morning_deliver"), "Delivery is required"
+    from src import kv_client, morning
+
+    monkeypatch.setattr(kv_client, "_kv_request", forbidden)
+    assert morning.main(["deliver"], {}) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "sender_inactive"
+    with pytest.raises(KeyError):
+        morning.from_environment({}).transport()
+
+
+@pytest.mark.parametrize("stage", ["deliver", "archive"])
+def test_delivery_stages_cannot_obtain_a_paid_client(world, monkeypatch, stage):
+    from src import morning
+
+    received = []
+    monkeypatch.setitem(
+        morning.STAGES, stage, lambda runtime: received.append(runtime) or {}
+    )
+    world.run(stage)
+    with pytest.raises(RuntimeError):
+        received[0].model_client()

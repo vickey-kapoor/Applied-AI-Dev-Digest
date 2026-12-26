@@ -24,12 +24,19 @@ def forbidden(*_, **__):
 
 def forbid_sending(world, monkeypatch):
     """Fail on every layer that could lead to a request or a new claim."""
-    from src import digest_claim, fenced_delivery, kv_client, morning, prepared_delivery
+    from src import (
+        digest_claim,
+        fenced_delivery,
+        kv_client,
+        morning,
+        morning_deliver,
+        prepared_delivery,
+    )
 
     world.post.reset_mock()
     world.post.side_effect = forbidden
     monkeypatch.setattr(morning, "send_telegram_message", forbidden)
-    monkeypatch.setattr(morning, "deliver_with_intent", forbidden)
+    monkeypatch.setattr(morning_deliver, "deliver_with_intent", forbidden)
     monkeypatch.setattr(fenced_delivery, "deliver_prepared", forbidden)
     monkeypatch.setattr(prepared_delivery, "acquire_sending_claim", forbidden)
     monkeypatch.setattr(digest_claim, "acquire_sending_claim", forbidden)

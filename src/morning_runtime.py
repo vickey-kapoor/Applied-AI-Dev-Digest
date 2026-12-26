@@ -1,0 +1,150 @@
+"""What every stage of the morning path shares: its clock, days and archive."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, time, timezone
+from functools import partial
+from pathlib import Path
+
+from openai import OpenAI
+
+from src.collect_digest import collection_run_id
+from src.collection_runner import SourceAdapter, read_run
+from src.collection_schedule import expected_collection_slots
+from src.daily_snapshot import _CHICAGO, _LOOKBACK
+from src.git_digest_archive import DigestArchive
+from src.missed_day import close_if_missed, read_missed
+from src.morning_archive import (
+    Settlement,
+    day_is_closed,
+    settle_day,
+    settle_previous_days,
+)
+from src.preparation_state import read_preparation
+from src.prepared_delivery import (
+    Transport,
+)
+
+NAMESPACE = "digest-production-v1"
+ACTIVE = "morning"
+
+COLLECTION_TIMES = (*(time(hour) for hour in range(0, 24, 4)), time(4, 30))
+PREPARE_AT = time(5)
+RECOVER_AT = time(6, 30)
+DELIVER_AT = time(7, 30)
+DELIVERY_CLOSES = time(8)
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """Everything that touches the outside world. Factories run only on use."""
+
+    clock: Callable[[], datetime]
+    read_switch: Callable[[], str | None]
+    trusted: bool
+    run_id: str
+    archive: DigestArchive
+    legacy_ledger: Path
+    sources: Callable[[], Mapping[str, SourceAdapter]]
+    model_client: Callable[[], OpenAI]
+    transport: Callable[[], Transport]
+
+    def active(self) -> bool:
+        """Any missing, unreadable or different value means this path is off."""
+        try:
+            return self.read_switch() == ACTIVE
+        except Exception:
+            return False
+
+    def now(self) -> datetime:
+        now = self.clock()
+        if now.utcoffset() is None:
+            raise ValueError("The morning clock must include a timezone")
+        return now.astimezone(timezone.utc)
+
+
+def instant(day: date, at: time) -> datetime:
+    return datetime.combine(day, at, _CHICAGO).astimezone(timezone.utc)
+
+
+def today(now: datetime) -> date:
+    return now.astimezone(_CHICAGO).date()
+
+
+def slots(cutoff: datetime) -> tuple[datetime, ...]:
+    return expected_collection_slots(cutoff - _LOOKBACK, cutoff, COLLECTION_TIMES)
+
+
+def close_missed(
+    runtime: Runtime, day: date, closed_elsewhere: Callable[[], bool] = lambda: False
+) -> dict | None:
+    return close_if_missed(
+        NAMESPACE,
+        day,
+        runtime.now(),
+        preparation_closed=instant(day, DELIVER_AT),
+        delivery_closed=instant(day, DELIVERY_CLOSES),
+        closed_elsewhere=closed_elsewhere,
+    )
+
+
+def _operated(day: date) -> bool:
+    """Ignore days before this path collected evidence for that morning."""
+    start, end = instant(day, time(0)), instant(day, PREPARE_AT)
+    return read_preparation(NAMESPACE, day) is not None or any(
+        read_run(NAMESPACE, collection_run_id(slot)) is not None
+        for slot in expected_collection_slots(start, end, COLLECTION_TIMES)
+    )
+
+
+def _close_previous(runtime: Runtime, day: date) -> bool:
+    """Record a day that no delivery run ever closed. True means newly closed."""
+    if read_missed(NAMESPACE, day) is not None or not _operated(day):
+        return False
+    in_ledger = partial(day_is_closed, day, runtime.archive, runtime.legacy_ledger)
+    return close_missed(runtime, day, in_ledger) is not None
+
+
+def settle_previous(runtime: Runtime) -> bool:
+    now = runtime.now()
+    try:
+        settle_previous_days(
+            NAMESPACE,
+            runtime.archive,
+            today=today(now),
+            now=now,
+            run_id=runtime.run_id,
+            close_missed=partial(_close_previous, runtime),
+        )
+    except Exception:
+        return False
+    return True
+
+
+def settle_today(runtime: Runtime, day: date) -> bool:
+    now = runtime.now()
+    try:
+        return (
+            settle_day(
+                NAMESPACE,
+                day,
+                runtime.archive,
+                today=today(now),
+                now=now,
+                run_id=runtime.run_id,
+            )
+            is not Settlement.UNRESOLVED
+        )
+    except Exception:
+        return False
+
+
+def missed_report(runtime: Runtime, day: date) -> dict:
+    missed = read_missed(NAMESPACE, day)
+    if missed is None:
+        raise RuntimeError("Missed delivery record disappeared")
+    return {
+        "status": "missed",
+        "reason": missed["reason"],
+        "archive_settled": settle_today(runtime, day),
+    }

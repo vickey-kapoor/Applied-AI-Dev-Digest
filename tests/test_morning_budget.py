@@ -49,7 +49,7 @@ def test_missing_cap_is_reported_and_never_becomes_a_quiet_day(
     assert read_preparation(NAMESPACE, world.day)["status"] == "failed"
     world.model.chat.completions.create.assert_not_called()
 
-    report = world.at(7, 30).run("deliver")
+    report = world.at(7, 30).run("recover")
     assert report["status"] == "missed"
     assert report["reason"] == "preparation_failed:budget_refused"
     row = json.loads(world.archived())["digests"][0]
@@ -69,22 +69,21 @@ def test_real_client_is_metered_when_both_caps_are_set(world):
     assert float(read_preparation(NAMESPACE, world.day)["usage"]["committed_usd"]) > 0
 
 
-@pytest.mark.parametrize("stage", ["collect", "deliver", "archive"])
-def test_other_stages_cannot_obtain_a_paid_client(world, monkeypatch, stage):
+def test_collection_cannot_obtain_a_paid_client(world, monkeypatch):
     from src import morning
 
     received = []
     monkeypatch.setitem(
-        morning.STAGES, stage, lambda runtime: received.append(runtime) or {}
+        morning.STAGES, "collect", lambda runtime: received.append(runtime) or {}
     )
-    world.run(stage)
+    world.run("collect")
     with pytest.raises(RuntimeError):
         received[0].model_client()
 
 
 def test_production_roster_and_budget_requirement(monkeypatch):
     assert importlib.util.find_spec("src.morning"), "The morning path is required"
-    from src import morning
+    from src import morning, morning_prepare
     from src.fetchers.expanded_registry import morning_adapters
 
     runtime = morning.from_environment({})
@@ -95,8 +94,10 @@ def test_production_roster_and_budget_requirement(monkeypatch):
         received.update(kwargs)
         return SimpleNamespace(status="failed", reason="budget_refused")
 
-    monkeypatch.setattr(morning, "run_editorial_preparation", capture)
+    monkeypatch.setattr(morning_prepare, "run_editorial_preparation", capture)
     runtime = replace(runtime, model_client=lambda: None)
     now = datetime(2026, 12, 15, 11, tzinfo=timezone.utc)
-    morning._run_preparation(runtime, now, {"source": None}, timedelta(minutes=1))
+    morning_prepare._run_preparation(
+        runtime, now, {"source": None}, timedelta(minutes=1)
+    )
     assert received["require_budget"] is True

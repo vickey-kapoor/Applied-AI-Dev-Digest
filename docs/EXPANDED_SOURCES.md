@@ -11,3 +11,22 @@ An article that cannot be read marks its source `degraded`. The readable article
 The existing 72-hour lookback and run IDs remain in force. Start a new rehearsal with a consistent registry. An existing slot rejects a different source set. GitHub's public release API is scanned page by page; filtering uses each release's `published_at` only after the listing has been exhausted. The collector does not assume pages are ordered by publication date. The shadow workflow must provide its built-in read-only token only as `SHADOW_GITHUB_RELEASES_TOKEN`. Requests go only to `api.github.com` for configured repositories, and redirects are rejected.
 
 The release scan is bounded to 100 pages of 100 entries, 12 MB per page and 256 MB total response data. Any API error, malformed continuation, missing credential or exceeded bound marks that source incomplete for retry; it never confirms partial coverage. The largest configured public listing observed during implementation was 89 pages, which fits the current cap. Public histories can grow, so the page cap is an operational limit rather than a guarantee that every future history fits. Changelog dates retain the existing parsers' UTC midnight convention. Verify live markup and release-page capacity before considering activation.
+
+## Morning roster
+
+`src.fetchers.expanded_registry.morning_adapters()` returns the 19 expanded sources plus Hacker News, Anthropic and Anthropic Engineering. `expanded_adapters()` keeps its fixed roster. A run rejects a changed source set, so change rosters only between days.
+
+**Anthropic and Anthropic Engineering** use the same listing reader as the live digest. Each address comes from the post's own data. A listing that was not read completely fails its source. Bare dates count as UTC midnight.
+
+**Hacker News** only discovers links. One request to the public [Hacker News Search API](https://hn.algolia.com/api) covers the 72-hour window, with no key and a stated limit of 10,000 requests an hour per address. Stories need at least `HN_MIN_SCORE` points and a topic keyword in the title. Titles, points and comments are never stored. The linked page, reached through the guarded reader, supplies the address, publication date and text. arXiv and Hugging Face paper links become the arXiv abstract address, so they match the paper source.
+
+Each story that supplies nothing is logged with its reason and does not degrade the source:
+
+- a post without a link, or a link to a discussion site such as X or Reddit
+- a refused, unreadable or non-HTML page
+- a page without one clear publication date, or published before the window
+- a page marked as a news report by its own metadata
+
+The source fails, and so cannot support a quiet day, when the search request fails, is truncated, returns nothing or shows no story from the last day of the window, or when two or more links were tried and no server answered.
+
+Limits: undated pages, including most GitHub repositories and model cards, are skipped because the sharing time is not a publication date. Press reports without news metadata are not recognized. A story reaching the score floor after its page leaves the window is missed.

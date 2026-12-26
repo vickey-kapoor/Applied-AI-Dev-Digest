@@ -210,15 +210,20 @@ def _merged(posts: list[dict]) -> list[dict]:
 def _fetch_listing(
     url: str, source: str, prefix: str, max_items: int
 ) -> tuple[list[dict], bool]:
-    """Fetch and parse one listing page.
+    """Fetch and parse one listing page."""
+    return parse_listing(_get(url), source, prefix, max_items)
+
+
+def parse_listing(
+    document: str, source: str, prefix: str, max_items: int
+) -> tuple[list[dict], bool]:
+    """Read the posts on one listing page.
 
     Returns its newest items and whether the listing was read completely. It
     was not when it held no posts, or when the page shows a date newer than
     every returned item that belongs to nothing we could read. Age alone is
     never a reason: Anthropic may simply not have posted.
     """
-    document = _get(url)
-
     dated = [obj for text in _decoded_payloads(document) for obj in _dated_in(text)]
     posts = [obj for obj in dated if obj.get("slug")]
     if not posts:

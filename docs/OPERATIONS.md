@@ -9,10 +9,9 @@ Everything needed to run, schedule and deploy the digest. The [README](../README
    `https://api.telegram.org/bot<TOKEN>/getUpdates`.
 2. **OpenAI** — create an API key at
    [platform.openai.com](https://platform.openai.com/).
-3. **Vercel KV** — Storage → Create Database → Upstash KV in any Vercel
-   project. Copy `KV_REST_API_URL` and `KV_REST_API_TOKEN` into GitHub
-   Secrets. This is the only thing KV is used for: the claim that stops two
-   overlapping runs sending the same digest twice.
+3. **Delivery claims** — configure the production Upstash Redis REST endpoint
+   and write token in GitHub Secrets. Keep the [shadow store](SHADOW_RUNBOOK.md)
+   separate from production.
 
 **GitHub Secrets** (Settings → Secrets → Actions):
 
@@ -21,8 +20,8 @@ Everything needed to run, schedule and deploy the digest. The [README](../README
 | `TELEGRAM_BOT_TOKEN` | required |
 | `TELEGRAM_CHAT_ID` | required |
 | `OPENAI_API_KEY` | required — ranking and summaries |
-| `KV_REST_API_URL` | required in Actions — the exactly-once send claim |
-| `KV_REST_API_TOKEN` | required in Actions — the exactly-once send claim |
+| `KV_REST_API_URL` | required in Actions — the daily delivery claim |
+| `KV_REST_API_TOKEN` | required in Actions — the daily delivery claim |
 
 `GITHUB_TOKEN` is provided automatically by Actions. Locally, setting one in
 `.env` only raises the rate limit for release fetching.
@@ -36,30 +35,30 @@ overridable per step:
 |---|---|
 | `OPENAI_MODEL_RANKING` | ranking model (the editorial call) |
 | `OPENAI_MODEL_SUMMARY` | summary model |
-| `OPENAI_MODEL` | overrides both — the one-line rollback |
+| `OPENAI_MODEL` | fallback for either step without a per-step override |
 | `OPENAI_REASONING_EFFORT` | only for a reasoning model |
 
-The defaults replace `gpt-4o-mini`, which OpenAI has scheduled for shutdown on
-14-Jan-2027. The reasoning for the current choices is in the comments at the
-top of `src/constants.py`.
+For a shared model, clear both per-step variables and set `OPENAI_MODEL`.
+With all three unset, each step uses its own [default](../src/constants.py).
 
 ## Sources
 
 | Kind | What |
 |---|---|
-| Blog feeds (RSS) | OpenAI, Google DeepMind, Google AI, Google Research, Meta AI, Mistral, Qwen, Hugging Face, NVIDIA, Together AI |
-| Scraped pages | Anthropic news + engineering, OpenAI platform changelog (neither has a usable feed) |
+| Blog feeds (RSS) | OpenAI, Google DeepMind, Google AI, Google Research, Meta AI, Mistral, Hugging Face, NVIDIA, Together AI |
+| Official pages | Anthropic news, engineering and release notes, plus the OpenAI platform changelog |
 | GitHub releases | openai-python, anthropic-sdk-python, python-genai, transformers, vllm, llama.cpp, mcp/servers |
-| Hacker News | Top stories, frontier-lab keywords, score > 100, last 24h, 1 slot |
-| Hugging Face | Daily Papers, 20+ upvotes, last 24h |
+| Hacker News | Up to five stories with at least 100 points from the last 24 hours |
+| Hugging Face | Up to five Daily Papers with at least 20 upvotes. The fetcher tries yesterday's list if today's is empty. |
 
-Lab feeds are not keyword-filtered (publication venue is the signal); the open
-sources — HN and HF papers — are, and the corporate-news blocklist applies to
-them too. The nine topics are defined in `src/topic_config.py`, which is the
-only copy — a TypeScript mirror in the dashboard had to be edited in step and
-went with it. All of them are on by default, because a topic that is off also
-drops its keywords from the filter. Bare model-family names ("Claude", "GPT-") are `weak_keywords`, which
-filter but barely tag.
+The table describes what each fetcher can return. The [combined pool](../src/fetcher.py)
+uses a 72-hour age limit by default and removes duplicate coverage. Hacker News
+and Daily Papers must match active [topic keywords](../src/topic_config.py).
+Curated lab posts skip that keyword check.
+
+The default cap for each aggregator is one candidate. The pipeline can relax
+the cap when it would leave too few candidates for ranking. Telegram still
+receives at most one story per digest.
 
 ## Untrusted input
 
@@ -90,54 +89,59 @@ summary.
 
 | Condition | Result |
 |---|---|
-| Already sent today | skip |
-| Local time has passed 12:00 | send |
-| Target within 3 hours | hold, then send |
+| Already recorded today, including a quiet day | skip |
+| At or after 12:00 local time | check the claim and run if eligible |
+| Hourly poll with the target within 3 hours | wait until the target, then check eligibility |
 | Otherwise | skip |
 
-Scheduled runs on GitHub Actions are best-effort, so an external scheduler
-POSTing `workflow_dispatch` at 12:01 local pins delivery to noon; the hourly
-hold is the fallback when it doesn't fire. The guard also runs on dispatch, so a
-double fire cannot send twice. The target is evaluated in `America/Chicago`, so
-noon stays noon across daylight saving. `data/schedule_state.json` records the
-last sent date and is committed with the output.
+The target uses `America/Chicago` and follows daylight saving time. An
+external scheduler can dispatch the workflow around noon. The hourly poll
+provides a fallback. Queue delays and processing time can move delivery
+past the target.
 
-Because a run reads the state file from the commit it started at, the guard
-alone cannot settle a tie between a holding tick and a dispatch created
-mid-send. The send is therefore gated a second time on a claim in KV that
-exactly one run can win — see `src/digest_claim.py`.
+The defaults are `DIGEST_TIMEZONE=America/Chicago`, `DAILY_TARGET_HOUR=12`
+and `DAILY_MAX_WAIT_SECONDS=10800`. A manual **Run workflow** dispatch
+uses the same guard but never waits, so a dispatch before the target skips.
+**force** skips the timing and date guard. The KV claim check still applies.
 
-Overrides: `DIGEST_TIMEZONE` (`America/Chicago`), `DAILY_TARGET_HOUR` (`12`),
-`DAILY_MAX_WAIT_SECONDS` (`10800`).
+### Investigate a failed daily run
 
-To run by hand, use **Run workflow** on *Daily Applied AI Dev Digest* in the
-Actions tab; the guard still applies unless you tick **force**.
+Check the failed step in [daily-news.yml](../.github/workflows/daily-news.yml)
+before retrying. The workflow checks KV before doing expensive work.
+[main.py](../main.py) acquires the atomic sending claim just before delivery.
+
+| Evidence | Next step |
+|---|---|
+| Successful run with a recorded abstention | No Telegram message is expected. Leave the day marked complete. |
+| Confirmed failure before delivery, with no claim taken or the owned claim released | Correct the cause and allow the next eligible tick to retry. |
+| Delivery is ambiguous or the claim is still locked | Preserve the claim. Check the Telegram destination and run logs before considering another send. |
+| Telegram accepted the digest but recording or publication failed | Do not resend. Recover the original record from verified evidence and reconcile both state files through review. |
+
+The workflow records the date in `data/schedule_state.json` and publishes
+it with `data/digests.json` after the pipeline completes. A missing Git
+record alone cannot establish whether Telegram received the message.
 
 ## Local development
 
-```bash
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # then add your keys
+Start with the [offline checks](../README.md#run-the-offline-checks).
+For an authorized live preview, copy `.env.example` to `.env` and set
+`OPENAI_API_KEY`. Run `python preview.py` to print JSON. This can incur
+API charges. Keep credentials out of commits and logs.
 
-python main.py                  # run the pipeline
-python preview.py               # same fetch and ranking, no send (JSON to stdout)
-pytest                          # run the tests
-```
-
-**CI** (`.github/workflows/ci.yml`) runs on every PR and on pushes to the
-default branch: `pytest` on Python 3.11. Every network and OpenAI call is
-mocked, so CI needs no secrets and never sends a digest.
+[CI](../.github/workflows/ci.yml) runs Python tests on pull requests and
+pushes to main. The [quality guide](../quality/README.md) describes the
+separate verification and publication checks.
 
 ## Layout
 
 ```
 src/fetchers/   one module per source
 src/            ranking, summarizing, article extraction, prompt/URL guards, Telegram, KV, schedule guard, send claim
-data/           digests.json (one entry per day, the already-sent record),
-                schedule_state.json (the last date sent)
-tests/          pytest suite
-docs/           this file
+data/           generated digest history and scheduling state
+tests/          application tests
+quality/        change planning, governance tests and publication checks
+evals/          evaluation datasets and deterministic runner
+docs/           operator guides and design notes
 main.py         pipeline entry point
 preview.py      local preview
 ```

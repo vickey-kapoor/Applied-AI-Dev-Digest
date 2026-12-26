@@ -11,6 +11,9 @@ DIGEST_DAILY_MODEL_BUDGET_USD and DIGEST_MONTHLY_MODEL_BUDGET_USD. There are no
 defaults: without both amounts nothing is spent and the stage reports
 budget_refused. The recover stage repeats a failed preparation under the same
 caps, so a recovery job without these values cannot repair one.
+
+Change the source roster only between days. A repeated collection slot refuses a
+source set that differs from the one it started with.
 """
 
 import argparse
@@ -36,7 +39,7 @@ from src.digest_claim import can_send_today
 from src.editorial_scope import VERIFIER_VERSION
 from src.editorial_v2 import run_editorial_preparation
 from src.fenced_delivery import deliver_with_intent
-from src.fetchers.expanded_registry import expanded_adapters
+from src.fetchers.expanded_registry import morning_adapters
 from src.git_digest_archive import DigestArchive
 from src.missed_day import close_if_missed, read_missed
 from src.morning_archive import (
@@ -219,6 +222,7 @@ def _run_preparation(
             namespace, day, runtime.archive, runtime.legacy_ledger
         ),
         lease_for=lease_for,
+        require_budget=True,
     )
     return {"status": result.status, "reason": result.reason}
 
@@ -466,7 +470,7 @@ def from_environment(env: Mapping[str, str]) -> Runtime:
         run_id=env.get("GITHUB_RUN_ID", ""),
         archive=DigestArchive(f"https://github.com/{REPOSITORY}"),
         legacy_ledger=LEGACY_LEDGER,
-        sources=expanded_adapters,
+        sources=morning_adapters,
         model_client=lambda: OpenAI(
             api_key=env["OPENAI_API_KEY"], max_retries=1, timeout=60.0
         ),

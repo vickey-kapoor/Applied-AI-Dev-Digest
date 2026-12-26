@@ -26,7 +26,7 @@ The domain, substantive change, primary evidence and practical experiment are al
 
 ## Assessment limit
 
-A 72-hour window over all 19 sources can hold more than 100 candidates. `ASSESSMENT_LIMIT` in `src/editorial_v2.py` caps the paid assessments per attempt at 25, after delivered events and duplicates are removed. A smaller pool is assessed in full. Raising the limit raises daily model spending and needs owner approval.
+A 72-hour window over all 22 sources can hold more than 100 candidates. `ASSESSMENT_LIMIT` in `src/editorial_v2.py` caps the paid assessments per attempt at 25, after delivered events and duplicates are removed. A smaller pool is assessed in full. Raising the limit raises daily model spending and needs owner approval.
 
 `src/editorial_shortlist.py` decides who is assessed when the pool is larger. It is free and deterministic:
 

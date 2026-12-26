@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -78,3 +80,23 @@ def test_other_stages_cannot_obtain_a_paid_client(world, monkeypatch, stage):
     world.run(stage)
     with pytest.raises(RuntimeError):
         received[0].model_client()
+
+
+def test_production_roster_and_budget_requirement(monkeypatch):
+    assert importlib.util.find_spec("src.morning"), "The morning path is required"
+    from src import morning
+    from src.fetchers.expanded_registry import morning_adapters
+
+    runtime = morning.from_environment({})
+    assert set(runtime.sources()) == set(morning_adapters())
+    received = {}
+
+    def capture(*_, **kwargs):
+        received.update(kwargs)
+        return SimpleNamespace(status="failed", reason="budget_refused")
+
+    monkeypatch.setattr(morning, "run_editorial_preparation", capture)
+    runtime = replace(runtime, model_client=lambda: None)
+    now = datetime(2026, 12, 15, 11, tzinfo=timezone.utc)
+    morning._run_preparation(runtime, now, {"source": None}, timedelta(minutes=1))
+    assert received["require_budget"] is True

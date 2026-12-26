@@ -1,0 +1,30 @@
+name: Recheck waiting pull requests
+# Runs trusted default-branch code only. Never checks out or executes a PR.
+on:
+  pull_request_target:
+    types: [labeled]
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+  statuses: write
+  pull-requests: write
+concurrency:
+  group: recheck-quality
+jobs:
+  recheck:
+    if: github.event_name != 'pull_request_target' || startsWith(github.event.label.name, 'squash-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reuse archived evidence for labels and reviews that arrived late
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python quality/recheck.py

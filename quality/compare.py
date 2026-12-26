@@ -115,8 +115,10 @@ def compare(base, head, candidate, a, b):
               for k in ("lint", "types", "format")}
     touched = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D",
+                  base, candidate).splitlines()
     fixed = [k for k, v in a["cases"].items() if v == "failure" and b["cases"].get(k) == "passed"]
-    scope["owner_review"] = not routine(paths, contract, touched, added=added,
+    scope["owner_review"] = not routine(paths, contract, touched, deleted=deleted, added=added,
                                         protected=POLICY["protected"], fixed={fingerprint(k) for k in fixed})
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate

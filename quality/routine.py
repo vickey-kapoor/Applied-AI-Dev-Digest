@@ -7,22 +7,13 @@ from fnmatch import fnmatchcase
 from history import fingerprint
 
 LEDGER = "quality/lessons.json"
-DOC = re.compile(r"README\.md|docs/(?:[\w-]+/)*[\w-]+\.md")
+DOC = re.compile(r"README\.md|AGENTS\.md|docs/(?:[\w-]+/)*[\w-]+\.md")
 TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
-# Application logic and source adapters. Infrastructure, paid clients, live
-# entry points, security boundaries and unknown areas stay owner-controlled.
-CODE = re.compile(
-    r"src/(?:ai_text|article_fetcher|editorial_scope|editorial_selection|fetcher|"
-    r"grounding|quantities|topic_config|prepared_brief|"
-    r"(?:features|fetchers|editorial|parsing|ranking|selection|formatting|utils)/"
-    r"(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*)\.py"
-)
-SENSITIVE = re.compile(
-    r"(?:^|[/_])(?:admin|auth|authentication|billing|budgets?|credentials?|delivery|deploy|infra|kv|"
-    r"clients?|cloud|costs?|github|keys?|live|migrations?|models?|oauth|paid|payments?|permissions?|"
-    r"production|publish|redis|secrets?|security|send|spend|telegram|tokens?|workflows?)"
-    r"(?:[/_.]|$)"
-)
+TESTS = re.compile(r"tests/(?:[\w-]+/)*[\w-]+\.(?:py|json|html|md|txt|xml)")
+DATA = re.compile(r"data/[\w-]+\.json")
+CODE = re.compile(r"(?:src/(?:[a-z_][a-z0-9_]*/)*[a-z_][a-z0-9_]*|preview)\.py")
+# Everything else, and every "protected" pattern in policy.json, needs the
+# owner: merge checks, workflows, dependencies and live sending.
 
 
 def unique(pairs):
@@ -84,9 +75,13 @@ def additions(paths, base, head, number, git):
     return new
 
 
-def routine(paths, contract, touched=(), *, added=(), protected=(), fixed=()):
+def routine(paths, contract, touched=(), *, deleted=(), added=(), protected=(), fixed=()):
+    """Whether passing checks and review are enough, without an owner decision."""
     paths = set(paths)
-    changed = set(touched)
+    # Editing a test is routine because the frozen original still runs on the
+    # candidate. Deleting one would silently drop its coverage after the merge.
+    changed = {p for p in touched if not TESTS.fullmatch(p)}
+    changed.update(p for p in deleted if p.startswith(("tests/", "data/")))
     if contract is not None:
         form = contract["path"]
         if (
@@ -106,7 +101,7 @@ def routine(paths, contract, touched=(), *, added=(), protected=(), fixed=()):
     if added:
         # The archive retains SHA-256 fingerprints of red-to-green case IDs.
         # A different new file or a preexisting passing case cannot qualify.
-        modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p)]
+        modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p) and p not in touched]
         if any(
             not any(
                 fingerprint(f"{module}::{row['test']}") in fixed for module in modules
@@ -122,8 +117,9 @@ def routine(paths, contract, touched=(), *, added=(), protected=(), fixed=()):
         and all(
             (
                 DOC.fullmatch(p)
-                or TEST.fullmatch(p)
-                or (CODE.fullmatch(p) and not SENSITIVE.search(p))
+                or TESTS.fullmatch(p)
+                or DATA.fullmatch(p)
+                or CODE.fullmatch(p)
             )
             and p != "tests/test_quality_memory.py"
             and not any(fnmatchcase(p, pattern) for pattern in protected)

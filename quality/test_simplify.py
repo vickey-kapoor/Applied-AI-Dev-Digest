@@ -34,9 +34,9 @@ class SimplifyTests(unittest.TestCase):
         for path in ["docs/readme.md", "README.md", "tests/test_new.py"]:
             self.assertTrue(routine([path], None))
         for path in ["tests/test_quality_memory.py", "tests/conftest.py", "quality/policy.json",
-                     "quality/contracts/bad.json", "src/fetch.py", ".github/workflows/ci.yml"]:
-            self.assertFalse(routine(["README.md", path], None))
-        self.assertFalse(routine(["tests/test_new.py"], None, ["tests/test_new.py"]))
+                     "quality/contracts/bad.json", "src/telegram_sender.py", ".github/workflows/ci.yml"]:
+            self.assertFalse(routine(["README.md", path], None, protected=enforce.POLICY["protected"]))
+        self.assertFalse(routine(["tests/test_new.py"], None, deleted=["tests/test_new.py"]))
 
     def test_codex_summary(self):
         self.assertEqual(self.check([self.summary]), "PASS")

@@ -8,6 +8,8 @@ import enforce
 from history import fingerprint
 from routine import LEDGER, additions, routine
 
+PROTECTED = enforce.POLICY["protected"]
+
 
 class Eligibility(unittest.TestCase):
     def test_business_code_and_protected_boundaries(self):
@@ -18,30 +20,57 @@ class Eligibility(unittest.TestCase):
             "src/editorial_selection.py",
             "src/selection/filters.py",
             "src/formatting/summary.py",
+            "src/news_ranker.py",
+            "src/news_summarizer.py",
+            "src/fetchers/github_fetcher.py",
+            "src/features/__init__.py",
+            "src/phase4.py",
+            "preview.py",
+            "AGENTS.md",
+            "data/digests.json",
+            "tests/fixtures/final_selection_v1.json",
         ):
-            self.assertTrue(routine([path, "docs/feature.md"], None))
+            self.assertTrue(routine([path, "docs/feature.md"], None, protected=PROTECTED), path)
+        for path in ("src/grounding.py", "src/selection/filters.py"):
             self.assertFalse(routine([path], None, protected=["src/*"]))
         for path in (
             "main.py",
             "src/telegram_sender.py",
             "src/openai_call.py",
-            "src/news_ranker.py",
-            "src/news_summarizer.py",
-            "src/fetchers/github_fetcher.py",
+            "src/digest_claim.py",
+            "src/kv_client.py",
+            "src/schedule_guard.py",
+            "src/json_exporter.py",
+            "src/fenced_delivery.py",
+            "src/delivery_intent.py",
+            "src/active_sender.py",
+            "src/shadow_live_review.py",
             "src/features/redis_client.py",
-            "src/features/security/new.py",
-            "src/unknown/path.py",
             "src/../unsafe.py",
-            "src/features/__init__.py",
+            "src/new.sh",
+            "unknown.py",
             "tests/conftest.py",
+            "tests/nested/conftest.py",
+            "tests/test_quality_memory.py",
+            "pytest.ini",
             ".github/workflows/ci.yml",
             "quality/compare.py",
             "requirements.txt",
-            "data/example.json",
+            "data/nested/example.json",
             "evals/holdout.json",
         ):
-            self.assertFalse(routine([path, "src/grounding.py"], None), path)
-        self.assertFalse(routine(["tests/test_old.py"], None, ["tests/test_old.py"]))
+            self.assertFalse(
+                routine([path, "src/grounding.py"], None, protected=PROTECTED), path
+            )
+
+    def test_edited_tests_are_routine_but_deletions_are_not(self):
+        old = ["tests/test_old.py"]
+        self.assertTrue(routine(old, None, old, protected=PROTECTED))
+        self.assertFalse(routine(old, None, old, deleted=old, protected=PROTECTED))
+        data = ["data/digests.json"]
+        self.assertFalse(routine(data, None, deleted=data, protected=PROTECTED))
+        gone = ["src/news_ranker.py"]
+        self.assertTrue(routine(gone, None, deleted=gone, protected=PROTECTED))
 
     def test_optional_contract_cannot_expand_scope(self):
         contract = dict(path="quality/contracts/example.json", kind="feature")

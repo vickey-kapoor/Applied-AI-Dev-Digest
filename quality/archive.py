@@ -13,9 +13,8 @@ from history import receipt
 from report import api
 
 
-def main():
-    run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
-    repo = os.environ["GITHUB_REPOSITORY"]
+def load(run, repo):
+    """Read and bind one run's evidence. Raises on any identity mismatch."""
     if (run["head_repository"]["full_name"] != repo or run["path"] != ".github/workflows/quality.yml"
             or run["event"] not in ("pull_request", "push")):
         raise ValueError("Unexpected workflow")
@@ -44,6 +43,14 @@ def main():
     elif record["pr"] or run["head_branch"] != "main":
         raise ValueError("Unexpected push")
     record.update(run=number, attempt=attempt, artifact=ident, created_at=run["updated_at"])
+    return report, record
+
+
+def main():
+    run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
+    repo = os.environ["GITHUB_REPOSITORY"]
+    report, record = load(run, repo)
+    number, attempt = record["run"], record["attempt"]
     payload = json.dumps(record, allow_nan=False, sort_keys=True, indent=2).encode()
     # Omitting an existing file SHA prevents overwriting a previous receipt.
     body = {"branch": "quality-evidence", "message": f"Archive advisory run {number}-{attempt}",

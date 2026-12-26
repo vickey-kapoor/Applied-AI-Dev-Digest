@@ -24,7 +24,9 @@ def validate(report, record, run, *, protected=False):
             and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
             and not record["failed"] and report["scope"]["owner_review"] is protected
             and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
-            and (protected or report["changed_harness"] in ([], [LEDGER])), "Missing or unsuccessful evidence")
+            and (protected or all(path == LEDGER or path.startswith("tests/")
+                                  for path in report["changed_harness"])),
+            "Missing or unsuccessful evidence")
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
@@ -69,11 +71,12 @@ def inspect_tree(record, contract):
         return True  # Protected, always requires independent review and manual merge.
     changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, head, "--", "tests", "quality", "evals", "pytest.ini")
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D", base, head).splitlines()
     added = additions(paths, base, head, record["pr"], git)
-    if not routine(paths, contract, changed.splitlines(), added=added, protected=POLICY["protected"],
-                   fixed=set(record["fixed"])):
+    if not routine(paths, contract, changed.splitlines(), deleted=deleted, added=added,
+                   protected=POLICY["protected"], fixed=set(record["fixed"])):
         return True
-    for path in paths:
+    for path in set(paths) - set(deleted):
         require(git("ls-tree", head, "--", path).startswith("100644 blob "), "Unsafe file type")
     if contract is None:
         return False

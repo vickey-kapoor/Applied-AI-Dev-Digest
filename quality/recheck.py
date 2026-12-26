@@ -133,8 +133,9 @@ def recheck(number, repo, main, may_update=True):
         return found
     report, record, run = found
     if stale:
-        if pr["mergeable"] is False:
-            return "conflicts with main"
+        if pr["mergeable"] is not True:
+            # GitHub computes this after main moves. The next sweep sees the answer.
+            return "conflicts with main" if pr["mergeable"] is False else "mergeability not known yet"
         return update(pr, repo, main) if may_update else "waiting for its turn"
     try:
         # Decide before writing, so waiting PRs do not collect failed statuses.
@@ -152,8 +153,8 @@ def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     tip = git("rev-parse", "HEAD")
-    # A label or an approval names one PR. Its failure must be visible.
-    one = (event.get("pull_request") or {}).get("number") or (event.get("inputs") or {}).get("pr")
+    # An approval names one PR. Its failure must be visible.
+    one = (event.get("inputs") or {}).get("pr")
     if one:
         numbers = [int(one)]
     else:
@@ -167,7 +168,8 @@ def main():
             busy = busy or result in ("accepted", "updated", "checks are running")
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError) as error:
             # One malformed PR must not stop the others.
-            result, failed = type(error).__name__, True
+            reason = (getattr(error, "stderr", None) or b"").decode(errors="replace").strip()
+            result, failed = f"{type(error).__name__} {reason[-300:]}".strip(), True
         print(f"PR #{number}: {result}")
     # Expired evidence on an old PR must not turn every scheduled sweep red.
     if failed and one:

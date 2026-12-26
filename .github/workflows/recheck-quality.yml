@@ -1,8 +1,6 @@
 name: Recheck waiting pull requests
 # Runs trusted default-branch code only. Never checks out or executes a PR.
 on:
-  pull_request_target:
-    types: [labeled]
   workflow_run:
     workflows: ["Archive quality receipt"]
     types: [completed]
@@ -18,7 +16,6 @@ concurrency:
   group: recheck-quality
 jobs:
   recheck:
-    if: github.event_name != 'pull_request_target' || startsWith(github.event.label.name, 'squash-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

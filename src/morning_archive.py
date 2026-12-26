@@ -1,0 +1,326 @@
+"""Settle morning outcomes in digest-state and read them back for selection.
+
+Nothing here can send a message or reopen a day. Every function either confirms
+the archive or raises, so a caller never mistakes missing history for a clear one.
+"""
+
+import json
+from datetime import date, datetime, timedelta
+from enum import Enum
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from src import archive_batch
+from src.archive_replay import replay_delivery_audit
+from src.collection_store import read_revision
+from src.daily_snapshot import read_snapshot
+from src.delivery_audit import DeliveryAuditEvent, EventType, _read_record
+from src.delivery_intent import (
+    ArchivedIntent,
+    DeliveryIntent,
+    TerminalOutcome,
+    confirm_delivery_intent,
+    read_delivery_intent,
+)
+from src.digest_archive import (
+    bootstrap,
+    delivered_identities,
+    ledger,
+    legacy_item_ids,
+)
+from src.digest_claim import claim_key
+from src.editorial_scope import BRIEF_NAMES
+from src.git_digest_archive import DigestArchive
+from src.json_exporter import _entry_local_date, _paper_id_for_item
+from src.kv_client import kv_get_raw
+from src.openai_call import unique_fields
+from src.pending_archive import enqueue_archive_event, pending_archive_events
+from src.preparation_state import read_preparation
+
+LEGACY_LEDGER = Path("data/digests.json")
+# Preparation records, which describe an unarchived day, last 14 days.
+SETTLE_DAYS = 13
+
+_CLAIM_EVENTS: dict[str, EventType] = {
+    "delivered": "delivered",
+    "ambiguous_delivery": "ambiguous_delivery",
+    "pre_delivery_failed": "proven_non_delivery",
+}
+_ELIGIBLE = {"selected", "lower-ranked", "grounding-rejected"}
+
+
+class Settlement(Enum):
+    NOTHING = "nothing"  # No outcome has been recorded for this day.
+    UNRESOLVED = "unresolved"  # An attempt may still be in progress today.
+    SETTLED = "settled"  # The outcome is confirmed in digest-state.
+
+
+def _staged(namespace: str, day: date) -> bool:
+    return kv_get_raw(archive_batch._key(namespace, day)) is not None
+
+
+def _infer_outcome(
+    intent: DeliveryIntent, today: date, now: datetime
+) -> DeliveryAuditEvent | None:
+    """Recover a terminal event that the sender could not queue.
+
+    The claim is the strongest remaining evidence. Without a matching terminal
+    claim, today's attempt may still be running and an older one stays uncertain.
+    """
+    raw = kv_get_raw(claim_key(intent.day.isoformat()))
+    claim = {} if raw is None else json.loads(raw, object_pairs_hook=unique_fields)
+    outcome = _CLAIM_EVENTS.get(str(claim.get("status")))
+    at = now
+    if outcome is not None and claim.get("payload_hash") == intent.payload_sha256:
+        at = datetime.fromisoformat(claim["at"])
+    elif intent.day < today:
+        outcome = "ambiguous_delivery"
+    else:
+        return None
+    return DeliveryAuditEvent(
+        intent.day,
+        intent.attempt_id,
+        outcome,
+        at,
+        intent.payload_sha256,
+        intent.canonical_event_id,
+    )
+
+
+def _ledger_id(canonical: str, source_url: str) -> str:
+    """Store the ID that the legacy sender would recognize after a rollback."""
+    ids = legacy_item_ids(canonical, source_url)
+    source_id = _paper_id_for_item({"url": source_url})
+    other = ids - {source_id, _paper_id_for_item({"url": canonical})}
+    if len(ids) == 1:
+        return next(iter(ids))
+    return min(other) if other else source_id
+
+
+def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
+    snapshot = read_snapshot(namespace, day)
+    if snapshot is None or snapshot["id"] != prepared["snapshot_id"]:
+        raise ValueError("Archived day lost its frozen snapshot")
+    decisions = prepared["editorial"]["decisions"]
+    rows = []
+    for revision in snapshot["inputs"]["revisions"]:
+        record = read_revision(namespace, revision)
+        reason = decisions.get(revision, "not-assessed")
+        rows.append(
+            {
+                "id": revision,
+                "date": day.isoformat(),
+                "source": urlsplit(str(record["source_url"])).hostname,
+                # Collection keeps no title. The event identity is the stable name.
+                "title": record["canonical_id"],
+                "canonical_url": record["source_url"],
+                "focus_area_match": reason in _ELIGIBLE,
+                "ranker_decision": "selected" if reason == "selected" else "rejected",
+                "rejection_reason": "" if reason == "selected" else reason,
+                "provenance": record["extraction_method"],
+            }
+        )
+    return rows
+
+
+def _stage_day(
+    namespace: str,
+    day: date,
+    run_id: str,
+    prepared: dict,
+    events: tuple[DeliveryAuditEvent, ...],
+) -> None:
+    candidates = _candidates(namespace, day, prepared)
+    entry = {
+        "date": day.isoformat(),
+        "local_date": day.isoformat(),
+        "workflow_run_id": run_id,
+        "papers_fetched": len(candidates),
+        "top_paper_id": "",
+        "telegram_sent": False,
+    }
+    detail = None
+    if not events:
+        entry.update(
+            run_at=prepared["finished_at"],
+            delivery_status="skipped",
+            abstention_reason=prepared["reason"],
+        )
+    else:
+        (terminal,) = [event for event in events if event.event_type != "claimed"]
+        source = read_revision(namespace, prepared["evidence_revision"])
+        if (
+            prepared.get("payload_sha256") != terminal.payload_sha256
+            or source["canonical_id"] != terminal.canonical_event_id
+        ):
+            raise ValueError("Delivery evidence does not match the prepared brief")
+        delivered = terminal.event_type == "delivered"
+        entry.update(
+            run_at=terminal._record()["occurred_at"],
+            delivery_status=terminal.event_type,
+            telegram_sent=delivered,
+            canonical_event_id=terminal.canonical_event_id,
+            top_paper_id=_ledger_id(
+                str(source["canonical_id"]), str(source["source_url"])
+            ),
+        )
+        if delivered:
+            editorial = prepared["editorial"]
+            detail = {
+                "brief": {
+                    short: editorial["brief"][name]
+                    for short, name in BRIEF_NAMES.items()
+                },
+                "focus_area": editorial["focus_area"],
+                "provenance": (
+                    f"{source['extraction_method']}; "
+                    f"policy {editorial['policy_version']}; "
+                    f"verifier {prepared['verifier_version']}"
+                ),
+                "grounding_passed": editorial["grounding_report"][
+                    "deterministic_checks_passed"
+                ],
+                "evidence_revision": prepared["evidence_revision"],
+            }
+    archive_batch.enqueue_day(
+        namespace, day, entry=entry, candidates=candidates, detail=detail, events=events
+    )
+
+
+def _archived_outcomes(intent: DeliveryIntent, content: str) -> list[str]:
+    return [
+        row["event_type"]
+        for row in map(_read_record, content.splitlines())
+        if row["attempt_id"] == intent.attempt_id
+        and row["day"] == intent.day.isoformat()
+        and row["event_type"] != "claimed"
+        and row.get("payload_sha256") == intent.payload_sha256
+        and row.get("canonical_event_id") == intent.canonical_event_id
+    ]
+
+
+def _confirm_intent(
+    namespace: str, intent: DeliveryIntent, archive: DigestArchive
+) -> None:
+    """Close the fence only with the exact outcome read back from digest-state."""
+    revision = archive.read_history()
+    outcomes = _archived_outcomes(intent, revision.content)
+    if len(outcomes) != 1 or not confirm_delivery_intent(
+        namespace,
+        ArchivedIntent(intent, TerminalOutcome(outcomes[0]), revision.commit),
+    ):
+        raise RuntimeError("Archived delivery outcome was not confirmed")
+
+
+def settle_day(
+    namespace: str,
+    day: date,
+    archive: DigestArchive,
+    *,
+    today: date,
+    now: datetime,
+    run_id: str,
+) -> Settlement:
+    """Publish one day's recorded outcome. Safe to repeat after any failure."""
+    fence = read_delivery_intent(namespace, day)
+    pending = pending_archive_events(namespace, day)
+    staged = _staged(namespace, day)
+    if fence is None:
+        if pending:
+            raise ValueError("Delivery events exist without their intent")
+        prepared = read_preparation(namespace, day)
+        if not staged:
+            if prepared is None or prepared["status"] != "skipped":
+                return Settlement.NOTHING
+            _stage_day(namespace, day, run_id, prepared, ())
+        archive_batch.replay_day(namespace, day, archive)
+        return Settlement.SETTLED
+
+    intent, proof = fence
+    if (
+        not staged
+        and proof is None
+        # An earlier run may have stopped between publishing and confirming.
+        and not _archived_outcomes(intent, archive.read_history().content)
+    ):
+        if all(event.event_type == "claimed" for event in pending):
+            inferred = _infer_outcome(intent, today, now)
+            if inferred is None:
+                return Settlement.UNRESOLVED
+            enqueue_archive_event(namespace, inferred)
+            pending = pending_archive_events(namespace, day)
+        if not any(event.event_type == "proven_non_delivery" for event in pending):
+            prepared = read_preparation(namespace, day)
+            if prepared is None or prepared["status"] != "ready":
+                raise ValueError("Delivered day lost its prepared brief")
+            _stage_day(namespace, day, run_id, prepared, tuple(pending))
+    archive_batch.replay_day(namespace, day, archive)
+    replay_delivery_audit(namespace, day, archive.read_history, archive.write_history)
+    if proof is None:
+        _confirm_intent(namespace, intent, archive)
+    return Settlement.SETTLED
+
+
+def settle_previous_days(
+    namespace: str,
+    archive: DigestArchive,
+    *,
+    today: date,
+    now: datetime,
+    run_id: str,
+) -> None:
+    """Archive every earlier outcome before it can influence a new selection."""
+    for back in range(SETTLE_DAYS, 0, -1):
+        settle_day(
+            namespace,
+            today - timedelta(days=back),
+            archive,
+            today=today,
+            now=now,
+            run_id=run_id,
+        )
+
+
+def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
+    """Check both ledgers for a terminal outcome from either sender."""
+    rows = [*archive.read_ledger(), *ledger(legacy.read_bytes())]
+    return any(
+        _entry_local_date(row) == day.isoformat()
+        and (
+            row["telegram_sent"]
+            or row.get("delivery_status")
+            in {"delivered", "ambiguous_delivery", "skipped"}
+        )
+        for row in rows
+    )
+
+
+def read_selection_history(
+    namespace: str, day: date, archive: DigestArchive, legacy: Path
+) -> frozenset[str]:
+    """Return delivered event IDs for the frozen pool from both ledgers.
+
+    The current sender keeps writing data/digests.json until cutover, after the
+    archive was copied from it, so neither ledger is complete on its own.
+    """
+    snapshot = read_snapshot(namespace, day)
+    if snapshot is None:
+        raise ValueError("Selection history requires a frozen snapshot")
+    # One event can have several URLs. Each layer holds one URL per event.
+    layers: list[dict[str, dict]] = [{}]
+    for revision in snapshot["inputs"]["revisions"]:
+        record = read_revision(namespace, revision)
+        key, item = str(record["canonical_id"]), {"url": record["source_url"]}
+        for layer in layers:
+            if layer.setdefault(key, item) == item:
+                break
+        else:
+            layers.append({key: item})
+    current = bootstrap(legacy.read_bytes())
+    return frozenset().union(
+        *(
+            archive.read_delivered_identities(layer)
+            | delivered_identities(current, layer)
+            for layer in layers
+        )
+    )

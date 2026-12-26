@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from src.digest_archive import (
     delivered_identities,
+    LEDGER,
     REQUIRED,
     append_day,
     bootstrap,
@@ -167,6 +168,11 @@ class DigestArchive(GitAuditArchive):
         with TemporaryDirectory() as repo:
             _git(repo, "init", "--bare")
             return delivered_identities(self._snapshot(repo)[1], candidates)
+
+    def read_ledger(self) -> list[dict]:
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            return ledger(self._snapshot(repo)[1][LEDGER])
 
     def record_day(self, **kwargs) -> str:
         """Recompute after conflicts, never repeat delivery or replace a winner."""

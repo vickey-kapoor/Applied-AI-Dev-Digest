@@ -100,8 +100,11 @@ def test_git_archive_rejects_bad_branch_inputs_and_no_ack(adapter, remote):
             archive.read_history()
 
     _git(source, "checkout", "--detach", before.commit)
-    (source / "delivery_audit.jsonl").symlink_to("digests.json")
-    _git(source, "add", "delivery_audit.jsonl")
+    # Stage a real Git symlink without requiring host symlink privileges.
+    target = subprocess.check_output(
+        ["git", "-C", str(source), "hash-object", "-w", "--stdin"], input=b"digests.json"
+    ).decode().strip()
+    _git(source, "update-index", "--add", "--cacheinfo", f"120000,{target},delivery_audit.jsonl")
     _git(source, "commit", "-m", "Invalid symlink audit")
     _git(source, "push", str(origin), "HEAD:refs/heads/digest-state")
     with pytest.raises(ValueError, match="regular data file"):

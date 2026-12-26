@@ -1,0 +1,121 @@
+{
+  "advisory": true,
+  "artifact": 17893827636,
+  "attempt": 1,
+  "base": "7715ad261db608faeffa66236bb675504f56c7ae",
+  "candidate": "01d9b774a62535e1472c340186e610ec7c52a6a7",
+  "counts": [
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 1444,
+      "skipped": 0
+    },
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 1445,
+      "skipped": 0
+    }
+  ],
+  "coverage": [
+    94.90252707581227,
+    94.90252707581227
+  ],
+  "created_at": "2026-12-26T05:23:42Z",
+  "digests": {
+    "archive.py": "5893c5944d353977a8a37c58f66bf122318aa3ff867c67747d89084b932cc40c",
+    "base.json": "42abb3e4ecc1dbea610390107586ac5ef5329c2629a2f06565db125e2867d604",
+    "candidate.json": "ffe00345508813b8cbda7563938c8a7cc8432934b8af491f32a12cb7a481b6fb",
+    "compare.py": "2c54bef3098fb0c07dd3b80a822bde5af7757ebda8f4c8fdddd8b3fad6197a66",
+    "correction.py": "f21fc8ea3191ad72a1a40ce17c89d79a8b4c876b5e10b0dd6d804433e7e8353a",
+    "enforce.py": "50bd8470ccea8cd9110baf2f510916b7fd58c5e18428e513587cef020f501d55",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "aae01c21040e058c7cbba74d96583675d334af4c2deda4d3c9329afa4bec8b8d",
+    "lessons.json": "da95d514fa9242da504ed29e07faeb4da69a04f986303b8bd4cfac4756ca8634",
+    "measure.py": "ab1e1be964fc7ff0c1cde3cb2cd751d307f49491005c6f03712d7f45a94cd8c5",
+    "pins.py": "9e37d6313892bac6a03b117d4749dff2c589ff2dd7105057bad443c9d321d6df",
+    "plan.py": "6db91473c409a4cea4ed195334aa6377719dd533a561f695c45442ff645254ec",
+    "policy.json": "1e9cf89f7c05f168c7257ac98fb4bc6bd77950eb04aae078b18a74d74986780f",
+    "publication.py": "1c2711b2f5ee758cc15120eaf69986bf7abe20272fd1b3a329b93cba9c21a66e",
+    "recheck.py": "067c35f40528237dce67e3de759daea437fe639deb132273a4fe2cb064dd00ba",
+    "replay.py": "ee5115f014685dc6f375d920730879d2e421938a3d4a63e53f2e170079b040da",
+    "report.py": "54f9e49fe69652b2332738e857c93187895b76bc639ba21c2796c5247f801de6",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "reviews.py": "0f156291f4091519f43660971f8b85749514a961cbef99f89e22ff9f0753dfcb",
+    "routine.py": "1d052b552f8bb5fe5a29b8121f592d8a4cd406bfd1c049780033acce8fab45cd",
+    "test_archive.py": "f2a1206a9da5a2c9467489693c47087b2f38da93d5ee622f443ecc0431d07268",
+    "test_contract_mapping.py": "3e5b031ca459297514ed2ed74c7fa9b04b7937152cfabc27b7973683244ccfca",
+    "test_correction.py": "e4466f21b578f12b59a5b15fac4cb648ab61b1d1c29ad109e51c0ae195ef0729",
+    "test_eligible.py": "5306bd67d3135cc1e628a91054a7e90789e2dd7791e734c6f2df5f0aa4d19bf9",
+    "test_enforce.py": "bacd4d7e9a9366a3de72e46ce3cae92a64f06f2057d80c9e9272a1b4d0a699c7",
+    "test_measurement_clones.py": "0336557e87307d510716c01813666ba12be09c85e63ebbf869c88ee351306309",
+    "test_pins.py": "a319ab9e1213a2bda8ac366a49810f1d7572a150b59d1b9f6c32381d1fbbba5a",
+    "test_policy.py": "84994b5997aacfc22cc5b7812af7c329e464255eb4792fb4919f7d596d5e7d49",
+    "test_publication.py": "99aaae7ff9a52d2e6593117d086cb1d297006dedb1f84281f04ecf3f05112388",
+    "test_recheck.py": "c853db85179009b8e46199c3f252308848f7d42e14589b05f1bdced2b9880573",
+    "test_review_refresh.py": "b554b37a4ccc1b086bdc93367da8255a70b4eba3b8e4a6a2b97c087650c2b7d6",
+    "test_rollout.py": "612ed656a83315e6770383edb678393b6db11dfe3f2a0cc4b6a8adb4e1024657",
+    "test_scope_inputs.py": "eead5a2ff4e4f485a58cf9f686194ea2d462ee82153683b053b28a5caeafa2f9",
+    "test_simplify.py": "658c99e4e48480e734991ccd175a64058133a17800319b5f4908957893edf402"
+  },
+  "failed": [],
+  "fixed": [],
+  "gates": {
+    "G01": "PASS",
+    "G02": "PASS",
+    "G03": "PASS",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "PASS",
+    "G07": "BLOCKED",
+    "G08": "PASS"
+  },
+  "head": "a8089d52c9d1c8ea5887507f96a02d4b8bbad6ff",
+  "metrics": {
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "policy": 2,
+  "pr": 156,
+  "run": 51902028981,
+  "tree": "539f7f067c1315653c369deb5dcd24f0750e6014"
+}

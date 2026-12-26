@@ -9,8 +9,6 @@ import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-import pytest
-
 from src import constants
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,14 +39,16 @@ def test_live_runs_never_overlap_or_cancel():
     assert re.search(r"^concurrency:\n(?:  .*\n)*?  cancel-in-progress: false$", text, re.M)
 
 
-@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
-def test_permissions_are_declared_and_pr_code_never_runs_trusted(path):
-    text = _text(path)
-    assert re.search(r"^permissions:$", text, re.M)
-    if "pull_request_target" in text or "workflow_run:" in text:
-        refs = re.findall(r"^\s+ref: (.+)$", text, re.M)
-        assert refs and set(refs) == {"refs/heads/main"}
-        assert text.count("actions/checkout@") == len(refs)
+def test_permissions_are_declared_and_pr_code_never_runs_trusted():
+    # One case for all files. A case per file would make adding a workflow
+    # look like a mismatch between the base and candidate measurements.
+    for path in WORKFLOWS:
+        text = _text(path)
+        assert re.search(r"^permissions:$", text, re.M), path.name
+        if "pull_request_target" in text or "workflow_run:" in text:
+            refs = re.findall(r"^\s+ref: (.+)$", text, re.M)
+            assert refs and set(refs) == {"refs/heads/main"}, path.name
+            assert text.count("actions/checkout@") == len(refs), path.name
 
 
 def test_messages_go_to_telegram():

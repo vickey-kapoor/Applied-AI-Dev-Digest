@@ -1,4 +1,4 @@
-"""Evaluate and run one leased recovery action in isolated shadow state."""
+"""Evaluate and run one leased recovery action through injected adapters."""
 
 import re
 from collections.abc import Callable
@@ -76,9 +76,29 @@ def run_shadow_recovery(
         r"shadow-[a-z0-9][a-z0-9-]{0,63}", namespace
     ):
         raise ValueError("An explicit shadow namespace is required")
+    return run_recovery(
+        namespace,
+        window_start=window_start,
+        cutoff=cutoff,
+        lease_for=lease_for,
+        adapters=adapters,
+        retry_budget=retry_budget,
+    )
+
+
+def run_recovery(
+    namespace: str,
+    *,
+    window_start: datetime,
+    cutoff: datetime,
+    lease_for: timedelta,
+    adapters: ShadowRecoveryAdapters,
+    retry_budget: int = 1,
+) -> ShadowRecoveryReport:
+    """Apply the same bounded retry to whichever namespace the caller owns."""
     now = adapters.clock()
     if now.utcoffset() is None:
-        raise ValueError("Shadow recovery clock must include a timezone")
+        raise ValueError("Recovery clock must include a timezone")
     day = now.astimezone(_CHICAGO).date()
 
     try:

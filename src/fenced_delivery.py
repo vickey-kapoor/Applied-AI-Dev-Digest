@@ -40,6 +40,7 @@ def deliver_with_intent(
     clock: Callable[[], datetime],
     read_history: Callable[[date, DeliveryIntent | None], DeliveryHistory],
     transport: Transport,
+    authorize: Callable[[], bool] | None = None,
 ) -> DeliveryResult | DeliveryStop | DeliveryRefusal:
     """Run a prepared delivery with a durable intent and a guarded transport.
 
@@ -139,4 +140,5 @@ def deliver_with_intent(
         transport=transport,
         queue_archive=archive,
         reserve_attempt=reserve,
+        authorize=authorize,
     )

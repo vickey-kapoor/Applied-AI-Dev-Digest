@@ -40,6 +40,7 @@ class DeliveryStop(str, Enum):
     HISTORY_BLOCKED = "history_blocked"
     HISTORY_UNAVAILABLE = "history_unavailable"
     CLAIM_HELD = "claim_held"
+    SENDER_INACTIVE = "sender_inactive"
     CLAIM_UNAVAILABLE = "claim_unavailable"
     INTENT_UNCONFIRMED = "intent_unconfirmed"
 
@@ -84,12 +85,15 @@ def deliver_prepared(
     transport: Transport,
     queue_archive: Callable[[AttemptOutcome], bool],
     reserve_attempt: Callable[[PreparedDelivery, str], bool] | None = None,
+    authorize: Callable[[], bool] | None = None,
 ) -> DeliveryResult | DeliveryStop | DeliveryRefusal:
     """Run one attempt without formatting, fetching, or choosing another brief.
 
     The caller authenticates the invocation, supplies the approved window and
     provides a history check covering today and unresolved older attempts. The transport may retry only
     proven pre-connect failures and must run the supplied guard each time.
+    An optional authorization must return True immediately before the claim and
+    again before each request.
     """
     if trusted_invocation is not True:
         return DeliveryStop.UNTRUSTED
@@ -117,6 +121,9 @@ def deliver_prepared(
     )
     if isinstance(prepared, DeliveryRefusal):
         return prepared
+    # The last check before the claim, so an inactive sender never takes it.
+    if authorize is not None and not _confirmed(authorize):
+        return DeliveryStop.SENDER_INACTIVE
     try:
         acquired, claim = acquire_sending_claim(
             message=prepared.payload, expected_day=prepared.day.isoformat()
@@ -135,6 +142,8 @@ def deliver_prepared(
             ) from exc
         if current_history is not DeliveryHistory.CLEAR:
             raise PreDeliveryError("Delivery history closed before transmission")
+        if authorize is not None and not _confirmed(authorize):
+            raise PreDeliveryError("Sender is no longer active")
         validate_attempt(claim, prepared.payload)
         local = _local_time(clock())
         if (

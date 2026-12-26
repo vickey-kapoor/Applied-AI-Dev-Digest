@@ -47,7 +47,7 @@ To approve a cost, the owner presses **Approve and deploy** on the "Approve a co
 
 Two older ways still work: the owner applies the label `squash-<full 40-character head SHA>`, or approves another author's PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, self-authored approvals, comments and the auto-merge switch cannot approve a cost. The approval, like a Codex review, carries over clean merges of main. Any other new commit needs a new one.
 
-**Recheck waiting pull requests** runs when a label is added and every 15 minutes. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
+**Recheck waiting pull requests** runs after each archived receipt and every 15 minutes, which is also when a label is noticed. GitHub blocks `pull_request_target` in public repositories, so no workflow here uses it. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
 
 ## Local reproduction
 

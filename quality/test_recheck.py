@@ -105,6 +105,8 @@ class Recheck(unittest.TestCase):
         self.update.assert_not_called()
         self.pr["mergeable"] = False
         self.refused("conflicts with main")
+        self.pr["mergeable"] = None
+        self.refused("mergeability not known yet")
         self.update.assert_not_called()
         self.report["gates"]["G03 tests"] = "FAIL"
         self.refused("a check failed")
@@ -162,6 +164,11 @@ class Recheck(unittest.TestCase):
         self.assertEqual(json.loads(run.call_args.kwargs["input"]),
                          dict(ref="main", inputs=dict(pr="7", head=HEAD)))
 
+    def test_no_workflow_waits_for_an_event_github_blocks(self):
+        # Public repositories refuse pull_request_target since December 2026.
+        for path in (Path(__file__).parents[1] / ".github" / "workflows").glob("*.yml"):
+            self.assertNotIn("pull_request_target", path.read_text(), path.name)
+
     def test_one_bad_pr_does_not_stop_the_sweep(self):
         with tempfile.TemporaryDirectory() as folder:
             event = Path(folder) / "event.json"
@@ -174,7 +181,7 @@ class Recheck(unittest.TestCase):
                 recheck.main()
                 self.assertEqual([(c.args[0], c.kwargs["may_update"]) for c in check.call_args_list],
                                  [(7, True), (8, True), (9, False)])
-                event.write_text(json.dumps(dict(pull_request=dict(number=9))))
+                event.write_text(json.dumps(dict(inputs=dict(pr="9", head=HEAD))))
                 with self.assertRaises(SystemExit):
                     recheck.main()
                 check.side_effect = ["accepted"]

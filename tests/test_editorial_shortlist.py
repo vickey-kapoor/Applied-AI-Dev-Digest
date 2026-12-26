@@ -8,10 +8,18 @@ from types import SimpleNamespace
 import pytest
 
 from src import editorial_v2
-from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.prepare_snapshot import PreparationEvidence, prepare_evidence
-from tests.offline_stage import stage
-from tests.test_editorial_v2 import DRAFT, ROW, TEXT, reply
+from tests.test_editorial_v2 import DRAFT, ROW, TEXT, reply, stage
+
+NOT_ASSESSED = "not-assessed"
+
+
+def shortlist(evidence, limit):
+    # Imported here so that the suite still collects on a revision without it.
+    from src.editorial_shortlist import shortlist as choose
+
+    return choose(evidence, limit)
+
 
 NOW = datetime(2026, 12, 18, tzinfo=timezone.utc)
 STRONG = (
@@ -20,6 +28,12 @@ STRONG = (
 )
 HOSTS = ("openai.com", "github.com", "mistral.ai", "somewhere.example")
 PLAIN = "A short note about the office move and what the team will do there next month."
+
+
+@pytest.fixture(autouse=True)
+def without_an_api_key(monkeypatch):
+    """Recorded replies run unmetered only where no paid call is possible."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 def item(number, text=STRONG, host="arxiv.org", hours=1):

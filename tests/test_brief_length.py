@@ -3,10 +3,17 @@
 import pytest
 
 from src.brief_model import draft_candidate
-from src.prepared_brief import MAX_BRIEF_WORDS, prepare_brief
-from tests.offline_stage import stage
-from tests.test_editorial_v2 import DRAFT, ROW, SOURCE, client_for, reply
+from src.prepared_brief import prepare_brief
+from tests.test_editorial_v2 import DRAFT, ROW, SOURCE, client_for, reply, stage
 from tests.test_prepared_brief import _DRAFT, _EVIDENCE, _REVISION, _SOURCE
+
+MAX_BRIEF_WORDS = 300
+
+
+@pytest.fixture(autouse=True)
+def without_an_api_key(monkeypatch):
+    """Recorded replies run unmetered only where no paid call is possible."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 def prepare(words):

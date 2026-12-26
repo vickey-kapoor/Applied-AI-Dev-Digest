@@ -113,6 +113,8 @@ Overrides: `DIGEST_TIMEZONE` (`America/Chicago`), `DAILY_TARGET_HOUR` (`12`),
 To run by hand, use **Run workflow** on *Daily Applied AI Dev Digest* in the
 Actions tab; the guard still applies unless you tick **force**.
 
+Moving to the staged morning pipeline, or back, follows [CUTOVER.md](CUTOVER.md).
+
 ## Local development
 
 ```bash

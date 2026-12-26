@@ -15,15 +15,16 @@ from pathlib import Path
 
 import correction
 from archive import load
-from enforce import CONTEXT, EVENTS, current, enforce, inspect_tree, owner_approved
+from enforce import APPROVAL, CONTEXT, EVENTS, approval_runs, current, enforce, inspect_tree, owner_approved
 from measure import git
 from plan import POLICY
-from report import api
+from report import api, review
 from reviews import lineage
 from routine import spending
 
 REVIEW = "G07 review"
 NONE = "no evidence for this head"
+WAITING = "waiting for the owner's cost approval"
 
 
 def settled(head):
@@ -68,6 +69,20 @@ def evidence(pr, repo):
     return report, record, run
 
 
+def dispatch(repo, name, body):
+    subprocess.run(["gh", "api", "--input", "-", f"repos/{repo}/actions/workflows/{name}/dispatches"],
+                   input=json.dumps(body).encode(), check=True, capture_output=True, timeout=30)
+
+
+def ask(pr, repo):
+    """Ask the owner once for these changes, when nothing else is missing."""
+    number, head = pr["number"], pr["head"]["sha"]
+    if (not approval_runs(number, lineage(head))
+            and review(number, head, pr["base"]["sha"], codex=True)[0] == "PASS"):
+        dispatch(repo, APPROVAL, dict(ref="main", inputs=dict(pr=str(number), head=head)))
+    return WAITING
+
+
 def update(pr, repo, main):
     """Merge main into one ready but stale branch, then start its checks."""
     number, old = pr["number"], pr["head"]["sha"]
@@ -77,7 +92,7 @@ def update(pr, repo, main):
     except subprocess.SubprocessError:
         return "history unavailable"
     if cost and not owner_approved(pr, dict(pr=number, head=old)):
-        return "waiting for the owner's cost approval"
+        return ask(pr, repo)
     subprocess.run(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
                     "-f", "expected_head_sha=" + old], check=True, capture_output=True, timeout=30)
     return "updated" if start(number, repo, main, old) else "branch updated, checks not started"
@@ -96,9 +111,7 @@ def start(number, repo, main, old=None):
         return False
     inputs = dict(pr=str(number), base=main, candidate=new["merge_commit_sha"])
     for name, body in (("ci.yml", {}), ("quality.yml", dict(inputs=inputs))):
-        subprocess.run(["gh", "api", "--input", "-", f"repos/{repo}/actions/workflows/{name}/dispatches"],
-                       input=json.dumps(dict(body, ref=new["head"]["ref"])).encode(),
-                       check=True, capture_output=True, timeout=30)
+        dispatch(repo, name, dict(body, ref=new["head"]["ref"]))
     return True
 
 
@@ -130,7 +143,7 @@ def recheck(number, repo, main, may_update=True):
     except ValueError as reason:
         return str(reason)
     if protected and not owner_approved(live, record):
-        return "waiting for the owner's cost approval"
+        return ask(live, repo)
     enforce(report, record, run, repo, "merge" if api("")["allow_auto_merge"] else "check")
     return "accepted"
 
@@ -139,9 +152,10 @@ def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     tip = git("rev-parse", "HEAD")
-    labeled = "pull_request" in event
-    if labeled:
-        numbers = [event["pull_request"]["number"]]
+    # A label or an approval names one PR. Its failure must be visible.
+    one = (event.get("pull_request") or {}).get("number") or (event.get("inputs") or {}).get("pr")
+    if one:
+        numbers = [int(one)]
     else:
         numbers = sorted(pr["number"] for pr in api("/pulls?state=open&base=main&per_page=100"))
     failed = busy = False
@@ -156,7 +170,7 @@ def main():
             result, failed = type(error).__name__, True
         print(f"PR #{number}: {result}")
     # Expired evidence on an old PR must not turn every scheduled sweep red.
-    if failed and labeled:
+    if failed and one:
         raise SystemExit(1)
 
 

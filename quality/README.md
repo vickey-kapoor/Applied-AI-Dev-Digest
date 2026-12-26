@@ -43,7 +43,9 @@ Every PR merges on its own once these checks pass. The owner decides only on cos
 - **Live sending** is held to `tests/test_live_delivery_safety.py` and the existing claim, guard and wiring tests. The base copy of every test runs against the change, so one PR cannot alter both a rule and its test.
 - PR 142 remains manual under its separate pinned correction rules.
 
-To approve a cost, the owner applies the label `squash-<full 40-character head SHA>`, or approves another author's PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, self-authored approvals, comments and the auto-merge switch cannot approve a cost. The approval, like a Codex review, carries over clean merges of main. Any other new commit needs a new one.
+To approve a cost, the owner presses **Approve and deploy** on the "Approve a cost change" run. The recheck starts one such run for a head once everything else has passed. It waits in the `cost-approval` environment, where the owner is the required reviewer. The controller reads the decision from GitHub, so a run that was never held for approval counts for nothing. A rejection stands until the PR changes.
+
+Two older ways still work: the owner applies the label `squash-<full 40-character head SHA>`, or approves another author's PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, self-authored approvals, comments and the auto-merge switch cannot approve a cost. The approval, like a Codex review, carries over clean merges of main. Any other new commit needs a new one.
 
 **Recheck waiting pull requests** runs when a label is added and every 15 minutes. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
 

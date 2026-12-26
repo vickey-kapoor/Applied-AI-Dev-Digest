@@ -1,0 +1,66 @@
+{
+  "captured_at_utc": "2026-12-14T17:12:00Z",
+  "pr84_head_commit": "bc601e7cdd0b97ee39a60209517f9724c9b6b2f9",
+  "main_base_commit": "b2478cc31bcdee024ff99eb80eed1f4325657be8",
+  "pr83_reference_commit": "562804f3b79f9165069883f6a54785f5092d2359",
+  "verification_scope": "deterministic_artifacts_only",
+  "ci_run": {
+    "run_id": 49214963600,
+    "conclusion": "SUCCESS",
+    "duration_seconds": 28,
+    "tests_passed": 646
+  },
+  "frozen_dataset_checksums": {
+    "evals/dataset.json": {
+      "sha256_pr84_bc601e7": "39173cc593b2ed661df70cac73b54607b8a0f7d0c6ecfb9270b7b1f925cc5154",
+      "sha256_pr83_562804f": "39173cc593b2ed661df70cac73b54607b8a0f7d0c6ecfb9270b7b1f925cc5154",
+      "exact_match": true,
+      "bytes": 56178
+    },
+    "evals/holdout_dataset.json": {
+      "sha256_pr84_bc601e7": "fb1706d6af0c5e3bd84d030763f74a5465b4197f034b8f158c0c17d348347fdd",
+      "sha256_pr83_562804f": "fb1706d6af0c5e3bd84d030763f74a5465b4197f034b8f158c0c17d348347fdd",
+      "exact_match": true,
+      "bytes": 23950
+    },
+    "evals/adversarial_dataset.json": {
+      "sha256_pr84_bc601e7": "aaaf5ef1d1796c720d517162197ca6f9618c2d7587238b6ba75929f144cf7f36",
+      "sha256_pr83_562804f": "aaaf5ef1d1796c720d517162197ca6f9618c2d7587238b6ba75929f144cf7f36",
+      "exact_match": true,
+      "bytes": 17806
+    }
+  },
+  "deterministic_eval_results": {
+    "regression": {
+      "dataset": "applied_ai_digest_regression_v1",
+      "total_items": 40,
+      "relevant_total": 13,
+      "groundable_relevant_total": 8,
+      "selected_total": 13,
+      "candidate_gate_precision": 0.5384615384615384,
+      "groundable_relevant_recall": 0.875,
+      "all_relevant_recall": 0.5384615384615384
+    },
+    "holdout": {
+      "dataset": "applied_ai_digest_holdout_v1",
+      "total_items": 20,
+      "relevant_total": 6,
+      "groundable_relevant_total": 6,
+      "selected_total": 8,
+      "candidate_gate_precision": 0.75,
+      "groundable_relevant_recall": 1.0,
+      "all_relevant_recall": 1.0
+    },
+    "adversarial": {
+      "dataset": "applied_ai_digest_adversarial_v1",
+      "grounding_cases_passed": 12,
+      "grounding_cases_total": 12,
+      "ranker_cases_passed": 6,
+      "ranker_cases_total": 6,
+      "false_positive_merges": 0,
+      "dedup_cases_total": 5,
+      "starvation_failures": 0,
+      "starvation_cases_total": 1
+    }
+  }
+}

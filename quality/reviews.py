@@ -8,12 +8,12 @@ BOT = "chatgpt-codex-connector[bot]"
 SUMMARY = "<!-- codex-pull-request-review-summary -->"
 
 
-def threads_clear(number, unresolved):
+def threads_clear(number, unresolved, blockers=None):
     owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
     query = """query($owner:String!,$name:String!,$pr:Int!){
       repository(owner:$owner,name:$name){pullRequest(number:$pr){
         reviewThreads(first:100){pageInfo{hasNextPage}
-          nodes{isResolved comments(first:1){nodes{body}}}}
+          nodes{isResolved isOutdated comments(first:1){nodes{body databaseId}}}}
       }}
     }"""
     data = json.loads(subprocess.check_output([
@@ -22,12 +22,17 @@ def threads_clear(number, unresolved):
     threads = data["data"]["repository"]["pullRequest"]["reviewThreads"]
     if data.get("errors") or threads["pageInfo"]["hasNextPage"]:
         return False
+    clear = True
     for thread in threads["nodes"]:
         if not thread["isResolved"]:
             body = thread["comments"]["nodes"][0]["body"]
             if not re.match(r"^\*\*<sub><sub>!\[P[23] Badge\]", body) or re.search(r"\bP[01]\b", body):
-                return False
-    return bool(threads["nodes"]) or not unresolved
+                clear = False
+                ident = thread["comments"]["nodes"][0].get("databaseId")
+                if blockers is not None and type(ident) is int and ident > 0:
+                    label = "Outdated thread" if thread.get("isOutdated") else "Open thread"
+                    blockers.append(f"[{label}](https://github.com/{owner}/{name}/pull/{number}#discussion_r{ident})")
+    return clear and (bool(threads["nodes"]) or not unresolved)
 
 
 def decision(pr, effective, messages):
@@ -49,6 +54,8 @@ def decision(pr, effective, messages):
         return "BLOCKED", "Review dismissed"
     if type(state.get("has_unresolved_findings")) is not bool:
         return "BLOCKED", "Incomplete review"
-    if not threads_clear(pr["number"], state["has_unresolved_findings"]):
-        return "BLOCKED", "Unresolved or unclassified review thread"
+    blockers = []
+    if not threads_clear(pr["number"], state["has_unresolved_findings"], blockers):
+        detail = "Unresolved or unclassified review thread"
+        return "BLOCKED", " · ".join([detail, *blockers])
     return "PASS", summary["html_url"]

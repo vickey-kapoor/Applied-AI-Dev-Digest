@@ -51,3 +51,15 @@ Publication checks run automatically before each data push. Neither CHECK_PUBLIC
 The guarded publisher only accepts one commit directly on the fetched main tip, limited to the two existing regular JSON files under data/. It checks the schedule state and binds changed digest records to the current run, including quiet days. It runs pytest on a clean snapshot without the GitHub token in the child environment. It stages the tested SHA on a temporary digest-stage branch, records both results with links to the run and pushes that SHA without force. A rebase requires fresh verification. A rejected push may leave a staging branch for recovery. Inspect the durable claim and the staged data before any recovery. Never repeat a send to recover publication.
 
 These data-only commits have no PR. They use publication-specific evidence.
+
+## Calendar fixture verification for PR 142
+
+The current base harness restores existing tests before measurement. That is why the archived [PR 142 result](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/blob/quality-evidence/runs/51856476330-1.json) has a failing CLI assertion on both sides even though the proposed tests passed CI. This correction keeps those original measurements.
+
+The trusted base controller recognizes only PR 142's exact changes from 42df7e6 to 9f5246c. The allowed paths are the two calendar test modules and their two lesson records. The second pinned diff is the same change after the identical CLI clock fixture is already on main. No workflow inputs select test files. Both forms require the same final file digests. Other PRs use the ordinary frozen harness.
+
+1. Both sides run the entire frozen suite and the passing watchdog control. If the original clock is present, the only admissible failure on both sides is the specific inactive CLI return value. If the fixed clock is on main, both frozen suites must pass.
+2. Each side repeats all measurements from a fresh checkout with the two exact pinned test modules. Case IDs, dependencies, unrelated inputs, static findings and deterministic evaluation results must be preserved. Coverage cannot decrease. All corrected cases must pass.
+3. The report compares both pairs. The archive checks the two original files and replay digests, records the original failure fingerprint when present, and validates the actual integration tree. Existing security checks, history, independent review of the current head, manual merge and branch rules still apply.
+
+The controller cannot approve its own installation. The existing default branch runs its own policy. A failed installation check remains a blocker. After a trusted installation, update PR 142 from main and obtain fresh results before considering a manual merge. Unrelated changes, including application changes, belong in their own PRs.

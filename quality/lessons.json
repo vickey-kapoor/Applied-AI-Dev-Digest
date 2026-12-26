@@ -519,7 +519,7 @@
     "area": "governance",
     "requirement": "G03",
     "failed": "42df7e697c45d725c9ac70b86022230a81436d62",
-    "corrected": "c514aad4c042f5e34e90f826a01c282230e2fbba",
+    "corrected": "40b37875c425499dcac208b34fb7099db1d8c7fa",
     "observation": "After the live window closed, the CLI returned inactive instead of exercising the stale ledger error.",
     "invariant": "Supply an in-window clock to the real review path and verify both redacted failure and inactive success.",
     "test": "test_guards_window_stale_ledger_and_redacted_cli"

@@ -124,9 +124,8 @@ def test_preflight_reports_infrastructure_failure(env_vars, monkeypatch, capsys)
 
 def test_guards_propagate_shell_exit_codes():
     import subprocess
-    from pathlib import Path
-
     import sys
+    from pathlib import Path
 
     bash = "bash"
     if sys.platform == "win32":

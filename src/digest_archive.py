@@ -44,7 +44,14 @@ def ledger(raw: bytes) -> list[dict]:
         date.fromisoformat(row["date"])
         date.fromisoformat(_entry_local_date(row))
         status = row.get("delivery_status")
-        if status not in (None, "delivered", "skipped", "failed", "ambiguous_delivery"):
+        if status not in (
+            None,
+            "delivered",
+            "skipped",
+            "missed",
+            "failed",
+            "ambiguous_delivery",
+        ):
             raise ValueError("Unknown delivery outcome")
         if status and (status == "delivered") != row["telegram_sent"]:
             raise ValueError("Conflicting delivery outcome")
@@ -210,6 +217,7 @@ def validate_day(
         "top_paper_id",
         "papers_fetched",
         "abstention_reason",
+        "missed_reason",
         "canonical_event_id",
         "trigger_source",
     }:
@@ -227,7 +235,7 @@ def validate_day(
     ):
         raise ValueError("Missing run metadata")
     status = entry.get("delivery_status")
-    if status not in ("delivered", "ambiguous_delivery", "skipped"):
+    if status not in ("delivered", "ambiguous_delivery", "skipped", "missed"):
         raise ValueError("Expected a terminal digest outcome")
     if any(event.day != local_day for event in events):
         raise ValueError("Mixed audit dates")
@@ -251,9 +259,11 @@ def validate_day(
         if row["event_type"]
         in {"delivered", "ambiguous_delivery", "reconciled_delivered"}
     ]
-    if status == "skipped":
+    if (status == "missed") != ("missed_reason" in entry):
+        raise ValueError("Only a missed day has a missed reason")
+    if status in ("skipped", "missed"):
         if terminal or entry.get("top_paper_id") or entry.get("canonical_event_id"):
-            raise ValueError("Quiet day conflicts with delivery evidence")
+            raise ValueError("Undelivered day conflicts with delivery evidence")
     elif (
         len(terminal) != 1
         or terminal[0]["event_type"] != status
@@ -308,6 +318,15 @@ def validate_day(
                 papers_fetched=entry["papers_fetched"],
             )
         ]
+    elif status == "missed":
+        # An operational miss is not an abstention, so only the ledger has it.
+        if (
+            detail is not None
+            or not _text(entry["missed_reason"])
+            or entry.get("abstention_reason")
+        ):
+            raise ValueError("Invalid missed day")
+        result = []
     else:
         if detail is not None:
             raise ValueError("Uncertain delivery cannot publish a brief")

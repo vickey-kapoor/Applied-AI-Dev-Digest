@@ -5,8 +5,10 @@ the archive or raises, so a caller never mistakes missing history for a clear on
 """
 
 import json
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -33,6 +35,7 @@ from src.editorial_scope import BRIEF_NAMES
 from src.git_digest_archive import DigestArchive
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_get_raw
+from src.missed_day import read_missed
 from src.openai_call import unique_fields
 from src.pending_archive import enqueue_archive_event, pending_archive_events
 from src.preparation_state import read_preparation
@@ -121,6 +124,31 @@ def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
             }
         )
     return rows
+
+
+def _stage_missed(namespace: str, day: date, run_id: str, missed: dict) -> None:
+    prepared = read_preparation(namespace, day)
+    candidates = (
+        _candidates(namespace, day, prepared)
+        if prepared is not None and prepared["status"] == "ready"
+        else []
+    )
+    archive_batch.enqueue_day(
+        namespace,
+        day,
+        entry={
+            "date": day.isoformat(),
+            "local_date": day.isoformat(),
+            "run_at": missed["recorded_at"],
+            "workflow_run_id": run_id,
+            "papers_fetched": len(candidates),
+            "top_paper_id": "",
+            "telegram_sent": False,
+            "delivery_status": "missed",
+            "missed_reason": missed["reason"],
+        },
+        candidates=candidates,
+    )
 
 
 def _stage_day(
@@ -241,11 +269,15 @@ def settle_day(
     if fence is None:
         if pending:
             raise ValueError("Delivery events exist without their intent")
-        prepared = read_preparation(namespace, day)
         if not staged:
-            if prepared is None or prepared["status"] != "skipped":
+            missed = read_missed(namespace, day)
+            prepared = read_preparation(namespace, day)
+            if missed is not None:
+                _stage_missed(namespace, day, run_id, missed)
+            elif prepared is not None and prepared["status"] == "skipped":
+                _stage_day(namespace, day, run_id, prepared, ())
+            else:
                 return Settlement.NOTHING
-            _stage_day(namespace, day, run_id, prepared, ())
         archive_batch.replay_day(namespace, day, archive)
         return Settlement.SETTLED
 
@@ -271,6 +303,11 @@ def settle_day(
     replay_delivery_audit(namespace, day, archive.read_history, archive.write_history)
     if proof is None:
         _confirm_intent(namespace, intent, archive)
+    missed = read_missed(namespace, day)
+    if missed is not None and not _staged(namespace, day):
+        # The rejected attempts are archived now. Add the day they ended in.
+        _stage_missed(namespace, day, run_id, missed)
+        archive_batch.replay_day(namespace, day, archive)
     return Settlement.SETTLED
 
 
@@ -281,17 +318,21 @@ def settle_previous_days(
     today: date,
     now: datetime,
     run_id: str,
+    close_missed: Callable[[date], bool] = lambda _: False,
 ) -> None:
-    """Archive every earlier outcome before it can influence a new selection."""
+    """Archive every earlier outcome before it can influence a new selection.
+
+    The callback returns True after it records a day without any outcome as
+    missed, which adds one more record to archive.
+    """
     for back in range(SETTLE_DAYS, 0, -1):
-        settle_day(
-            namespace,
-            today - timedelta(days=back),
-            archive,
-            today=today,
-            now=now,
-            run_id=run_id,
+        day = today - timedelta(days=back)
+        settle = partial(
+            settle_day, namespace, day, archive, today=today, now=now, run_id=run_id
         )
+        settle()
+        if close_missed(day):
+            settle()
 
 
 def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
@@ -302,7 +343,7 @@ def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
         and (
             row["telegram_sent"]
             or row.get("delivery_status")
-            in {"delivered", "ambiguous_delivery", "skipped"}
+            in {"delivered", "ambiguous_delivery", "skipped", "missed"}
         )
         for row in rows
     )

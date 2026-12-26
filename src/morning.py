@@ -17,8 +17,8 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from src.collect_digest import collect_digest
-from src.collection_runner import SourceAdapter
+from src.collect_digest import collect_digest, collection_run_id
+from src.collection_runner import SourceAdapter, read_run
 from src.collection_schedule import expected_collection_slots
 from src.daily_snapshot import _CHICAGO, _LOOKBACK
 from src.delivery_intent import DeliveryIntent, read_delivery_intent
@@ -29,6 +29,7 @@ from src.editorial_v2 import run_editorial_preparation
 from src.fenced_delivery import deliver_with_intent
 from src.fetchers.expanded_registry import expanded_adapters
 from src.git_digest_archive import DigestArchive
+from src.missed_day import close_if_missed, read_missed
 from src.morning_archive import (
     LEGACY_LEDGER,
     Settlement,
@@ -116,6 +117,36 @@ def _slots(cutoff: datetime) -> tuple[datetime, ...]:
     return expected_collection_slots(cutoff - _LOOKBACK, cutoff, COLLECTION_TIMES)
 
 
+def _close_missed(
+    runtime: Runtime, day: date, closed_elsewhere: Callable[[], bool] = lambda: False
+) -> dict | None:
+    return close_if_missed(
+        NAMESPACE,
+        day,
+        runtime.now(),
+        preparation_closed=_instant(day, DELIVER_AT),
+        delivery_closed=_instant(day, DELIVERY_CLOSES),
+        closed_elsewhere=closed_elsewhere,
+    )
+
+
+def _operated(day: date) -> bool:
+    """Ignore days before this path collected evidence for that morning."""
+    start, end = _instant(day, time(0)), _instant(day, PREPARE_AT)
+    return read_preparation(NAMESPACE, day) is not None or any(
+        read_run(NAMESPACE, collection_run_id(slot)) is not None
+        for slot in expected_collection_slots(start, end, COLLECTION_TIMES)
+    )
+
+
+def _close_previous(runtime: Runtime, day: date) -> bool:
+    """Record a day that no delivery run ever closed. True means newly closed."""
+    if read_missed(NAMESPACE, day) is not None or not _operated(day):
+        return False
+    in_ledger = partial(day_is_closed, day, runtime.archive, runtime.legacy_ledger)
+    return _close_missed(runtime, day, in_ledger) is not None
+
+
 def _settle_previous(runtime: Runtime) -> bool:
     now = runtime.now()
     try:
@@ -125,6 +156,7 @@ def _settle_previous(runtime: Runtime) -> bool:
             today=_today(now),
             now=now,
             run_id=runtime.run_id,
+            close_missed=partial(_close_previous, runtime),
         )
     except Exception:
         return False
@@ -239,9 +271,12 @@ def recover(runtime: Runtime) -> dict:
             collect=lambda *_: False,
             prepare=retry,
             clock=runtime.now,
+            mark_missed=lambda _, missed: _close_missed(runtime, missed) is not None,
         ),
     )
     status: str = report.outcome
+    if status == "missed":
+        return _missed_report(runtime, day)
     if report.action is RecoveryAction.NONE or status in {
         "not_acquired",
         "no_longer_eligible",
@@ -256,9 +291,22 @@ def recover(runtime: Runtime) -> dict:
     return {"status": status, "action": report.action}
 
 
+def _missed_report(runtime: Runtime, day: date) -> dict:
+    missed = read_missed(NAMESPACE, day)
+    if missed is None:
+        raise RuntimeError("Missed delivery record disappeared")
+    return {
+        "status": "missed",
+        "reason": missed["reason"],
+        "archive_settled": _settle_today(runtime, day),
+    }
+
+
 def _history(
     runtime: Runtime, day: date, own: DeliveryIntent | None
 ) -> DeliveryHistory:
+    if read_missed(NAMESPACE, day) is not None:
+        return DeliveryHistory.TERMINAL
     if own is not None:
         # Both ledgers were read before the claim. The fence reader has just
         # confirmed that this attempt still owns the day.
@@ -282,32 +330,19 @@ def _closed_status(day: date) -> str:
 
 
 def _describe(
-    runtime: Runtime,
     day: date,
     result: DeliveryResult | DeliveryStop | DeliveryRefusal,
 ) -> str:
     if isinstance(result, DeliveryResult):
         return result.outcome.status.value
-    if result in {DeliveryStop.HISTORY_BLOCKED, DeliveryStop.CLAIM_HELD}:
-        prepared = read_preparation(NAMESPACE, day)
-        if prepared is not None and prepared["status"] == "skipped":
-            return "skipped"
-        return _closed_status(day)
-    if (
+    prepared = read_preparation(NAMESPACE, day)
+    if prepared is not None and prepared["status"] == "skipped":
+        return "skipped"
+    if result in {DeliveryStop.HISTORY_BLOCKED, DeliveryStop.CLAIM_HELD} or (
         result is DeliveryStop.OUTSIDE_WINDOW
-        and runtime.now() >= _instant(day, DELIVERY_CLOSES)
-        and read_delivery_intent(NAMESPACE, day) is None
+        and read_delivery_intent(NAMESPACE, day) is not None
     ):
-        prepared = read_preparation(NAMESPACE, day)
-        if prepared is not None and prepared["status"] == "skipped":
-            return "skipped"
-        return "missed_window"
-    if result is DeliveryStop.OUTSIDE_WINDOW and read_delivery_intent(NAMESPACE, day):
         return _closed_status(day)
-    if result is DeliveryRefusal.NOT_READY:
-        prepared = read_preparation(NAMESPACE, day)
-        if prepared is not None and prepared["status"] == "skipped":
-            return "skipped"
     return result.value
 
 
@@ -327,8 +362,14 @@ def deliver(runtime: Runtime) -> dict:
         transport=lambda payload, **guard: runtime.transport()(payload, **guard),
         authorize=runtime.active,
     )
+    if (
+        not isinstance(result, DeliveryResult)
+        and result is not DeliveryStop.SENDER_INACTIVE
+        and _close_missed(runtime, day) is not None
+    ):
+        return _missed_report(runtime, day)
     settled = _settle_today(runtime, day)
-    report = {"status": _describe(runtime, day, result), "archive_settled": settled}
+    report = {"status": _describe(day, result), "archive_settled": settled}
     if isinstance(result, DeliveryResult):
         report["claim_update_confirmed"] = result.claim_update_confirmed
     return report

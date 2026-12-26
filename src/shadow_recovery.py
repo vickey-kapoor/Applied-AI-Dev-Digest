@@ -39,6 +39,8 @@ class ShadowRecoveryAdapters:
     collect: Callable[[str, date, RecoveryLease], bool]
     prepare: Callable[[str, date, RecoveryLease], bool]
     clock: Callable[[], datetime]
+    # Return True once the missed day is durably recorded.
+    mark_missed: Callable[[str, date], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class ShadowRecoveryReport:
     action: RecoveryAction | None
     outcome: Literal[
         "observed",
+        "missed",
         "not_acquired",
         "completed",
         "no_longer_eligible",
@@ -112,6 +115,12 @@ def run_recovery(
         )
     except Exception:
         return ShadowRecoveryReport(day, None, "state_unavailable")
+    if action == RecoveryAction.MARK_MISSED and adapters.mark_missed is not None:
+        try:
+            recorded = adapters.mark_missed(namespace, day) is True
+        except Exception:
+            return ShadowRecoveryReport(day, action, "state_unavailable")
+        return ShadowRecoveryReport(day, action, "missed" if recorded else "observed")
     if action not in _RETRY:
         return ShadowRecoveryReport(day, action, "observed")
     try:

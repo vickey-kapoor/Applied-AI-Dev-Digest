@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  # Started by the recheck after it updates a branch.
+  workflow_dispatch:
   push:
     branches: [main]
 

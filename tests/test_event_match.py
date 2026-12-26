@@ -123,3 +123,43 @@ def test_identical_article_matches_but_an_identical_stub_does_not():
     two = "https://lab.example.org/b"
     assert len(assessed([source(1, one, article), source(2, two, article)])[0]) == 1
     assert len(assessed([source(1, one, "stub"), source(2, two, "stub")])[0]) == 2
+
+
+@pytest.mark.parametrize(
+    "shared",
+    [
+        "The source code is available on GitHub.",
+        "Today we are sharing an update from our research team",
+        "We are excited to share our latest work with the developer community.",
+    ],
+)
+def test_shared_opening_paragraph_does_not_merge_unrelated_stories(shared):
+    a = source(
+        1, LAB, f"Faster sandbox startup for remote agents\n{shared}\nWarm pools help."
+    )
+    b = source(
+        2, COPY, f"Measuring retrieval quality at scale\n{shared}\nNew judges agree."
+    )
+    assert len(assessed([a, b])[0]) == 2
+    # Delivering one must not suppress the other.
+    seen, result = assessed([a, b], delivered=[LAB])
+    assert seen == [b.revision]
+
+
+def test_page_without_a_title_does_not_match_on_its_first_paragraph():
+    shared = "Large models need careful evaluation before they reach production"
+    a = source(1, LAB, f"{shared}\nOur cache halves prompt latency for long sessions.")
+    b = source(2, COPY, f"{shared}\nReviewers disagreed about tracing failed tool use.")
+    assert len(assessed([a, b])[0]) == 2
+
+
+def test_only_titled_copies_with_shared_detail_match():
+    """The copy is found, and neither a shared opening nor a stock title is one."""
+    opening = "Today we are sharing an update from our research team"
+    lab = source(1, LAB, f"{TITLE}\n{opening}\n{BODY}")
+    copy = source(2, COPY, f"{TITLE}\n{opening}\n{BODY} More.")
+    other = source(3, COPY, f"Measuring retrieval at scale\n{opening}\nJudges agree.")
+    stock = source(4, COPY, f"{TITLE}\nReviewers disagreed about failed retrievals.")
+    assert len(assessed([lab, copy])[0]) == 1
+    assert len(assessed([lab, other])[0]) == 2
+    assert len(assessed([lab, stock])[0]) == 2

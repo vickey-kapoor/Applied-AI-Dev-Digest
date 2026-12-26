@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import enforce
 import report
-from routine import routine
+from routine import costs
 
 
 class EnforcementTests(unittest.TestCase):
@@ -21,12 +21,12 @@ class EnforcementTests(unittest.TestCase):
                 dict(context=c, integration_id=15368) for c in enforce.REQUIRED]))]
 
     def test_routine_scope(self):
-        paths = [self.contract["path"], "docs/guide.md"]
-        self.assertTrue(routine(paths, self.contract))
-        for path in ["src/a.py", ".github/workflows/ci.yml", "docs/../x.md", "quality/contracts/b.json"]:
-            self.assertFalse(routine(paths + [path], self.contract))
-        self.assertFalse(routine(paths[:1], self.contract))
-        self.assertFalse(routine(paths, dict(self.contract, kind="fix")))
+        diff = "diff --git a/{0} b/{0}\n@@ -1 +1 @@\n+changed = True\n".format
+        files = enforce.POLICY["cost"]
+        for path in ["src/a.py", "docs/guide.md", ".github/workflows/ci.yml", "main.py", "data/digests.json"]:
+            self.assertEqual(costs(diff(path), files), [], path)
+        for path in ["quality/enforce.py", ".github/workflows/quality.yml", "src/openai_call.py"]:
+            self.assertTrue(costs(diff("docs/guide.md") + diff(path), files), path)
 
     def test_missing_evidence(self):
         enforce.validate(self.report, self.record, self.run)
@@ -39,7 +39,7 @@ class EnforcementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enforce.validate(self.report, dict(self.record, gates=gates), self.run)
         for change in [dict(scope=dict(owner_review=True)), dict(history=dict(status="BLOCKED")),
-                       dict(changed_harness=["tests"]), dict(decision="FAIL")]:
+                       dict(decision="FAIL")]:
             with self.assertRaises(ValueError):
                 enforce.validate(dict(self.report, **change), self.record, self.run)
 

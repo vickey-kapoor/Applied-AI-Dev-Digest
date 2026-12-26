@@ -2,7 +2,7 @@
 
 Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". Only the archive stage
 runs with any switch value, because it cannot send and a rollback still has to
-finish earlier records. No workflow runs this module yet. Stage data has its own
+finish earlier records. The Morning digest workflow runs it. Stage data has its own
 namespace, while the daily claim is the same Redis record the current sender
 uses, so both can never send on one day.
 

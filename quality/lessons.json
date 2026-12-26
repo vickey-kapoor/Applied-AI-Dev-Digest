@@ -578,5 +578,16 @@
     "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
     "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
     "test": "test_unrelated_test_cannot_qualify_a_lesson"
+  },
+  {
+    "id": "144-copied-measurements",
+    "pr": 144,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "6971cb98ae17ddc9643915bed9fc819f167d1844",
+    "corrected": "592c79649be8539bba2b36a2f28175e665e0f213",
+    "observation": "Run 51881332269 attempt 2 copied both successful jobs with new IDs and attempt numbers. The report requested measurement-base-2 even though only attempt 1 uploaded measurements.",
+    "invariant": "Extend 88-attempts by binding a copied job to one completed successful original on the same run, head, side, runner and execution interval. Reject incomplete or ambiguous history.",
+    "test": "test_copied_measurements_use_original_artifacts"
   }
 ]

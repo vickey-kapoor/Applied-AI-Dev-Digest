@@ -18,6 +18,8 @@ The report rechecks the current Codex review and unresolved threads every 15 sec
 
 If only review blocked the result and the head and base are unchanged, open the report link when review clears. In the **Jobs** sidebar, click the [re-run icon](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job-in-a-workflow) beside **Test and evaluation evidence**, even when that job is green. With repository write access, the equivalent is `gh run rerun --job JOB_ID` using the number after `/job/` in that link. This reuses successful measurements from the same run and rechecks live review.
 
+GitHub can copy completed jobs into a later attempt without uploading their artifacts again. The report looks up the original execution for each copied measurement in the same run. If the job history is incomplete or ambiguous, rerun the full Quality evidence workflow on the unchanged revision.
+
 If the PR head or main changed, update the PR branch and wait for a new run against the current revisions. Rerunning the old job cannot update its original event or commit. If measurement artifacts expired, repeat the full checks on a fresh revision.
 
 The archive checks the security job on the same run and head, and reads the live review before publishing success. A successful report job means the report was generated. The two required checks on the PR determine whether it can merge.

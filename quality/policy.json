@@ -6,7 +6,7 @@
   "coverage_delta_minimum": 0,
   "required_suites": ["regression", "holdout"],
   "metrics": ["candidate_gate_precision", "groundable_relevant_recall", "all_relevant_recall"],
-  "cost": ["quality/policy.json", "quality/routine.py", "quality/pins.py", "quality/enforce.py", "quality/archive.py", "quality/recheck.py", ".github/workflows/quality.yml", ".github/workflows/archive-quality.yml", ".github/workflows/recheck-quality.yml", "src/openai_call.py", "src/model_budget.py", "evals/run_eval.py"],
+  "cost": ["quality/policy.json", "quality/routine.py", "quality/pins.py", "quality/enforce.py", "quality/archive.py", "quality/recheck.py", ".github/workflows/quality.yml", ".github/workflows/archive-quality.yml", ".github/workflows/recheck-quality.yml", ".github/workflows/approve-cost.yml", "src/openai_call.py", "src/model_budget.py", "evals/run_eval.py"],
   "areas": {
     "delivery": ["main.py", "src/digest_claim.py", "src/telegram_sender.py", "src/kv_client.py", "src/json_exporter.py", "src/schedule_guard.py", ".github/workflows/daily-news.yml"],
     "selection": ["main.py", "src/news_ranker.py", "src/openai_call.py", "src/fetch*", "src/topic_config.py"],

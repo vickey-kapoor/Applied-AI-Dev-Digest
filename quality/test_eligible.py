@@ -164,8 +164,30 @@ class Eligibility(unittest.TestCase):
             self.assertTrue(tests_retained(harmless, []))
 
 
+class ApprovalRequests(unittest.TestCase):
+    def test_request_must_be_mains_own_run_for_the_exact_head(self):
+        run = dict(id=9, display_title="Cost approval for PR #15 at " + "f" * 40, head_branch="main",
+                   event="workflow_dispatch", path=".github/workflows/approve-cost.yml")
+        others = [dict(run, **change) for change in (
+            dict(display_title="Cost approval for PR #1 at " + "f" * 40),
+            dict(display_title="Cost approval for PR #15 at " + "e" * 40),
+            dict(head_branch="topic"), dict(event="push"), dict(path=".github/workflows/ci.yml"))]
+        with patch("enforce.api", return_value=dict(total_count=6, workflow_runs=[*others, run])):
+            self.assertEqual(enforce.approval_runs(15, ["f" * 40]), [run])
+        # An old decision stays visible behind many newer requests.
+        first = dict(total_count=101, workflow_runs=[others[0]] * 100)
+        with patch("enforce.api", side_effect=[first, dict(total_count=101, workflow_runs=[run])]):
+            self.assertEqual(enforce.approval_runs(15, ["f" * 40]), [run])
+        with patch("enforce.api", side_effect=[first, dict(total_count=101, workflow_runs=[])]):
+            with self.assertRaises(ValueError):
+                enforce.approval_runs(15, ["f" * 40])
+
+
 class OwnerDecision(unittest.TestCase):
     def setUp(self):
+        asked = patch("enforce.approval_runs", return_value=[])
+        self.asked = asked.start()
+        self.addCleanup(asked.stop)
         self.owner = dict(type="User", id=41)
         self.head = "f" * 40
         self.record = dict(pr=15, head=self.head)
@@ -217,6 +239,28 @@ class OwnerDecision(unittest.TestCase):
         ):
             api.return_value = [approval, dict(approval, **change)]
             self.assertFalse(enforce.owner_approved(pr, self.record))
+
+    @patch("enforce.api")
+    def test_only_the_owners_own_approval_of_these_changes_counts(self, api):
+        pr = dict(self.pr, labels=[])
+        self.asked.return_value = [dict(id=9)]
+        row = dict(state="approved", user=self.owner, environments=[dict(name=enforce.ENVIRONMENT)])
+
+        def decided(*rows, then=()):
+            api.side_effect = [list(rows), list(then)]
+            return enforce.owner_approved(pr, self.record)
+
+        self.assertTrue(decided(row))
+        self.assertEqual(api.call_args_list[0].args, ("/actions/runs/9/approvals",))
+        for change in (dict(state="rejected"), dict(user=dict(id=1, type="User")),
+                       dict(user=dict(id=41, type="Bot")), dict(user=None),
+                       dict(environments=[dict(name="other")]), dict(environments=[])):
+            self.assertFalse(decided(dict(row, **change)), change)
+        self.assertFalse(decided())  # Never held for approval.
+        self.assertFalse(decided(row, dict(row, state="rejected")))
+        # A rejection also outranks an older label.
+        api.side_effect = [[dict(row, state="rejected")], [self.event]]
+        self.assertFalse(enforce.owner_approved(self.pr, self.record))
 
     @patch("enforce.api")
     def test_owner_label_after_old_review(self, api):

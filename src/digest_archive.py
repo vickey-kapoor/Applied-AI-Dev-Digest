@@ -190,6 +190,24 @@ def _candidates(day: str, candidates: list[dict]) -> list[dict]:
     return sorted(candidates, key=lambda row: row["id"])
 
 
+def _coverage(detail: object) -> dict[str, dict[str, str]]:
+    """Accept the source coverage of a quiet day. Older records have none."""
+    if detail is None:
+        return {}
+    coverage = (
+        detail.get("coverage")
+        if isinstance(detail, dict) and set(detail) == {"coverage"}
+        else None
+    )
+    if (
+        not isinstance(coverage, dict)
+        or not coverage
+        or not all(_text(k) and _text(v) for k, v in coverage.items())
+    ):
+        raise ValueError("Invalid source coverage")
+    return {"coverage": coverage}
+
+
 def validate_day(
     audit_history: bytes,
     *,
@@ -282,7 +300,7 @@ def validate_day(
     if status == "delivered":
         if (
             not detail
-            or set(detail)
+            or set(detail) - {"policy_version"}
             != {
                 "brief",
                 "focus_area",
@@ -293,6 +311,7 @@ def validate_day(
             or set(detail["brief"]) != {*DRAFT_FIELDS, "primary_source"}
             or not all(_text(v) for v in detail["brief"].values())
             or detail["grounding_passed"] is not True
+            or ("policy_version" in detail and not _text(detail["policy_version"]))
             or not _text(detail["provenance"])
             or not _text(entry.get("canonical_event_id"))
             or not re.fullmatch("[0-9a-f]{64}", detail["evidence_revision"])
@@ -309,13 +328,14 @@ def validate_day(
             dict(detail, date=day, canonical_event_id=entry["canonical_event_id"])
         ]
     elif status == "skipped":
-        if detail is not None or events or not _text(entry.get("abstention_reason")):
+        if events or not _text(entry.get("abstention_reason")):
             raise ValueError("Invalid quiet day")
         result = [
             dict(
                 date=day,
                 abstention_reason=entry["abstention_reason"],
                 papers_fetched=entry["papers_fetched"],
+                **_coverage(detail),
             )
         ]
     elif status == "missed":

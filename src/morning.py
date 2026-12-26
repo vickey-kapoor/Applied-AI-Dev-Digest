@@ -277,6 +277,12 @@ def recover(runtime: Runtime) -> dict:
     status: str = report.outcome
     if status == "missed":
         return _missed_report(runtime, day)
+    if report.action is RecoveryAction.RECONCILE_ARCHIVE:
+        settled = _settle_today(runtime, day)
+        return {
+            "status": "archived" if settled else "archive_unsettled",
+            "action": report.action,
+        }
     if report.action is RecoveryAction.NONE or status in {
         "not_acquired",
         "no_longer_eligible",

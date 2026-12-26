@@ -155,7 +155,7 @@ def test_delivered_day_is_published_once_and_clears_pending_work(setup):
     assert len(archived(remote, "delivery_audit.jsonl").splitlines()) == 2
     detail = json.loads(archived(remote, "digest_history.jsonl"))
     assert detail["brief"]["primary_source"] == URL
-    assert "policy v2" in detail["provenance"]
+    assert "verifier checks" in detail["provenance"]
     head = git(remote, "rev-parse", "digest-state")
     assert settle(module, archive) == "settled"
     assert git(remote, "rev-parse", "digest-state") == head

@@ -174,6 +174,10 @@ def _stage_day(
             delivery_status="skipped",
             abstention_reason=prepared["reason"],
         )
+        snapshot = read_snapshot(namespace, day)
+        if snapshot is None:
+            raise ValueError("Quiet day lost its source coverage")
+        detail = {"coverage": snapshot["inputs"]["coverage"]}
     else:
         # Earlier attempts on this day can only be proven non-deliveries.
         (terminal,) = [
@@ -205,9 +209,9 @@ def _stage_day(
                     for short, name in BRIEF_NAMES.items()
                 },
                 "focus_area": editorial["focus_area"],
+                "policy_version": editorial["policy_version"],
                 "provenance": (
                     f"{source['extraction_method']}; "
-                    f"policy {editorial['policy_version']}; "
                     f"verifier {prepared['verifier_version']}"
                 ),
                 "grounding_passed": editorial["grounding_report"][

@@ -124,6 +124,17 @@
     "test": "test_effective_reviews"
   },
   {
+    "id": "144-thread-refresh",
+    "pr": 144,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "40b37875c425499dcac208b34fb7099db1d8c7fa",
+    "corrected": "821614a07bc91addb77462c81fd6fadf9d32e30c",
+    "observation": "A blocking thread ended the report immediately even when resolved during the existing review wait.",
+    "invariant": "Extend 88-reviews by checking live thread state within the original wait budget and rejecting stale revisions or unresolved findings.",
+    "test": "test_thread_rechecked_in_existing_wait"
+  },
+  {
     "id": "88-attempts",
     "pr": 88,
     "area": "governance",

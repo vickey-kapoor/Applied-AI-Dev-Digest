@@ -39,7 +39,7 @@ from src.digest_archive import (
 )
 from src.digest_claim import PREPARED_OWNER, claim_key, settle_open_claim
 from src.editorial_scope import BRIEF_NAMES
-from src.event_match import _headlines, same_event
+from src.event_match import _headline, same_event
 from src.git_digest_archive import DigestArchive
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_get_raw
@@ -128,8 +128,8 @@ def _ledger_id(canonical: str, source_url: str) -> str:
 
 def _title(record: dict[str, str | bool]) -> str:
     """Take the headline from the evidence. Later copies are matched against it."""
-    headlines = _headlines(str(record["evidence"]))
-    title = headlines[0][:_MAX_TITLE].strip() if headlines else ""
+    headline, _ = _headline(str(record["evidence"]))
+    title = headline[:_MAX_TITLE].strip()
     return title or str(record["canonical_id"])
 
 

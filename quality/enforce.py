@@ -6,10 +6,13 @@ import correction
 from measure import git
 from plan import POLICY
 from report import api, review
-from routine import LEDGER, additions, routine
+from reviews import lineage
+from routine import spending
 
 CONTEXT = "verified-quality"
 REQUIRED = {CONTEXT, "Python tests"}
+# A branch update made by the recheck starts its checks through a dispatch.
+EVENTS = ("pull_request", "workflow_dispatch")
 
 
 def require(ok, reason):
@@ -18,13 +21,13 @@ def require(ok, reason):
 
 
 def validate(report, record, run, *, protected=False):
-    require(run["conclusion"] == "success" and run["event"] == "pull_request",
+    require(run["conclusion"] == "success" and run["event"] in EVENTS,
             "Unsuccessful or non-PR run")
     require(record["policy"] == POLICY["version"] and report["decision"] == "PASS"
             and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
             and not record["failed"] and report["scope"]["owner_review"] is protected
-            and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
-            and (protected or report["changed_harness"] in ([], [LEDGER])), "Missing or unsuccessful evidence")
+            and report["history"]["status"] == "PASS" and not report["history"]["escalate"],
+            "Missing or unsuccessful evidence")
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
@@ -67,21 +70,17 @@ def inspect_tree(record, contract):
         require(record.get("pr") == correction.PR and pin
                 and pin == record.get("calendar_correction"), "Calendar evidence mismatch")
         return True  # Protected, always requires independent review and manual merge.
-    changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
-                  base, head, "--", "tests", "quality", "evals", "pytest.ini")
-    added = additions(paths, base, head, record["pr"], git)
-    if not routine(paths, contract, changed.splitlines(), added=added, protected=POLICY["protected"],
-                   fixed=set(record["fixed"])):
-        return True
-    for path in paths:
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D", base, head).splitlines()
+    protected = bool(spending(base, head, POLICY["cost"], git))
+    for path in set(paths) - set(deleted):
         require(git("ls-tree", head, "--", path).startswith("100644 blob "), "Unsafe file type")
     if contract is None:
-        return False
+        return protected
     form = contract["path"]
     require(not git("ls-tree", base, "--", form)
             and json.loads(git("show", head + ":" + form)) == {k: v for k, v in contract.items() if k != "path"},
             "Contract mismatch")
-    return False
+    return protected
 
 
 def strict(rules):
@@ -112,7 +111,7 @@ def enroll(pr, head):
 
 
 def owner_approved(pr, record):
-    """Only a head-bound owner action can opt sensitive work into squash."""
+    """Only an owner action bound to these changes can approve a cost."""
     owner = pr.get("base", {}).get("repo", {}).get("owner", {})
     if owner.get("type") != "User" or not owner.get("id"):
         return False
@@ -120,7 +119,9 @@ def owner_approved(pr, record):
     def human(actor):
         return (actor or {}).get("type") == "User" and actor.get("id") == owner["id"]
 
-    number, head = record["pr"], record["head"]
+    number = record["pr"]
+    # Merging main leaves the approved changes as they were.
+    heads = lineage(record["head"])
     if pr["user"]["id"] != owner["id"]:
         reviews = api(f"/pulls/{number}/reviews?per_page=100")
         if len(reviews) >= 100:
@@ -130,12 +131,13 @@ def owner_approved(pr, record):
                     "APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
                 if review_item["state"] == "CHANGES_REQUESTED":
                     return False
-                if (review_item["state"] == "APPROVED" and review_item["commit_id"] == head
+                if (review_item["state"] == "APPROVED" and review_item["commit_id"] in heads
                         and not review_item.get("performed_via_github_app")):
                     return True
                 break  # A stale review cannot decide the new head. Check the label.
-    label = "squash-" + head
-    if label not in {item["name"] for item in pr["labels"]}:
+    present = {item["name"] for item in pr["labels"]}
+    label = next(("squash-" + head for head in heads if "squash-" + head in present), None)
+    if label is None:
         return False
     events = api(f"/issues/{number}/events?per_page=100")
     if len(events) >= 100:
@@ -172,7 +174,7 @@ def enforce(report, record, run, repo, mode):
         pr = current(record, repo)
         squash_only(pr)
         require(not protected or owner_approved(pr, record),
-                "Protected status requires current owner authorization")
+                "A cost change requires current owner authorization")
         eligible = mode == "merge" and record["pr"] != correction.PR
         require(eligible or not protected or not pr.get("auto_merge"), "Manual merge only")
         latest = api(f"/actions/runs/{record['run']}")

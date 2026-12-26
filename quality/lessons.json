@@ -622,5 +622,16 @@
     "observation": "Run 51881332269 attempt 2 copied both successful jobs with new IDs and attempt numbers. The report requested measurement-base-2 even though only attempt 1 uploaded measurements.",
     "invariant": "Extend 88-attempts by binding a copied job to one completed successful original on the same run, head, side, runner and execution interval. Reject incomplete or ambiguous history.",
     "test": "test_copied_measurements_use_original_artifacts"
+  },
+  {
+    "id": "146-papers-page",
+    "pr": 146,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "69a2032049d9f5b7c05f3530a2c39b56db73c235",
+    "corrected": "06f442eed8b16136542f10ef3ea77c2fffd6f4e3",
+    "observation": "The papers adapter omitted entries past row 50 of a daily listing because it relied on the API default page size and reported success.",
+    "invariant": "Request the documented maximum listing size and fail the source closed when a listing fills the page.",
+    "test": "test_papers_beyond_default_page_are_collected"
   }
 ]

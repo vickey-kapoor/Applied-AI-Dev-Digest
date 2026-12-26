@@ -1,10 +1,12 @@
 """Compare measurements without importing candidate code. Decisions are advisory."""
 from collections import Counter
 import json
+import os
 import re
 
+from history import fingerprint
 from measure import git, digest
-from routine import routine
+from routine import additions, routine
 from plan import LESSONS, POLICY, ROOT, plan
 
 
@@ -98,8 +100,9 @@ def compare(base, head, candidate, a, b):
     paths = git("diff", "--no-renames", "--name-only", base, candidate).splitlines()
     scope = plan(paths)
     contract = contract_for(base, candidate)
+    added = additions(paths, base, candidate, int(os.environ.get("PR_NUMBER") or 0), git)
     lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
-                                  governance=row["area"] == "governance") for row in LESSONS}
+                                  governance=row["area"] == "governance") for row in [*LESSONS, *added]}
     mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
               for name in (contract or {}).get("tests", [])}
     green = {"PASS", "RED_TO_GREEN"}
@@ -112,7 +115,9 @@ def compare(base, head, candidate, a, b):
               for k in ("lint", "types", "format")}
     touched = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
-    scope["owner_review"] = not routine(paths, contract, touched)
+    fixed = [k for k, v in a["cases"].items() if v == "failure" and b["cases"].get(k) == "passed"]
+    scope["owner_review"] = not routine(paths, contract, touched, added=added,
+                                        protected=POLICY["protected"], fixed={fingerprint(k) for k in fixed})
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate
             and a["cases"].keys() <= b["cases"].keys()
@@ -137,6 +142,5 @@ def compare(base, head, candidate, a, b):
             "changed_harness": touched, "metrics": results, "new_static": static,
             "coverage": [a["coverage"], b["coverage"]], "changed_lines": changed,
             "counts": [dict(Counter(o["cases"].values())) for o in (a, b)],
-            "red_to_green": [k for k, v in a["cases"].items()
-                             if v == "failure" and b["cases"].get(k) == "passed"],
+            "red_to_green": fixed,
             "failed": [k for k, v in b["cases"].items() if v != "passed"]}

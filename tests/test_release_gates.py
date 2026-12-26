@@ -124,12 +124,21 @@ def test_preflight_reports_infrastructure_failure(env_vars, monkeypatch, capsys)
 
 def test_guards_propagate_shell_exit_codes():
     import subprocess
+    import sys
     from pathlib import Path
+
+    bash = "bash"
+    if sys.platform == "win32":
+        # Windows System32 bash.exe launches WSL, which may have no distribution.
+        git_exec = subprocess.check_output(["git", "--exec-path"], text=True).strip()
+        git_bash = Path(git_exec).parents[2] / "bin" / "bash.exe"
+        if git_bash.is_file():
+            bash = str(git_bash)
 
     workflow = Path(".github/workflows/daily-news.yml").read_text()
     for command in ("src.digest_claim check", "src.schedule_guard check daily"):
         line, = [line for line in workflow.splitlines() if f"python3 -m {command}" in line]
-        result = subprocess.run(["bash", "-c", "python3() { return 17; }\n" + line + "\nexit 0"])
+        result = subprocess.run([bash, "-c", "python3() { return 17; }\n" + line + "\nexit 0"])
         assert result.returncode == 17
 
 

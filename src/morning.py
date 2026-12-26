@@ -9,8 +9,8 @@ uses, so both can never send on one day.
 Only preparation can pay for model calls. It needs OPENAI_API_KEY and the approved
 DIGEST_DAILY_MODEL_BUDGET_USD and DIGEST_MONTHLY_MODEL_BUDGET_USD. There are no
 defaults: without both amounts nothing is spent and the stage reports
-budget_refused. The recover stage repeats a failed preparation under the same
-caps, so a recovery job without these values cannot repair one.
+budget_refused. The recover stage can repeat a failed preparation, so it gets the
+same key and amounts and shares the same spending record. No other stage does.
 
 Change the source roster only between days. A repeated collection slot refuses a
 source set that differs from the one it started with.

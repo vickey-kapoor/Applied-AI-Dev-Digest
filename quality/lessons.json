@@ -633,5 +633,16 @@
     "observation": "The papers adapter omitted entries past row 50 of a daily listing because it relied on the API default page size and reported success.",
     "invariant": "Request the documented maximum listing size and fail the source closed when a listing fills the page.",
     "test": "test_papers_beyond_default_page_are_collected"
+  },
+  {
+    "id": "149-anthropic-chunks",
+    "pr": 149,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "404e42617a414d54c02638d40eb0460819b4e8d8",
+    "corrected": "e3d1913b2a07af07400f7bbce89a0c53fcd0762a",
+    "observation": "The Anthropic listing scan stopped at the first streamed chunk with posts, so newer posts in later chunks were missed while source health reported success.",
+    "invariant": "Read every chunk, keep the most complete copy of each post, and report a listing as incomplete when the page shows a newer post that could not be read.",
+    "test": "test_newest_post_in_a_later_chunk_is_returned"
   }
 ]

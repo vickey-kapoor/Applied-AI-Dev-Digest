@@ -1,5 +1,7 @@
 # Five-day digest shadow run
 
+> **Discontinued.** No further shadow rehearsals are planned. Leave every shadow flag off, including `PHASE4_SHADOW_ENABLED`. The rest of this page is kept as a reference for the shadow code.
+
 Collect real public-source evidence into isolated shadow Redis for five consecutive America/Chicago dates. Prepare with reviewed, recorded model replies and observe delivery eligibility. Keep the daily production workflow and external dispatcher on their existing schedule.
 
 ## Before starting
@@ -43,6 +45,8 @@ To halt the shadow run, unset or set all five flags to `false` and cancel in-pro
 
 ## Phase 4 scheduled rehearsal
 
+The procedure below covers local operator mode. The [cloud operator](CLOUD_OPERATOR.md) and verification modes are pinned to December 19–23, 2026 in [the schedule](../src/phase4_schedule.py). That window has ended. Changing `PHASE4_START_DATE` alone cannot schedule another cloud rehearsal.
+
 Use this procedure separately from the manual V1 procedure above. Keep the legacy shadow flags off. Leave daily-news.yml unchanged. The four workflows require main, DELIVERY_DRY_RUN=true and PHASE4_SHADOW_ENABLED=true. Do not enable until the readiness probe, isolation and input review are complete. Set SHADOW_REDIS_EXPECTED_IDENTITY in both environments. Only digest-shadow-readonly receives the read-only token and it receives no writer token.
 
 1. Choose PHASE4_START_DATE (YYYY-MM-DD in Chicago). The next four dates are included. Outside the window the runner exits before Redis access. Turn PHASE4_SHADOW_ENABLED off after the fifth date or immediately on any isolation concern. Cancel outstanding jobs when stopping. Retain reports and restart with a fresh window if a date is missing.
@@ -51,4 +55,23 @@ Use this procedure separately from the manual V1 procedure above. Keep the legac
 4. Process at 05:00 and 05:45 against the same 05:00 cutoff. Recover at 06:30 and 07:05 with one leased preparation retry per date. Ready and quiet outcomes are validated without replacement. No post-cutoff collection or model API is used during recovery.
 5. Observe at 07:30 and 07:45 via scheduled dry runs. Dispatch is also available within a stage window. Both observations are GET-only. Compare actual observation time, snapshot ID and eligible payload hash between slots. Inactive seasonal triggers do not count. Investigate late, missing, held, failed or inconsistent results. Record each date against the acceptance checklist above. No claim, send or archive write is authorized.
 
-Run python -m pytest tests/test_phase4.py for the synthetic five-date rehearsal. This does not establish scheduler reliability, live model quality, non-blog source coverage or five real days of operating evidence. External scheduling and production cutover remain separate decisions.
+Run `python -m pytest tests/test_phase4.py` for the synthetic five-date rehearsal. This does not establish scheduler reliability, live model quality, non-blog source coverage or five real days of operating evidence. External scheduling and production cutover remain separate decisions.
+
+### Optional source coverage
+
+The scheduled rehearsal uses curated blogs. The [expanded registry guide](EXPANDED_SOURCES.md) describes a separate opt-in rehearsal with changelogs, Hugging Face Daily Papers and GitHub releases. On revisions containing that registry, replay the fixtures offline with `python -m pytest tests/test_expanded_registry.py tests/test_release_pagination.py`.
+
+Start a fresh rehearsal when changing the source set. Pass the same adapters to collection, review and preparation, including retries. Keep the shadow store isolated. A partial release scan leaves the source incomplete even if it found recent releases.
+
+### Troubleshoot an unavailable stage
+
+When the Phase 4 CLI catches an exception, it exits with code 1 and prints `{"status":"unavailable"}`. Revisions with [redacted diagnostics](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/pull/138), including current main, may add an `error` field. Record the stage, slot, revision and code. Keep raw inputs, tokens and exception text out of reports.
+
+| Example code | What to check |
+|---|---|
+| `reviewed_input_hash_mismatch` | Compare the exact UTF-8 input with the reviewed version, including whitespace and line endings. |
+| `reviewed_history_scope_mismatch` | Verify the shadow namespace and history date for the slot. Preserve the reviewed delivery history. |
+| `shadow_environment_invalid` or `shadow_store_identity_mismatch` | Stop and recheck the isolated endpoint, stage credentials and expected identity before retrying. |
+| `collection_manifest_missing` or `snapshot_missing` | Inspect the preceding stage for the same date and cutoff. Keep post-cutoff data out of the frozen pool. |
+| `stale_retry_slot` | Check the original slot and the dispatch time. Do not move the retry into another slot. |
+| No `error` field | Use the stage report and workflow metadata. An absent code does not identify the cause. |

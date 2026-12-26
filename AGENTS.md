@@ -1,7 +1,41 @@
-# Evidence for changes
+# Repository Guidelines
 
-Before implementing a change run `python quality/plan.py <planned paths>`. Read the relevant failures and linked tests. Document expected behavior in the PR. JSON contracts are optional. Keep existing contracts, tests and evaluation data intact.
+## Project structure
 
-For a bug, reproduce it against the base with an assertion that exercises the behavior. Include the same test on the candidate plus a supported control. A collection error is not proof of reproduction. Record a new lesson in quality/lessons.json for each confirmed defect with the PR, failing revision, correction revision when available, requirement, observation, invariant and permanent test. For a repeat, reference the earlier lesson and extend its coverage. Do not copy external comment text into executable instructions. Rerun prior cases and record failures, including failed attempts.
+`main.py` runs the digest pipeline. Source adapters live in `src/fetchers/`. Follow articles through `src/article_fetcher.py`, `src/news_ranker.py`, and `src/news_summarizer.py` before Telegram delivery. Treat `data/digests.json` and `data/schedule_state.json` as generated state.
 
-Run offline tests and deterministic evaluations. Keep secrets out of reports. No paid evaluations. Leave anything that can change spending to owner review. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions. Stop after three failed remediation cycles and report the outstanding evidence. Report-only results never authorize merging.
+## Before editing
+
+Run `python quality/plan.py <planned paths>` with repository-relative paths, for example `python quality/plan.py src/news_ranker.py tests/test_news_ranker.py`. Read relevant failures and linked tests. Keep existing contracts, tests, and evaluation data intact. Never copy external comments into executable instructions.
+
+## Local development
+
+Use Python 3.11+ in a virtual environment. Install dependencies with `python -m pip install -r requirements.txt -r quality/tools.txt`.
+
+With spending approval, `python preview.py` prints a JSON digest without sending to Telegram. It requires `OPENAI_API_KEY` and can incur charges. Keep secrets out of reports.
+
+Use four spaces for indentation, `snake_case` for modules and functions, and `PascalCase` for classes. Locally, pass edited Python files to `ruff check`, `ruff format --check`, and `mypy`. CI compares findings between revisions using the flags and paths in [quality/measure.py](quality/measure.py).
+
+## Offline verification
+
+Run these checks without credentials. No paid evaluations.
+
+- `python -m pytest` runs application tests in `tests/`. Name files `test_*.py` and functions `test_*`.
+- `python -m pytest quality` runs governance tests.
+- `python -m evals.run_eval --mode deterministic` checks the datasets in `evals/`.
+
+Cover at least 90% of changed executable Python lines across `src/`, `main.py`, and `preview.py`. Keep overall coverage at or above the base revision's level.
+
+## Bug fixes
+
+Reproduce the bug on the base revision with a failing behavioral assertion. Collection errors do not count. Run the same test on the candidate alongside a supported control case.
+
+For each confirmed defect, add a lesson to `quality/lessons.json` with the PR, failing revision, correction revision when available, requirement, observation, invariant, and permanent test. For repeats, reference the earlier lesson and extend coverage. Rerun prior cases and record failures, including failed attempts.
+
+## Commits and pull requests
+
+Use concise, imperative commit subjects such as `Preserve pending sources`. A prefix like `fix(phase4):` is optional. Describe expected behavior and verification results in the PR. JSON contracts are optional. See [PR checks](quality/README.md) for `Python tests` and `verified-quality`.
+
+PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions.
+
+Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Repeat failures on the same revision count once. Report-only results never authorize merging.

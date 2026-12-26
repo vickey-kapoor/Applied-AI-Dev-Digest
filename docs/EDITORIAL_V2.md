@@ -42,6 +42,16 @@ The drafting prompt asks for 180 to 250 words. `MAX_BRIEF_WORDS` in `src/prepare
 
 The same atomic write that stores the verified Telegram payload also records the decisions by revision, selected event, focus area, artifact check and structured brief under `editorial`. The model provides six narrative fields. Trusted code attaches the seventh field from the collected source. Use `BRIEF_NAMES` in `src/editorial_scope.py` to map the archive and renderer's short keys to the V2 schema. Never reconstruct the delivery payload from a later generation. No raw evidence or model quotes are included in the decision log.
 
+## Spending cap
+
+`src/model_budget.py` meters every request made with a real client. Set `DIGEST_DAILY_MODEL_BUDGET_USD` to the approved amount in dollars per Chicago day. While it is unset, empty, zero or malformed, no paid request is sent and preparation fails with `budget_refused`.
+
+Before each request the meter reserves its worst possible cost in Redis: the prompt's size in bytes as tokens plus the full reply ceiling, at the prices in `PRICES`. A request that could pass the cap is refused before it is sent. The reported usage then replaces the reservation. If a request times out, crashes or reports no usage, the whole reservation stays counted. Retries on the same day share the cap, and the SDK's own retries are off. A model without a listed price is refused, so update `PRICES` when changing models.
+
+The cap must leave room for the reservations, which are larger than normal spending. The first assessment batch reserves about $0.23, so a lower cap blocks every full batch. The prepared, skipped or failed record stores `usage`: requests, tokens and cost by stage and model for the whole day.
+
+This meter covers `run_editorial_preparation` only. The current daily sender is not changed.
+
 ## Offline verification
 
 Run from the project root.

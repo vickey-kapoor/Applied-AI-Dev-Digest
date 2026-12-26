@@ -7,9 +7,11 @@ from functools import partial
 from openai import OpenAI
 
 from src.brief_model import draft_candidate
+from src.daily_snapshot import _CHICAGO
 from src.editorial_model import assess_editorial_pool
-from src.editorial_scope import VERSION, VERIFIER_VERSION
+from src.editorial_scope import VERIFIER_VERSION, VERSION
 from src.editorial_selection import EditorialAssessment
+from src.model_budget import DailyBudget
 from src.preparation_stage import PreparationStageResult, run_preparation
 from src.prepare_snapshot import PreparationEvidence
 
@@ -43,7 +45,17 @@ def run_editorial_preparation(
     read_delivered_identities: Callable[[str], Collection[str]],
     lease_for: timedelta = timedelta(minutes=10),
 ) -> PreparationStageResult:
-    """Assess a frozen pool, then publish one grounded brief or a quiet day."""
+    """Assess a frozen pool, then publish one grounded brief or a quiet day.
+
+    A real client is always metered, so it cannot spend without a configured
+    daily budget. Recorded replies used offline cost nothing and stay unmetered.
+    """
+    assessor, drafter = client, client
+    budget = None
+    if isinstance(client, OpenAI):
+        budget = DailyBudget(namespace, cutoff.astimezone(_CHICAGO).date())
+        assessor = budget.client(client, "assessment")
+        drafter = budget.client(client, "draft")
     return run_preparation(
         namespace,
         cutoff,
@@ -54,7 +66,8 @@ def run_editorial_preparation(
         lease_for=lease_for,
         clock=clock,
         read_delivered_identities=read_delivered_identities,
-        assess=partial(assess_in_batches, client),
-        draft=partial(draft_candidate, client, v2=True),
+        assess=partial(assess_in_batches, assessor),
+        draft=partial(draft_candidate, drafter, v2=True),
         assessment_limit=ASSESSMENT_LIMIT,
+        read_usage=None if budget is None else budget.usage,
     )

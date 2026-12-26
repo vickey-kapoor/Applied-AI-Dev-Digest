@@ -11,6 +11,7 @@ from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
 from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.event_match import is_secondary, same_event
+from src.model_budget import BudgetRefused
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
 
@@ -246,6 +247,8 @@ def prepare_evidence(
         ranked = rank_assessed_candidates(
             evidence.keys(), assessments, collection_complete=collection_complete
         )
+    except BudgetRefused:
+        return PreparationResult("failed", "budget_refused", snapshot_id)
     except Exception:
         return PreparationResult("failed", "assessment_failed", snapshot_id)
 
@@ -259,6 +262,10 @@ def prepare_evidence(
         source = evidence[revision]
         try:
             proposed = draft(source)
+        except BudgetRefused:
+            return PreparationResult(
+                "failed", "budget_refused", snapshot_id, tuple(attempts)
+            )
         except Exception:
             if v2:
                 return PreparationResult(

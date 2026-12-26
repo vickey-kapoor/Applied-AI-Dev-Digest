@@ -71,9 +71,12 @@ def _commit(
     result: PreparationResult,
     snapshot_id: str,
     verifier_version: str,
+    usage: dict | None = None,
 ) -> PreparationStageResult:
     if result.snapshot_id not in (None, snapshot_id):
-        saved = record_failure(lease, finished_at, reason="snapshot_changed")
+        saved = record_failure(
+            lease, finished_at, reason="snapshot_changed", usage=usage
+        )
         status = PreparationStageResult("failed", "snapshot_changed", snapshot_id)
     elif result.status == "ready" and result.brief is not None:
         saved = publish_ready(
@@ -83,6 +86,7 @@ def _commit(
             evidence_revision=result.brief.evidence_revision,
             verifier_version=verifier_version,
             editorial=result.editorial,
+            usage=usage,
         )
         status = PreparationStageResult("ready", "verified", snapshot_id)
     elif result.status == "skipped":
@@ -93,7 +97,11 @@ def _commit(
             else "no_verified_candidate"
         )
         saved = record_skip(
-            lease, finished_at, reason=reason, editorial=result.editorial
+            lease,
+            finished_at,
+            reason=reason,
+            editorial=result.editorial,
+            usage=usage,
         )
         status = PreparationStageResult("skipped", reason, snapshot_id)
     else:
@@ -105,12 +113,13 @@ def _commit(
             "empty_collection",
             "assessment_failed",
             "draft_failed",
+            "budget_refused",
             "no_verified_candidate",
         }
         reason = (
             result.reason if result.reason in known_failures else "preparation_failed"
         )
-        saved = record_failure(lease, finished_at, reason=reason)
+        saved = record_failure(lease, finished_at, reason=reason, usage=usage)
         status = PreparationStageResult("failed", reason, snapshot_id)
     if not saved:
         return PreparationStageResult("busy", "lease_lost", snapshot_id)
@@ -131,6 +140,7 @@ def run_preparation(
     draft: Callable[[PreparationEvidence], object],
     read_delivered_identities: Callable[[str], Collection[str]],
     assessment_limit: int | None = None,
+    read_usage: Callable[[], dict] | None = None,
 ) -> PreparationStageResult:
     """Freeze collection once, then atomically record the outcome of its owner."""
     cutoff = datetime.fromisoformat(_utc(cutoff))
@@ -201,8 +211,16 @@ def run_preparation(
     except Exception:
         result = PreparationResult("failed", "preparation_failed", snapshot_id)
 
+    usage = None
+    if read_usage is not None:
+        try:
+            usage = read_usage()
+        except Exception:
+            # The spending record itself stays in Redis. Never lose the outcome.
+            usage = {"unavailable": True}
+
     try:
-        return _commit(lease, clock(), result, snapshot_id, verifier_version)
+        return _commit(lease, clock(), result, snapshot_id, verifier_version, usage)
     except Exception:
         return PreparationStageResult(
             "failed", "outcome_write_unconfirmed", snapshot_id

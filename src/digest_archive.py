@@ -123,16 +123,26 @@ def legacy_item_ids(canonical: str, source_url: str) -> frozenset[str]:
 def delivered_identities(
     files: dict[str, bytes], candidates: dict[str, dict]
 ) -> frozenset[str]:
-    """Map canonical ids to their legacy items before calling prepare_snapshot."""
-    sent = sent_ids(files)
+    """Map canonical ids to their legacy items before calling prepare_snapshot.
+
+    An uncertain delivery may have arrived, so its event is excluded as well.
+    """
+    rows = [
+        row
+        for row in ledger(files[LEDGER])
+        if row["telegram_sent"] or row.get("delivery_status") == "ambiguous_delivery"
+    ]
+    sent = sent_ids(files) | {
+        row["top_paper_id"] for row in rows if _text(row.get("top_paper_id"))
+    }
     identities = {
         key
         for key, item in candidates.items()
         if sent
         & {_paper_id_for_item(item), *legacy_item_ids(key, item.get("url") or "")}
     }
-    for row in ledger(files[LEDGER]):
-        if row["telegram_sent"] and "canonical_event_id" in row:
+    for row in rows:
+        if "canonical_event_id" in row:
             identities.add(row["canonical_event_id"])
     return frozenset(identities)
 

@@ -688,5 +688,16 @@
     "observation": "Extends 153-stale-branch. Right after main moved, the recheck tried to update a branch whose mergeability GitHub had not computed, and the update failed without a reason.",
     "invariant": "Update a stale branch only when GitHub reports it as mergeable, and log the reason when a call fails.",
     "test": "test_only_ready_stale_branches_are_updated"
+  },
+  {
+    "id": "157-winner-source",
+    "pr": 157,
+    "area": "delivery",
+    "requirement": "3C",
+    "failed": "f17dab6b72969987811ecd778dee50898e3eb671",
+    "corrected": "e7fda372606637ffb7ef8c2448fc2e55580275f6",
+    "observation": "The archive accepted an unrelated source URL on the winning revision, even when a different candidate held the cited URL.",
+    "invariant": "Extend 126-winner by matching the winning revision and normalized primary-source URL on one candidate before staging and publication.",
+    "test": "test_archive_refuses_unrelated_winning_source"
   }
 ]

@@ -1,0 +1,35 @@
+name: Approve a cost change
+# The environment holds this run until the owner presses Approve. The controller
+# reads that decision from GitHub. Reaching the steps proves nothing by itself.
+run-name: "Cost approval for PR #${{ inputs.pr }} at ${{ inputs.head }}"
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: write
+  statuses: write
+  pull-requests: write
+concurrency:
+  group: approve-cost-${{ inputs.pr }}-${{ inputs.head }}
+jobs:
+  approve:
+    environment: cost-approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Finish the approved PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python quality/recheck.py

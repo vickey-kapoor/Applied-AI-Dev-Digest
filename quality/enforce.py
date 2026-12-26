@@ -13,6 +13,8 @@ CONTEXT = "verified-quality"
 REQUIRED = {CONTEXT, "Python tests"}
 # A branch update made by the recheck starts its checks through a dispatch.
 EVENTS = ("pull_request", "workflow_dispatch")
+APPROVAL = "approve-cost.yml"
+ENVIRONMENT = "cost-approval"
 
 
 def require(ok, reason):
@@ -110,6 +112,22 @@ def enroll(pr, head):
             "GitHub did not accept auto-merge")
 
 
+def approval_runs(number, heads):
+    """Requests on main for these exact heads. The run title carries the PR and head."""
+    titles = {f"Cost approval for PR #{number} at {head}" for head in heads}
+    runs = []
+    for page in range(1, 11):  # GitHub returns at most 1000 filtered runs.
+        found = api(f"/actions/workflows/{APPROVAL}/runs?event=workflow_dispatch&branch=main&per_page=100&page={page}")
+        runs += found["workflow_runs"]
+        if len(runs) >= found["total_count"] or not found["workflow_runs"]:
+            break
+    # A missing run could hold a rejection, so an older approval must not decide.
+    require(len(runs) >= found["total_count"], "Incomplete approval history")
+    return [run for run in runs
+            if run["display_title"] in titles and run["head_branch"] == "main"
+            and run["event"] == "workflow_dispatch" and run["path"] == ".github/workflows/" + APPROVAL]
+
+
 def owner_approved(pr, record):
     """Only an owner action bound to these changes can approve a cost."""
     owner = pr.get("base", {}).get("repo", {}).get("owner", {})
@@ -122,6 +140,11 @@ def owner_approved(pr, record):
     number = record["pr"]
     # Merging main leaves the approved changes as they were.
     heads = lineage(record["head"])
+    for run in approval_runs(number, heads):  # Newest first.
+        decisions = [row for row in api(f"/actions/runs/{run['id']}/approvals")
+                     if any(e["name"] == ENVIRONMENT for e in row["environments"]) and human(row["user"])]
+        if decisions:
+            return all(row["state"] == "approved" for row in decisions)
     if pr["user"]["id"] != owner["id"]:
         reviews = api(f"/pulls/{number}/reviews?per_page=100")
         if len(reviews) >= 100:

@@ -144,7 +144,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=65536):
                 if not isinstance(chunk, bytes):
-                    raise TypeError("Invalid GitHub release response")
+                    raise ValueError("Invalid GitHub release response")
                 payload.extend(chunk)
                 total_bytes += len(chunk)
                 if (
@@ -171,7 +171,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     rows.append(row)
             links = getattr(response, "links", {})
             if not isinstance(links, dict):
-                raise TypeError("Invalid GitHub release pagination")
+                raise ValueError("Invalid GitHub release pagination")
             next_link = links.get("next")
             if next_link is None:
                 # An exact multiple of the page size can end on a full page.
@@ -183,7 +183,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
             if not isinstance(next_link, dict) or not isinstance(
                 next_link.get("url"), str
             ):
-                raise TypeError("Invalid GitHub release pagination")
+                raise ValueError("Invalid GitHub release pagination")
             _validate_release_url(next_link["url"], repo, page + 1)
         finally:
             response.close()
@@ -192,7 +192,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
 
 def _published(raw: object) -> datetime:
     if not isinstance(raw, str):
-        raise TypeError("Missing publication date")
+        raise ValueError("Missing publication date")
     stamp = datetime.fromisoformat(raw)
     if stamp.utcoffset() is None:
         raise ValueError("Missing publication timezone")

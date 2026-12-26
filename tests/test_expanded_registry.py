@@ -264,11 +264,23 @@ def test_invalid_release_metadata_never_claims_empty_success(monkeypatch):
         row = dict(RELEASE, tag_name="v2.0")
         row.update(invalid)
         monkeypatch.setattr(registry, "_github_release_rows", lambda *_, row=row: [row])
-        with pytest.raises((TypeError, ValueError)):
+        with pytest.raises(ValueError):
             adapter(START, None)
     monkeypatch.setattr(registry, "_github_release_rows", lambda *_: [])
     with pytest.raises(ValueError, match="timezone"):
         adapter(START.replace(tzinfo=None), None)
+
+
+def test_missing_paper_publication_date_is_source_validation_error(monkeypatch):
+    registry = registry_module()
+    adapter = registry.expanded_adapters()["HF Papers"]
+    monkeypatch.setattr(
+        registry,
+        "_rows",
+        lambda *_: [dict(PAPER, publishedAt=None)],
+    )
+    with pytest.raises(ValueError, match="publication date"):
+        adapter(START, None)
 
 
 def test_paper_bounds_and_conflicting_dates(monkeypatch):

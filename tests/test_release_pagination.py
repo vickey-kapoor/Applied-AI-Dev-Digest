@@ -169,7 +169,7 @@ def test_release_pagination_requires_aware_start_and_clean_token(monkeypatch):
     [
         (FakeResponse([]), 500, ValueError, "unavailable"),
         (FakeResponse({}), 200, ValueError, "listing"),
-        (FakeResponse([{"published_at": None}]), 200, TypeError, "publication date"),
+        (FakeResponse([{"published_at": None}]), 200, ValueError, "publication date"),
         (
             FakeResponse([dict(release("v1.0.0"), draft=None)]),
             200,
@@ -196,21 +196,21 @@ def test_release_pagination_rejects_malformed_payload_links_and_chunks(monkeypat
     response = FakeResponse([])
     response.links = None
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
-    with pytest.raises(TypeError, match="pagination"):
+    with pytest.raises(ValueError, match="pagination"):
         registry._github_release_rows(REPO, START)
     assert response.closed
 
     response = FakeResponse([])
     response.links = {"next": {"url": None}}
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
-    with pytest.raises(TypeError, match="pagination"):
+    with pytest.raises(ValueError, match="pagination"):
         registry._github_release_rows(REPO, START)
     assert response.closed
 
     response = FakeResponse([])
     response.content = "not bytes"
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response)
-    with pytest.raises(TypeError, match="response"):
+    with pytest.raises(ValueError, match="response"):
         registry._github_release_rows(REPO, START)
     assert response.closed
 

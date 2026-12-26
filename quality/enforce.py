@@ -39,6 +39,14 @@ def current(record, repo):
             and pr["head"]["sha"] == record["head"]
             and pr["merge_commit_sha"] == record["candidate"] and pr["mergeable"] is True,
             "Draft, stale or unmergeable revision")
+    # A report-only rerun can reuse a successful security job from a prior attempt.
+    jobs = api(f"/actions/runs/{record['run']}/jobs?filter=latest&per_page=100")
+    require(jobs["total_count"] == len(jobs["jobs"]), "Incomplete job history")
+    security, = [job for job in jobs["jobs"] if job["name"] == "security"]
+    require(security["run_id"] == record["run"] and security["head_sha"] == record["head"]
+            and 1 <= security["run_attempt"] <= record["attempt"]
+            and security["status"] == "completed" and security["conclusion"] == "success",
+            "Security check missing, stale or unsuccessful")
     require(review(record["pr"], record["head"], record["base"], codex=True)[0] == "PASS",
             "No current independent approval")
     return pr

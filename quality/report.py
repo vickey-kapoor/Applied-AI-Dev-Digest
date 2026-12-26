@@ -20,13 +20,47 @@ def api(path):
     return json.loads(result.stdout)
 
 
+def _original_attempt(job, jobs):
+    """Bind an Actions copy to the unique execution that uploaded its artifact."""
+    fields = ("run_id", "head_sha", "name", "runner_id", "started_at", "completed_at")
+    if (
+        job["run_id"] != int(os.environ["GITHUB_RUN_ID"])
+        or job["head_sha"] != os.environ["HEAD_SHA"]
+        or job["status"] != "completed"
+        or not all(job[key] for key in fields)
+    ):
+        raise ValueError("Invalid measurement identity")
+    originals = [
+        row["run_attempt"]
+        for row in jobs
+        if all(row[key] == job[key] for key in fields)
+        and row["status"] == "completed"
+        and row["conclusion"] == "success"
+        and 1 <= row["run_attempt"] < job["run_attempt"]
+        and row["created_at"] <= row["started_at"] <= row["completed_at"]
+    ]
+    if len(originals) != 1:
+        raise ValueError("Missing or ambiguous original measurement")
+    return originals[0]
+
+
 def producers(jobs, attempt):
     result = {}
+    history = None
     for side in ("base", "candidate"):
-        job, = [j for j in jobs if j["name"] == f"measure ({side})"]
+        (job,) = [j for j in jobs if j["name"] == f"measure ({side})"]
         number = int(job["run_attempt"])
         if job["conclusion"] != "success" or not 1 <= number <= attempt:
             raise ValueError("Missing successful measurement")
+        # Actions can copy completed jobs into a later attempt with new IDs.
+        # The copy is created after execution and uploads no new artifact.
+        if job.get("created_at") and job["created_at"] > job["completed_at"]:
+            if history is None:
+                run = int(os.environ["GITHUB_RUN_ID"])
+                history = api(f"/actions/runs/{run}/jobs?filter=all&per_page=100")
+                if history["total_count"] != len(history["jobs"]):
+                    raise ValueError("Incomplete measurement history")
+            number = _original_attempt(job, history["jobs"])
         result[side] = number
     return result
 
@@ -70,7 +104,8 @@ def await_review(number, head, base):
     # same immutable measurements while waiting for that one decision.
     for attempt in range(13):
         state, detail = review(number, head, base, codex=True)
-        if not detail.startswith("Waiting for") or attempt == 12:
+        transient = detail.startswith(("Waiting for", "Unresolved or unclassified review thread"))
+        if state != "BLOCKED" or not transient or attempt == 12:
             return state, detail
         time.sleep(15)
 
@@ -85,15 +120,40 @@ def headline(gates):
         yield name, ("FAIL" if "FAIL" in results else "PASS" if set(results) == {"PASS"} else "BLOCKED")
 
 
+def review_help(r):
+    if r["gates"].get("G07 review") == "PASS":
+        return []
+    link = f"https://github.com/{r['repo']}/pull/{r['pr']}"
+    job = r.get("report_job")
+    run = f"https://github.com/{r['repo']}/actions/runs/{r['run']}"
+    if job:
+        run += f"/job/{job}"
+    if any(v != "PASS" for k, v in r["gates"].items() if not k.startswith("G07")):
+        return ["", "Address the failing checks below and run all checks on the updated branch."]
+    if r["review"] == "stale revision":
+        return ["", f"Update [PR #{r['pr']}]({link}) from main and run all checks on the new revision."]
+    return [
+        "", f"Check [PR #{r['pr']} discussions]({link}) for unresolved findings, including outdated threads.",
+        f"After review clears, open [the report]({run}). In the **Jobs** sidebar, click the re-run icon "
+        "beside **Test and evaluation evidence**, even if that job is green.",
+        "If the head or base changed, update the PR branch and wait for a new run.",
+    ]
+
+
 def render(r):
     lines = r["changed_lines"]
     count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
-            f"**{r['decision']}** · see verified-quality for the archived result",
+            f"**{r['decision']}** · required on this head: **Python tests** and **verified-quality**.",
+            "A green report job means the report was generated. Check both required results on the PR.",
             "", f"Base `{r['base']}`  ",
             f"Head `{r['head']}`  ", f"Tested `{r['candidate']}`", "",
             "| Gate | Result |", "|---|---|"]
     rows += [f"| {name} | {state} |" for name, state in headline(r["gates"])]
+    blocked = [f"{name} ({state})" for name, state in r["gates"].items() if state != "PASS"]
+    if blocked:
+        rows += ["", "**Blocking gates** · " + ", ".join(blocked)]
+    rows += review_help(r)
     rows += ["", f"Independent review · {r['review']}",
              f"Owner review required · {r['scope']['owner_review']}",
              f"Existing harness files changed · {len(r['changed_harness'])}",
@@ -165,6 +225,14 @@ def main():
             r["gates"]["G07 review"], r["review"] = await_review(number, head, base)
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
             r["review"] = "Review metadata unavailable"
+    if number and r["gates"]["G07 review"] != "PASS":
+        try:
+            jobs = api(f"/actions/runs/{r['run']}/jobs?filter=latest&per_page=100")["jobs"]
+            job, = [j for j in jobs if j["name"] == "Test and evaluation evidence"
+                    and int(j["run_attempt"]) == int(r["attempt"])]
+            r["report_job"] = int(job["id"])
+        except (subprocess.SubprocessError, KeyError, ValueError, TypeError):
+            pass  # An unavailable deep link falls back to the run.
     r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"

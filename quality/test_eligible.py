@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import enforce
 from history import fingerprint
-from routine import LEDGER, additions, costs, lessons_proven, tests_retained
+from routine import LEDGER, additions, corpora_retained, costs, lessons_proven, tests_retained
 
 COST = enforce.POLICY["cost"]
 
@@ -58,8 +58,32 @@ class Eligibility(unittest.TestCase):
                      "+    text = article[:LIMIT]", "+    text = clean(source.text, 80_000)",
                      "+    text = clean(source.text, limit=950)"):
             self.assertTrue(costs(patch_for(path, line), COST, models={path}), line)
-            self.assertEqual(costs(patch_for("src/fetcher.py", line), COST, models={path}), [], line)
+            self.assertEqual(costs(patch_for("src/telegram_sender.py", line), COST, models={path}), [], line)
         self.assertEqual(costs(patch_for(path, "+    return kept[0] or gpt4"), COST, models={path}), [])
+
+    def test_candidate_pool_size_is_a_cost(self):
+        path = "src/constants.py"
+        for line in ('+DIGEST_MIN_CANDIDATES = int(os.getenv("DIGEST_MIN_CANDIDATES", "20"))', "+HN_MAX_STORIES = 50",
+                     '+MAX_ITEMS_PER_SOURCE = int(os.getenv("MAX_ITEMS_PER_SOURCE", "5"))',
+                     '+    os.getenv("ANTHROPIC_RELEASE_NOTES_MAX_ITEMS", "90")', "+    fetch(max_results=50)"):
+            self.assertTrue(costs(patch_for(path, line), COST), line)
+        for line in ("+REQUEST_TIMEOUT = 45", "+TELEGRAM_MAX_MESSAGE_LENGTH = 4000", "+_MAX_FEED_BYTES = 9_000",
+                     '+    "Example": "https://example.com",'):
+            self.assertEqual(costs(patch_for(path, line), COST), [], line)
+
+    def test_evaluation_cases_are_append_only(self):
+        path, old = "evals/dataset.json", {"version": 1, "items": [{"id": 1}, {"id": 2}]}
+
+        def check(after):
+            def git(*args):
+                if args[0] == "ls-tree":
+                    return path if args[3] == "base" or after is not None else ""
+                return json.dumps(old if args[1].startswith("base:") else after)
+            return corpora_retained("base", "head", git)
+
+        self.assertTrue(check({**old, "version": 2, "items": [*old["items"], {"id": 3}]}))
+        for lost in (None, [], {"version": 1}, {"items": []}, {"items": [{"id": 1}, {"id": 9}]}, {"items": {}}):
+            self.assertFalse(check(lost), lost)
 
     def test_optional_contract_cannot_expand_scope(self):
         # A contract file is just another path. It cannot waive a cost.

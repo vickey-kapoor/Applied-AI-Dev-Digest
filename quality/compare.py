@@ -6,7 +6,7 @@ import re
 
 from history import fingerprint
 from measure import git, digest
-from routine import additions, lessons_proven, patch, spending, tests_retained
+from routine import additions, corpora_retained, lessons_proven, patch, spending, tests_retained
 from plan import LESSONS, POLICY, ROOT, plan
 
 
@@ -120,7 +120,8 @@ def compare(base, head, candidate, a, b):
     fixed = [k for k, v in a["cases"].items() if v == "failure" and b["cases"].get(k) == "passed"]
     scope["cost"] = spending(base, candidate, POLICY["cost"], git)
     scope["owner_review"] = bool(scope["cost"])
-    retained = tests_retained(patch(base, candidate, git), deleted) and (not int(os.environ.get("PR_NUMBER") or 0) or lessons_proven(
+    retained = tests_retained(patch(base, candidate, git), deleted) and corpora_retained(
+        base, candidate, git) and (not int(os.environ.get("PR_NUMBER") or 0) or lessons_proven(
         paths, touched, added, {fingerprint(k) for k in fixed}))
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate

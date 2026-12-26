@@ -19,6 +19,14 @@ SPEND = re.compile(
 # slice, or a bare number of two or more digits.
 MODEL_CALL = r"call_json\(|chat\.completions"
 SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]|.*(?<![\w.])\d[\d_]+\b")
+# How many candidates reach the paid ranking prompt, and from how far back.
+# Download and paging limits do not change the prompt.
+POOL_FILES = ("src/constants.py", "src/fetcher.py", "src/fetchers/", "main.py")
+POOL = re.compile(
+    r"\s*_?(?!TELEGRAM_|\w*(?:BYTES|PAGES?)\b)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\s*(?::[^=]+)?=(?!=)|"
+    r".*getenv\(\s*[\"'](?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*[\"']|"
+    r".*\b(?:max|min)_(?:results|items|candidates|age_hours)\s*(?::\s*int\s*)?=\s*\d"
+)
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -83,7 +91,6 @@ def additions(paths, base, head, number, git):
     return new
 
 
-
 def costs(diff, files, paid=(), models=()):
     """Why a change may alter spending. Only these need the owner.
 
@@ -101,7 +108,8 @@ def costs(diff, files, paid=(), models=()):
                                  or path in paid and SCHEDULE.search(text)):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
-                and (SPEND.search(text) or path in models and SIZE.match(text)):
+                and (SPEND.search(text) or path in models and SIZE.match(text)
+                     or path.startswith(POOL_FILES) and POOL.match(text)):
             reasons.add(f"{path}: model use")
     return sorted(reasons)
 
@@ -149,3 +157,26 @@ def tests_retained(diff, deleted):
         if match:
             (kept if sign == "+" else lost).add((path, match[1]))
     return lost <= kept
+
+
+def corpora_retained(base, head, git):
+    """Evaluation cases may only be appended.
+
+    Measurement restores the base corpora on both sides, so a lost or edited
+    case would otherwise show no effect until it became the next baseline.
+    """
+    def files(ref):
+        names = git("ls-tree", "-r", "--name-only", ref, "--", "evals").splitlines()
+        return {p for p in names if p.endswith(".json")}
+
+    def load(ref, path):
+        return json.loads(git("show", f"{ref}:{path}"), object_pairs_hook=unique)
+
+    def kept(before, after):
+        return isinstance(after, dict) and all(
+            isinstance(after.get(key), list) and after[key][:len(old)] == old
+            for key, old in before.items() if isinstance(old, list)
+        )
+
+    old = files(base)
+    return old <= files(head) and all(kept(load(base, p), load(head, p)) for p in old)

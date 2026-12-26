@@ -17,17 +17,22 @@ from openai import BadRequestError, OpenAI
 from src import editorial_v2, kv_client
 from src.brief_model import draft_candidate
 from src.constants import OPENAI_MODEL_RANKING, OPENAI_MODEL_SUMMARY
-from src.model_budget import (
-    DAILY_ENV,
-    MONTHLY_ENV,
-    PRICES,
-    BudgetRefused,
-    ModelBudget,
-)
 from src.prepare_snapshot import PreparationEvidence
 from src.shadow_rehearsal import _MemoryRedis
 from tests.test_editorial_v2 import DRAFT, ROW, TEXT, URL, client_for, reply, stage
 from tests.test_openai_call import bad_request
+
+try:
+    from src.model_budget import PRICES, BudgetRefused, ModelBudget
+except ModuleNotFoundError:
+    # The suite must still collect, and then fail, on a revision without a meter.
+    class ModelBudget(Exception):
+        """Accept a clock and offer nothing."""
+
+    BudgetRefused, PRICES = ModelBudget, {}
+
+DAILY_ENV = "DIGEST_DAILY_MODEL_BUDGET_USD"
+MONTHLY_ENV = "DIGEST_MONTHLY_MODEL_BUDGET_USD"
 
 NOW = datetime(2026, 12, 18, 11, tzinfo=timezone.utc)
 USAGE = SimpleNamespace(

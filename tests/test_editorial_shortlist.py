@@ -8,9 +8,18 @@ from types import SimpleNamespace
 import pytest
 
 from src import editorial_v2
-from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.prepare_snapshot import PreparationEvidence, prepare_evidence
 from tests.test_editorial_v2 import DRAFT, ROW, TEXT, reply, stage
+
+NOT_ASSESSED = "not-assessed"
+
+
+def shortlist(evidence, limit):
+    # Imported here so that the suite still collects on a revision without it.
+    from src.editorial_shortlist import shortlist as choose
+
+    return choose(evidence, limit)
+
 
 NOW = datetime(2026, 12, 18, tzinfo=timezone.utc)
 STRONG = (

@@ -64,6 +64,9 @@ def _commit(repo: str, parent: str, changes: dict[str, bytes]) -> str:
 class DigestArchive(GitAuditArchive):
     """Only publish to the state ref, with an exact remote-head lease."""
 
+    # The files of the last commit read. Every read still asks for the current head.
+    _last: tuple[str, dict[str, bytes]] | None = None
+
     def _publish(self, repo: str, parent: str, changes: dict[str, bytes]) -> str | None:
         commit = _commit(repo, parent, changes)
         push = _git(
@@ -195,6 +198,8 @@ class DigestArchive(GitAuditArchive):
 
     def _snapshot(self, repo: str) -> tuple[str, dict[str, bytes]]:
         revision = self._fetch(repo)
+        if self._last is not None and self._last[0] == revision.commit:
+            return revision.commit, dict(self._last[1])
         names = (
             _git(
                 repo,
@@ -215,6 +220,7 @@ class DigestArchive(GitAuditArchive):
             ):
                 raise ValueError("Unexpected candidate archive path")
             files[path] = _read(repo, revision.commit, path)
+        self._last = revision.commit, dict(files)
         return revision.commit, files
 
     def read_files(self) -> dict[str, bytes]:

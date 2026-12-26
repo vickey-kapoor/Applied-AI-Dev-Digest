@@ -2,8 +2,15 @@
 
 Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". Only the archive stage
 runs with any switch value, because it cannot send and a rollback still has to
-finish earlier records. No workflow runs this module yet. Stage data has its own namespace, while the daily claim is the same
-Redis record the current sender uses, so both can never send on one day.
+finish earlier records. No workflow runs this module yet. Stage data has its own
+namespace, while the daily claim is the same Redis record the current sender
+uses, so both can never send on one day.
+
+Only preparation can pay for model calls. It needs OPENAI_API_KEY and the approved
+DIGEST_DAILY_MODEL_BUDGET_USD and DIGEST_MONTHLY_MODEL_BUDGET_USD. There are no
+defaults: without both amounts nothing is spent and the stage reports
+budget_refused. The recover stage repeats a failed preparation under the same
+caps, so a recovery job without these values cannot repair one.
 """
 
 import argparse
@@ -296,7 +303,11 @@ def recover(runtime: Runtime) -> dict:
             if prepared.preparation in {Preparation.READY, Preparation.RUNNING}
             else "not_recovered"
         )
-    return {"status": status, "action": report.action}
+    result = {"status": status, "action": report.action}
+    current = read_preparation(NAMESPACE, day)
+    if current is not None and current["status"] == "failed":
+        result["reason"] = current["reason"]
+    return result
 
 
 def _missed_report(runtime: Runtime, day: date) -> dict:
@@ -399,8 +410,15 @@ STAGES: dict[str, Callable[[Runtime], dict]] = {
 }
 
 
+_PAID_STAGES = {"prepare", "recover"}
+
+
 def _not_for_repair() -> NoReturn:
     raise RuntimeError("Archive repair cannot fetch, call a model or send")
+
+
+def _not_paid() -> NoReturn:
+    raise RuntimeError("Only preparation can call a model")
 
 
 def run(stage: str, runtime: Runtime) -> dict:
@@ -415,6 +433,8 @@ def run(stage: str, runtime: Runtime) -> dict:
         )
     elif not runtime.active():
         return {"stage": stage, "status": "sender_inactive"}
+    elif stage not in _PAID_STAGES:
+        runtime = replace(runtime, model_client=_not_paid)
     if runtime.trusted is not True:
         return {"stage": stage, "status": "untrusted_invocation"}
     return {"stage": stage, **STAGES[stage](runtime)}

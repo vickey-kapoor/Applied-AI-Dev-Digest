@@ -107,7 +107,11 @@ class World:
             return SourcePage((entry,), None)
 
         self.sources = {OPENAI_CHANGELOG_SOURCE: fetch}
+        # The meter must allow the fake client. These amounts authorize nothing.
+        monkeypatch.setenv("DIGEST_DAILY_MODEL_BUDGET_USD", "1")
+        monkeypatch.setenv("DIGEST_MONTHLY_MODEL_BUDGET_USD", "5")
         self.model = Mock()
+        self.model.with_options.return_value = self.model
 
         def complete(**kwargs):
             required = kwargs["response_format"]["json_schema"]["schema"]["required"]

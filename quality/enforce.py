@@ -115,8 +115,15 @@ def enroll(pr, head):
 def approval_runs(number, heads):
     """Requests on main for these exact heads. The run title carries the PR and head."""
     titles = {f"Cost approval for PR #{number} at {head}" for head in heads}
-    runs = api(f"/actions/workflows/{APPROVAL}/runs?event=workflow_dispatch&branch=main&per_page=100")
-    return [run for run in runs["workflow_runs"]
+    runs = []
+    for page in range(1, 11):  # GitHub returns at most 1000 filtered runs.
+        found = api(f"/actions/workflows/{APPROVAL}/runs?event=workflow_dispatch&branch=main&per_page=100&page={page}")
+        runs += found["workflow_runs"]
+        if len(runs) >= found["total_count"] or not found["workflow_runs"]:
+            break
+    # A missing run could hold a rejection, so an older approval must not decide.
+    require(len(runs) >= found["total_count"], "Incomplete approval history")
+    return [run for run in runs
             if run["display_title"] in titles and run["head_branch"] == "main"
             and run["event"] == "workflow_dispatch" and run["path"] == ".github/workflows/" + APPROVAL]
 

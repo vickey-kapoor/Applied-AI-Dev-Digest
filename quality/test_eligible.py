@@ -172,8 +172,15 @@ class ApprovalRequests(unittest.TestCase):
             dict(display_title="Cost approval for PR #1 at " + "f" * 40),
             dict(display_title="Cost approval for PR #15 at " + "e" * 40),
             dict(head_branch="topic"), dict(event="push"), dict(path=".github/workflows/ci.yml"))]
-        with patch("enforce.api", return_value=dict(workflow_runs=[*others, run])):
+        with patch("enforce.api", return_value=dict(total_count=6, workflow_runs=[*others, run])):
             self.assertEqual(enforce.approval_runs(15, ["f" * 40]), [run])
+        # An old decision stays visible behind many newer requests.
+        first = dict(total_count=101, workflow_runs=[others[0]] * 100)
+        with patch("enforce.api", side_effect=[first, dict(total_count=101, workflow_runs=[run])]):
+            self.assertEqual(enforce.approval_runs(15, ["f" * 40]), [run])
+        with patch("enforce.api", side_effect=[first, dict(total_count=101, workflow_runs=[])]):
+            with self.assertRaises(ValueError):
+                enforce.approval_runs(15, ["f" * 40])
 
 
 class OwnerDecision(unittest.TestCase):

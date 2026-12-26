@@ -80,5 +80,5 @@ def test_the_workflow_skips_the_job_and_passes_the_value_to_the_send():
         "vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy'"
     )
     send = text[text.index("- name: Send the daily digest") :]
-    send = send[: send.index("run: python main.py")]
+    send = send[: send.index("python main.py")]
     assert "DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}" in send

@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import subprocess
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
@@ -46,6 +47,26 @@ def read_state(repo: Path, ref: str) -> tuple[str, dict[str, bytes]]:
     }
 
 
+def _legacy_row(row: dict) -> dict:
+    """Return the row exactly as the current sender's own export writes it.
+
+    That sender knows an uncertain send by ``ambiguous_delivery`` and never
+    offers the story again. Fields that only the archive uses stay behind.
+    """
+    day = _entry_local_date(row)
+    run_at = datetime.fromisoformat(row["run_at"]).astimezone(timezone.utc)
+    return {
+        "date": day,
+        "local_date": day,
+        "run_at": run_at.isoformat().replace("+00:00", "Z"),
+        "top_paper_id": row["top_paper_id"],
+        "papers_fetched": row["papers_fetched"],
+        "telegram_sent": row["telegram_sent"],
+        "workflow_run_id": row["workflow_run_id"],
+        "delivery_status": row["delivery_status"],
+    }
+
+
 def _morning_rows(files: dict[str, bytes]) -> list[dict]:
     """Return rows that may have reached the reader, checked against the audit."""
     sent_ids(files)  # Refuses a confirmed delivery that is missing from the ledger.
@@ -64,7 +85,7 @@ def _morning_rows(files: dict[str, bytes]) -> list[dict]:
             raise ValueError("Uncertain audit delivery missing from digest ledger")
     if any(not row.get("top_paper_id") for row in rows):
         raise ValueError("A morning delivery has no item identity")
-    return rows
+    return [_legacy_row(row) for row in rows]
 
 
 def build(current: bytes, files: dict[str, bytes]) -> tuple[bytes, dict]:
@@ -90,8 +111,8 @@ def build(current: bytes, files: dict[str, bytes]) -> tuple[bytes, dict]:
         "added": days["added"],
         "upgraded": days["upgraded"],
         "already_present": sorted(days["unchanged"] + days["kept_existing"]),
-        # The current sender excludes only confirmed deliveries, so it can
-        # select these items again. Check Telegram before selecting it.
+        # Main must hold the change that makes the current sender skip these
+        # stories. A person also checks Telegram for each day.
         "uncertain_days": sorted(
             _entry_local_date(row)
             for row in result

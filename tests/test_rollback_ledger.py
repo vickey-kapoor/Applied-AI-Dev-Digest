@@ -224,3 +224,39 @@ def test_missing_state_is_refused_without_writing(tmp_path, capsys):
     assert rollback_ledger.main([*arguments, "--output", str(output)]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "refused"
     assert not output.exists()
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_copied_rows_have_the_current_senders_own_form(
+    world, monkeypatch, tmp_path, capsys, uncertain
+):
+    """The current sender must not meet a field or a time format of ours."""
+    from src import json_exporter
+
+    world.ready()
+    if uncertain:
+        world.post.side_effect = requests.ReadTimeout("late")
+    world.run("deliver")
+    output = tmp_path / "merged.json"
+    command(world, capsys, "--output", str(output))
+    copied = json.loads(output.read_bytes())["digests"][0]
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "digests.json").write_text(json.dumps({"digests": []}))
+    monkeypatch.setattr(json_exporter, "DATA_DIR", str(data))
+    json_exporter.export_digest(
+        top_paper_id=json_exporter._paper_id_for_item(item(world)),
+        papers_fetched=copied["papers_fetched"],
+        telegram_sent=not uncertain,
+        workflow_run_id=copied["workflow_run_id"],
+        delivery_status="ambiguous_delivery" if uncertain else "delivered",
+    )
+    own = json.loads((data / "digests.json").read_text())["digests"][0]
+    assert list(copied) == list(own)
+    varying = {"date", "local_date", "run_at"}
+    assert {k: v for k, v in copied.items() if k not in varying} == {
+        k: v for k, v in own.items() if k not in varying
+    }
+    assert copied["run_at"].endswith("Z")
+    assert json_exporter._entry_local_date(copied) == str(world.day)

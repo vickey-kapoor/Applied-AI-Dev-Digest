@@ -22,6 +22,13 @@ class SourceItem:
 
 
 @dataclass(frozen=True)
+class ChangelogEntry(SourceItem):
+    """One entry parsed directly from an official page shared by many changes."""
+
+    body: str = ""
+
+
+@dataclass(frozen=True)
 class SourcePage:
     """A complete fetch from a source adapter. Adapters raise on partial fetches."""
 
@@ -75,7 +82,23 @@ def collect_source(
         if item.published_at.utcoffset() is None:
             failed += 1
             continue
-        evidence, method = fetch_article_with_provenance(url, allow_reader=False)
+        if isinstance(item, ChangelogEntry):
+            from src.constants import (
+                ANTHROPIC_RELEASE_NOTES_SOURCE,
+                ANTHROPIC_RELEASE_NOTES_URL,
+                OPENAI_CHANGELOG_SOURCE,
+                OPENAI_CHANGELOG_URL,
+            )
+
+            if (source, url) not in {
+                (OPENAI_CHANGELOG_SOURCE, OPENAI_CHANGELOG_URL),
+                (ANTHROPIC_RELEASE_NOTES_SOURCE, ANTHROPIC_RELEASE_NOTES_URL),
+            } or not item.identity:
+                failed += 1
+                continue
+            evidence, method = item.body, "direct"
+        else:
+            evidence, method = fetch_article_with_provenance(url, allow_reader=False)
         if not evidence.strip() or method != "direct":
             failed += 1
             continue

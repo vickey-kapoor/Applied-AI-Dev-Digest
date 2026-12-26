@@ -1,0 +1,97 @@
+"""One unreadable article must not discard the readable ones from its source."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src import collection_runner, collection_store, kv_client, source_collection
+from src.collect_digest import collect_digest
+from src.daily_snapshot import freeze_from_collection_runs
+from src.shadow_rehearsal import _MemoryRedis
+from src.source_collection import SourceItem, SourcePage
+
+NOW = datetime(2026, 12, 18, 11, tzinfo=timezone.utc)
+GOOD, BAD = "https://example.org/good", "https://example.org/unreadable"
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    """The URLs that currently fail. Tests edit the set to heal a page."""
+    failing = {BAD}
+    monkeypatch.setattr(kv_client, "_kv_request", _MemoryRedis().request)
+    monkeypatch.setattr(collection_runner, "_now", lambda: NOW)
+    monkeypatch.setattr(
+        source_collection,
+        "fetch_article_with_provenance",
+        lambda url, **_: ("", "none")
+        if url in failing
+        else (f"Text of {url}", "direct"),
+    )
+    return failing
+
+
+def adapter(*urls, published=NOW - timedelta(hours=2)):
+    return lambda start, cursor: SourcePage(
+        tuple(SourceItem(url, published) for url in urls), "next"
+    )
+
+
+def run(*urls, **kwargs):
+    manifest = collection_runner.run_collection(
+        "offline", "run", NOW, {"feed": adapter(*urls, **kwargs)}
+    )
+    return manifest, manifest["observations"]["feed"]
+
+
+def test_readable_articles_survive_and_the_checkpoint_stays(unreadable):
+    _, seen = run(GOOD, BAD)
+    assert (seen["status"], seen["attempted"], seen["failed"]) == ("degraded", 2, 1)
+    (revision,) = seen["revision_ids"]
+    assert collection_store.read_revision("offline", revision)["source_url"] == GOOD
+    assert collection_store.read_checkpoint("offline", "feed") is None
+
+
+def test_recovered_article_confirms_the_source_and_moves_the_checkpoint(unreadable):
+    run(GOOD, BAD)
+    unreadable.clear()
+    _, seen = run(GOOD, BAD)
+    assert seen["status"] == "confirmed" and len(seen["revision_ids"]) == 2
+    checkpoint = collection_store.read_checkpoint("offline", "feed")
+    assert json.loads(checkpoint)["cursor"] == "next"
+
+
+def test_worse_retry_keeps_the_stored_evidence(unreadable):
+    first = run(GOOD, BAD)[1]
+    unreadable.add(GOOD)
+    assert run(GOOD, BAD)[1] == first
+
+
+def test_snapshot_uses_degraded_evidence_but_reports_incomplete_coverage(unreadable):
+    manifest, seen = run(GOOD, BAD)
+    snapshot = freeze_from_collection_runs(
+        "offline", NOW, [manifest], expected_sources=["feed"], policy_version="v"
+    )
+    assert snapshot["inputs"]["revisions"] == seen["revision_ids"]
+    assert snapshot["inputs"]["coverage"] == {"feed": "degraded"}
+
+
+def test_nothing_readable_is_still_a_failure(unreadable):
+    _, seen = run(BAD)
+    assert seen["status"] == "evidence_failed" and seen["revision_ids"] == []
+
+
+def test_undated_or_unsafe_entry_still_rejects_the_listing(unreadable):
+    unreadable.clear()
+    _, seen = run(GOOD, "http://localhost/private")
+    assert seen["status"] == "evidence_failed" and seen["revision_ids"] == []
+
+
+def test_collection_summary_reports_the_degraded_source(unreadable):
+    summary = collect_digest("offline", NOW, adapters={"feed": adapter(GOOD, BAD)})
+    assert summary["status"] == "incomplete"
+    assert summary["sources"]["feed"] == {
+        "status": "degraded",
+        "attempted": 2,
+        "failed": 1,
+    }

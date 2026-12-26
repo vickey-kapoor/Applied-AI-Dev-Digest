@@ -70,7 +70,8 @@ def await_review(number, head, base):
     # same immutable measurements while waiting for that one decision.
     for attempt in range(13):
         state, detail = review(number, head, base, codex=True)
-        if not detail.startswith("Waiting for") or attempt == 12:
+        transient = detail.startswith(("Waiting for", "Unresolved or unclassified review thread"))
+        if state != "BLOCKED" or not transient or attempt == 12:
             return state, detail
         time.sleep(15)
 
@@ -85,15 +86,40 @@ def headline(gates):
         yield name, ("FAIL" if "FAIL" in results else "PASS" if set(results) == {"PASS"} else "BLOCKED")
 
 
+def review_help(r):
+    if r["gates"].get("G07 review") == "PASS":
+        return []
+    link = f"https://github.com/{r['repo']}/pull/{r['pr']}"
+    job = r.get("report_job")
+    run = f"https://github.com/{r['repo']}/actions/runs/{r['run']}"
+    if job:
+        run += f"/job/{job}"
+    if any(v != "PASS" for k, v in r["gates"].items() if not k.startswith("G07")):
+        return ["", "Address the failing checks below and run all checks on the updated branch."]
+    if r["review"] == "stale revision":
+        return ["", f"Update [PR #{r['pr']}]({link}) from main and run all checks on the new revision."]
+    return [
+        "", f"Check [PR #{r['pr']} discussions]({link}) for unresolved findings, including outdated threads.",
+        f"After review clears, open [the report]({run}). In the **Jobs** sidebar, click the re-run icon "
+        "beside **Test and evaluation evidence**, even if that job is green.",
+        "If the head or base changed, update the PR branch and wait for a new run.",
+    ]
+
+
 def render(r):
     lines = r["changed_lines"]
     count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
-            f"**{r['decision']}** · see verified-quality for the archived result",
+            f"**{r['decision']}** · required on this head: **Python tests** and **verified-quality**.",
+            "A green report job means the report was generated. Check both required results on the PR.",
             "", f"Base `{r['base']}`  ",
             f"Head `{r['head']}`  ", f"Tested `{r['candidate']}`", "",
             "| Gate | Result |", "|---|---|"]
     rows += [f"| {name} | {state} |" for name, state in headline(r["gates"])]
+    blocked = [f"{name} ({state})" for name, state in r["gates"].items() if state != "PASS"]
+    if blocked:
+        rows += ["", "**Blocking gates** · " + ", ".join(blocked)]
+    rows += review_help(r)
     rows += ["", f"Independent review · {r['review']}",
              f"Owner review required · {r['scope']['owner_review']}",
              f"Existing harness files changed · {len(r['changed_harness'])}",
@@ -165,6 +191,14 @@ def main():
             r["gates"]["G07 review"], r["review"] = await_review(number, head, base)
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError, IndexError):
             r["review"] = "Review metadata unavailable"
+    if number and r["gates"]["G07 review"] != "PASS":
+        try:
+            jobs = api(f"/actions/runs/{r['run']}/jobs?filter=latest&per_page=100")["jobs"]
+            job, = [j for j in jobs if j["name"] == "Test and evaluation evidence"
+                    and int(j["run_attempt"]) == int(r["attempt"])]
+            r["report_job"] = int(job["id"])
+        except (subprocess.SubprocessError, KeyError, ValueError, TypeError):
+            pass  # An unavailable deep link falls back to the run.
     r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"

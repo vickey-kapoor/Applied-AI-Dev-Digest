@@ -192,9 +192,44 @@ def test_uncertain_send_is_never_repeated(world):
     report = world.at(7, 45).run("deliver")
     assert report["status"] == "held" and not healthy(report)
     world.topic += "-next"
-    world.at(4, 30, days=1).run("collect")
-    assert world.at(5, 0, days=1).run("prepare")["status"] == "held"
+    # That run is over by the next day. Its story stays closed, but a new one may go.
+    assert world.at(7, 30, days=1).run("deliver")["status"] != "delivered"
     world.post.assert_called_once()
+    rows = json.loads(world.archived())["digests"]
+    outcomes = {row["date"]: row["delivery_status"] for row in rows}
+    assert outcomes[str(world.start.date())] == "ambiguous_delivery"
+
+
+@pytest.mark.parametrize("moment", ["before-request", "during-request"])
+def test_interrupted_run_blocks_neither_the_next_day_nor_its_own_lock(world, moment):
+    day = world.ready().day
+    reply = world.post.side_effect
+    if moment == "during-request":
+        world.post.side_effect = SystemExit
+    else:
+
+        def stop(command):
+            reserved = any(
+                key.startswith("delivery:intent:") for key in world.redis.values
+            )
+            if reserved and command[1] == f"digest:claim:{day}":
+                raise SystemExit
+            return False
+
+        world.redis.fail = stop
+    with pytest.raises(SystemExit):
+        world.run("deliver")
+    world.redis.fail = lambda _: False
+    world.post.side_effect = reply
+    assert world.at(7, 45).run("deliver")["status"] == "held"
+    sent = world.post.call_count
+    # The same story is excluded, because it may have arrived.
+    world.at(4, 30, days=1).run("collect")
+    assert world.at(5, 0, days=1).run("prepare")["status"] == "skipped"
+    world.topic += "-next"
+    world.at(4, 30, days=2).ready()
+    assert world.run("deliver")["status"] == "delivered"
+    assert world.post.call_count == sent + 1
 
 
 def test_lost_archive_write_is_repaired_without_sending(world, monkeypatch):

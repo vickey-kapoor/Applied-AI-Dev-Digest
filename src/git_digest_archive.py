@@ -7,6 +7,7 @@ from hashlib import sha256
 from tempfile import TemporaryDirectory
 
 from src.digest_archive import (
+    delivered_events,
     delivered_identities,
     LEDGER,
     QUIET,
@@ -225,6 +226,11 @@ class DigestArchive(GitAuditArchive):
         with TemporaryDirectory() as repo:
             _git(repo, "init", "--bare")
             return delivered_identities(self._snapshot(repo)[1], candidates)
+
+    def read_delivered_events(self, since: str) -> tuple[dict[str, str], ...]:
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            return delivered_events(self._snapshot(repo)[1], since)
 
     def read_ledger(self) -> list[dict]:
         with TemporaryDirectory() as repo:

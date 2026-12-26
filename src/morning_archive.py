@@ -32,6 +32,7 @@ from src.digest_archive import (
 )
 from src.digest_claim import claim_key
 from src.editorial_scope import BRIEF_NAMES
+from src.event_match import _headlines, same_event
 from src.git_digest_archive import DigestArchive
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_get_raw
@@ -39,10 +40,15 @@ from src.missed_day import read_missed
 from src.openai_call import unique_fields
 from src.pending_archive import enqueue_archive_event, pending_archive_events
 from src.preparation_state import read_preparation
+from src.prepare_snapshot import PreparationEvidence, decode_evidence
 
 LEGACY_LEDGER = Path("data/digests.json")
 # Preparation records, which describe an unarchived day, last 14 days.
 SETTLE_DAYS = 13
+# Copies of an article appear within weeks. A longer memory would mostly add
+# chances to confuse two events that share a headline.
+COPY_DAYS = 90
+_MAX_TITLE = 300
 
 _CLAIM_EVENTS: dict[str, EventType] = {
     "delivered": "delivered",
@@ -100,6 +106,13 @@ def _ledger_id(canonical: str, source_url: str) -> str:
     return min(other) if other else source_id
 
 
+def _title(record: dict[str, str | bool]) -> str:
+    """Take the headline from the evidence. Later copies are matched against it."""
+    headlines = _headlines(str(record["evidence"]))
+    title = headlines[0][:_MAX_TITLE].strip() if headlines else ""
+    return title or str(record["canonical_id"])
+
+
 def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
     snapshot = read_snapshot(namespace, day)
     if snapshot is None or snapshot["id"] != prepared["snapshot_id"]:
@@ -114,8 +127,7 @@ def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
                 "id": revision,
                 "date": day.isoformat(),
                 "source": urlsplit(str(record["source_url"])).hostname,
-                # Collection keeps no title. The event identity is the stable name.
-                "title": record["canonical_id"],
+                "title": _title(record),
                 "canonical_url": record["source_url"],
                 "focus_area_match": reason in _ELIGIBLE,
                 "ranker_decision": "selected" if reason == "selected" else "rejected",
@@ -353,29 +365,51 @@ def day_is_closed(day: date, archive: DigestArchive, legacy: Path) -> bool:
     )
 
 
+def _delivered_evidence(
+    archive: DigestArchive, since: date
+) -> tuple[PreparationEvidence, ...]:
+    """Present archived deliveries in the form the event matcher compares."""
+    return tuple(
+        PreparationEvidence(
+            revision="",
+            source_url=event["source_url"],
+            published_at=datetime.fromisoformat(f"{event['day']}T00:00:00+00:00"),
+            text=event["title"],
+            canonical_id=event["canonical_event_id"],
+        )
+        for event in archive.read_delivered_events(since.isoformat())
+    )
+
+
 def read_selection_history(
     namespace: str, day: date, archive: DigestArchive, legacy: Path
 ) -> frozenset[str]:
     """Return delivered event IDs for the frozen pool from both ledgers.
 
     The current sender keeps writing data/digests.json until cutover, after the
-    archive was copied from it, so neither ledger is complete on its own.
+    archive was copied from it, so neither ledger is complete on its own. Copies
+    of an archived delivery at another address are returned as delivered too.
     """
     snapshot = read_snapshot(namespace, day)
     if snapshot is None:
         raise ValueError("Selection history requires a frozen snapshot")
     # One event can have several URLs. Each layer holds one URL per event.
     layers: list[dict[str, dict]] = [{}]
+    delivered = _delivered_evidence(archive, day - timedelta(days=COPY_DAYS))
+    copies = set()
     for revision in snapshot["inputs"]["revisions"]:
         record = read_revision(namespace, revision)
         key, item = str(record["canonical_id"]), {"url": record["source_url"]}
+        found = decode_evidence(revision, record)
+        if any(same_event(found, event) for event in delivered):
+            copies.add(key)
         for layer in layers:
             if layer.setdefault(key, item) == item:
                 break
         else:
             layers.append({key: item})
     current = bootstrap(legacy.read_bytes())
-    return frozenset().union(
+    return frozenset(copies).union(
         *(
             archive.read_delivered_identities(layer)
             | delivered_identities(current, layer)

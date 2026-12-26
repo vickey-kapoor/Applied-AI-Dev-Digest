@@ -153,6 +153,42 @@ def delivered_identities(
     return frozenset(identities)
 
 
+def delivered_events(files: dict[str, bytes], since: str) -> tuple[dict[str, str], ...]:
+    """Return the title and address of each morning delivery since a local day.
+
+    Uncertain deliveries count, because they may have arrived. Rows copied from
+    the older ledger hold only hashed IDs, so they cannot appear here.
+    """
+    events = []
+    for row in ledger(files[LEDGER]):
+        day = _entry_local_date(row)
+        if (
+            day < since
+            or "canonical_event_id" not in row
+            or not (
+                row["telegram_sent"]
+                or row.get("delivery_status") == "ambiguous_delivery"
+            )
+        ):
+            continue
+        selected = [
+            item
+            for item in _lines(files.get(f"candidates_archive/{day[:7]}.jsonl", b""))
+            if item["date"] == day and item["ranker_decision"] == "selected"
+        ]
+        if len(selected) != 1:
+            raise ValueError(f"The delivery on {day} has no single archived source")
+        events.append(
+            {
+                "day": day,
+                "canonical_event_id": row["canonical_event_id"],
+                "title": selected[0]["title"],
+                "source_url": selected[0]["canonical_url"],
+            }
+        )
+    return tuple(events)
+
+
 def _append(raw: bytes, records: list[dict]) -> bytes:
     prefix = b"\n" if raw and not raw.endswith(b"\n") else b""
     return raw + prefix + b"".join(map(_dump, records))

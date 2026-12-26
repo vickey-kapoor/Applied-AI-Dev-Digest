@@ -309,3 +309,14 @@ def test_either_ledger_closes_the_day(setup):
     for status, closed in (("failed", False), ("ambiguous_delivery", True)):
         legacy.write_text(json.dumps({"digests": [dict(row, delivery_status=status)]}))
         assert module.day_is_closed(tomorrow, archive, legacy) is closed
+
+
+def test_title_is_short_and_falls_back_to_the_event_identity():
+    assert importlib.util.find_spec("src.morning_archive"), "Settlement is required"
+    from src import morning_archive
+
+    assert hasattr(morning_archive, "_title"), "Archived titles are required"
+    record = {"canonical_id": "event", "evidence": "Published Dec 1\nstub"}
+    assert morning_archive._title(record) == "event"
+    record["evidence"] = "word " * 400
+    assert len(morning_archive._title(record)) <= 300

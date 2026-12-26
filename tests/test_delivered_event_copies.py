@@ -92,14 +92,3 @@ def test_archive_keeps_the_headline_and_address_but_not_the_article(world):
         "source_url": OPENAI_CHANGELOG_URL,
     }
     assert world.archive.read_delivered_events("2027-01-01") == ()
-
-
-def test_title_is_short_and_falls_back_to_the_event_identity():
-    assert importlib.util.find_spec("src.morning_archive")
-    from src import morning_archive
-
-    assert hasattr(morning_archive, "_title"), "Archived titles are required"
-    record = {"canonical_id": "event", "evidence": "Published Dec 1\nstub"}
-    assert morning_archive._title(record) == "event"
-    record["evidence"] = "word " * 400
-    assert len(morning_archive._title(record)) <= 300

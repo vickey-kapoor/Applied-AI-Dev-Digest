@@ -1,0 +1,2 @@
+# Replay evidence is verified against the exact committed bytes.
+quality/replay.py text eol=lf

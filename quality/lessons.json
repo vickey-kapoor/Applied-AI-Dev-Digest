@@ -567,5 +567,49 @@
     "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
     "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
     "test": "test_unrelated_test_cannot_qualify_a_lesson"
+  },
+  {
+    "id": "137-changelog-badges",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "0d853c077375b6b01632abb31933878a47b258d6",
+    "corrected": "124944ca898d8e92f1b284095bd0c605b6368559",
+    "observation": "The shadow adapter omitted model and endpoint badges when a changelog entry named the affected component only in its metadata.",
+    "invariant": "Keep the category and tags belonging to each changelog entry alongside its primary text without borrowing neighboring details.",
+    "test": "test_changelog_preserves_model_badges_without_neighboring_entries"
+  },
+  {
+    "id": "137-release-pagination",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "b09b2bcfcc0c174ef2e9737327b0341b9655b282",
+    "corrected": "88bbd09984f55d92ce8ba0dbab2af534c6c981d7",
+    "observation": "A published release on a later page was omitted when an earlier page contained only older published_at dates.",
+    "invariant": "Exhaust the bounded GitHub release listing without assuming publication-date ordering; fail the source closed when pagination or resource bounds leave coverage incomplete.",
+    "test": "test_release_pagination_finds_recent_publication_after_old_page"
+  },
+  {
+    "id": "138-safe-phase4-errors",
+    "pr": 138,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "d72136f2fd9108a7d2d73cba6d258b37dc0c3578",
+    "corrected": "596c46cda362a5698ac3588dd24ad2a4153849f7",
+    "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
+    "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
+    "test": "test_main_redacts_reviewed_history_scope_failure"
+  },
+  {
+    "id": "141-legacy-expanded-history",
+    "pr": 141,
+    "area": "selection",
+    "requirement": "4",
+    "failed": "9b9e4d5cdb7d0516deedf5ef609cf60ee2e0d3c5",
+    "corrected": "9c419e458c40a0935041cc33946f8879cab8d208",
+    "observation": "A legacy sent item could pass the expanded review because its per-entry identity or Hugging Face URL differed from the primary evidence URL.",
+    "invariant": "Recover the exact legacy item identity without hiding unrelated entries on a shared page or changing evidence.",
+    "test": "test_exclude_only_the_sent_event"
   }
 ]

@@ -6,7 +6,9 @@ import re
 from datetime import date, time, timedelta
 from pathlib import Path
 
+from src import phase4_profile
 from src.collection_store import _decode_revision, _revision_key
+from src.constants import ANTHROPIC_RELEASE_NOTES_URL, OPENAI_CHANGELOG_URL
 from src.digest_archive import bootstrap, ledger, sent_ids
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.kv_client import kv_set_if_absent
@@ -14,7 +16,10 @@ from src.openai_call import unique_fields
 from src.phase4_schedule import CT, instant
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 
-from src.phase4_schedule import CLOUD_START as START, CLOUD_LAST as LAST
+from src.phase4_schedule import CLOUD_START, CLOUD_LAST
+
+# Historical window retained for existing offline rehearsal clients.
+START, LAST = CLOUD_START, CLOUD_LAST
 
 LEDGER = Path("data/digests.json")
 
@@ -54,6 +59,25 @@ def _history(raw, day):
     return ids
 
 
+def _legacy_ids(canonical: str, source_url: str) -> set[str]:
+    """Recover legacy item IDs without rewriting primary-source evidence."""
+    prefix = {
+        OPENAI_CHANGELOG_URL: "openai-changelog:",
+        ANTHROPIC_RELEASE_NOTES_URL: "anthropic-release-notes:",
+    }.get(source_url)
+    if prefix and canonical.startswith(prefix):
+        # A release-notes page is shared by many unrelated entries.
+        return {_paper_id_for_item({"identity": canonical})}
+
+    urls = {canonical, source_url}
+    paper = re.fullmatch(
+        r"https://arxiv[.]org/abs/([0-9]{4}[.][0-9]{4,5}(?:v[1-9][0-9]*)?)", source_url
+    )
+    if paper and canonical == source_url:
+        urls.add("https://huggingface.co/papers/" + paper[1])
+    return {_paper_id_for_item({"url": url}) for url in urls}
+
+
 def _validated(get, day, packet):
     if (
         packet.keys() != {"namespace", "day", "delivery", "responses"}
@@ -76,10 +100,10 @@ def _validated(get, day, packet):
         canonical = source["canonical_id"]
         if not isinstance(canonical, str) or not canonical.strip():
             raise ValueError("Invalid event")
-        if any(
-            _paper_id_for_item({"url": url}) in ids
-            for url in (canonical, source["source_url"])
-        ):
+        source_url = source["source_url"]
+        if not isinstance(source_url, str) or not source_url.strip():
+            raise ValueError("Invalid source URL")
+        if _legacy_ids(canonical, source_url) & ids:
             ids.add(canonical)
     return _digest(raw), frozenset(ids), rows
 
@@ -90,6 +114,10 @@ def _checksum(packet):
 
 def load(get, day):
     bundle = _read(get, day, "sealed")
+    if bundle.get("sources") != (
+        sorted(phase4_profile.adapters()) if phase4_profile.expanded() else None
+    ):
+        raise ValueError("Sealed source roster changed")
     packet = bundle["review"]
     digest, history, rows = _validated(get, day, packet)
     if digest != bundle["ledger"] or _checksum(packet) != bundle["checksum"]:
@@ -105,12 +133,18 @@ def seal(get, clock):
 
     now = clock()
     day = now.astimezone(CT).date()
-    if not START <= day <= LAST or not instant(day, time(4, 30)) <= now < instant(
+    start, last = phase4_profile.window()
+    if not start <= day <= last or not instant(day, time(4, 30)) <= now < instant(
         day, time(5)
     ):
         raise ValueError("Outside review window")
     packet = _read(get, day, "inbox")
     digest, _, rows = _validated(get, day, packet)
+    expanded = phase4_profile.expanded()
+    if expanded:
+        if now < instant(day, time(4, 50)):
+            raise ValueError("Review submission still open")
+        phase4_profile.require_review(get, day, now, rows)
     for revision, row in rows.items():
         evidence = _load_evidence(NS, revision)
         assessment = dict(row["assessment"], index=0)
@@ -119,14 +153,17 @@ def seal(get, clock):
         )[0]
         if not result.rejection_reason:
             draft_candidate(_client(row["draft"]), evidence, v2=True)
+        elif expanded and row["draft"] != {}:
+            raise ValueError("Unexpected rejected draft")
     checksum = _checksum(packet)
     if clock() >= instant(day, time(5)):
         raise ValueError("Review too late")
-    kv_set_if_absent(
-        key(day, "sealed"),
-        dict(review=packet, ledger=digest, checksum=checksum),
-        8 * 86400,
-    )
+    bundle = dict(review=packet, ledger=digest, checksum=checksum)
+    if expanded:
+        bundle["sources"] = sorted(phase4_profile.adapters())
+    if len(json.dumps(bundle).encode()) > 512000:
+        raise ValueError("Oversized sealed review")
+    kv_set_if_absent(key(day, "sealed"), bundle, 8 * 86400)
     if load(get, day)[2] != checksum:
         raise ValueError("Conflicting review")
     return {

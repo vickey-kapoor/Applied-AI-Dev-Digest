@@ -16,7 +16,9 @@ from src.prepared_brief import prepare_brief
 from src.shadow_collection import SHADOW_NAMESPACE as NS
 
 
-def observe(get, cutoff: datetime, history: frozenset[str]) -> dict:
+def observe(
+    get, cutoff: datetime, history: frozenset[str], *, reviewed: dict | None = None
+) -> dict:
     day = cutoff.astimezone(CT).date()
     if any(
         get(module._key(NS, day)) is not None
@@ -28,6 +30,13 @@ def observe(get, cutoff: datetime, history: frozenset[str]) -> dict:
     if not snapshot or snapshot["id"] != record["snapshot_id"]:
         raise ValueError("Missing frozen snapshot")
     inputs = snapshot["inputs"]
+    if reviewed is not None:
+        from src.phase4_profile import adapters
+
+        if inputs["coverage"] != dict.fromkeys(adapters(), "confirmed") or sorted(
+            reviewed
+        ) != sorted(inputs["revisions"]):
+            raise ValueError("Incomplete shadow snapshot")
     audit = record["editorial"]
     if (
         datetime.fromisoformat(inputs["cutoff"]) != cutoff

@@ -15,7 +15,7 @@ jobs:
   live-review:
     if: >-
       ${{
-        github.ref == 'refs/heads/main'
+        false && github.ref == 'refs/heads/main'
         && vars.PHASE4_SHADOW_ENABLED == 'true'
         && vars.PHASE4_LIVE_OPENAI_ENABLED == 'true'
         && (vars.PHASE4_OPERATOR == 'cloud' || vars.PHASE4_OPERATOR == 'verify')

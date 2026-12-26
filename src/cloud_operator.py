@@ -1,4 +1,4 @@
-"""Bounded GitHub Actions supervisor for the December shadow window."""
+"""Bounded GitHub Actions supervisor for the January shadow window."""
 
 import json
 import os
@@ -6,13 +6,15 @@ import logging
 import subprocess
 import sys
 from datetime import datetime, time, timedelta, timezone
+from src import phase4_profile
 from src.phase4_schedule import CT, TIMES, instant, cron
-from src.phase4_schedule import CLOUD_START as START, CLOUD_LAST as LAST
 
 REPO = "vickey-kapoor/Applied-AI-Dev-Digest"
 
 
 def gh(*args):
+    if not phase4_profile.expanded():
+        raise ValueError("Offline replay cannot access GitHub")
     return (
         subprocess.check_output(["gh", *args], stderr=subprocess.PIPE, timeout=30)
         .decode()
@@ -81,7 +83,12 @@ def audit(day):
     snapshot = _decode_snapshot(get(_key(NS, day)), day)
     if not snapshot or not set(snapshot["inputs"]["revisions"]) <= rows.keys():
         raise ValueError("Incomplete review")
-    report = observe(get, instant(day, time(5)), history)
+    report = observe(
+        get,
+        instant(day, time(5)),
+        history,
+        reviewed=rows if phase4_profile.expanded() else None,
+    )
     if report["status"] not in {"skipped", "eligible"}:
         raise ValueError("Unresolved day")
     evidence = {
@@ -119,13 +126,14 @@ def audit(day):
 def operate(action, clock):
     env = os.environ
     mode = env.get("PHASE4_OPERATOR")
+    start, last = phase4_profile.window()
     if (
         env["GITHUB_REPOSITORY"] != REPO
         or env["GITHUB_REF"] != "refs/heads/main"
         or env["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch")
         or env["PHASE4_SHADOW_ENABLED"] != "true"
         or env["DELIVERY_DRY_RUN"] != "true"
-        or env["PHASE4_START_DATE"] != str(START)
+        or env["PHASE4_START_DATE"] != str(start)
         or mode not in {"cloud", "verify"}
     ):
         raise ValueError("Disabled")
@@ -133,19 +141,26 @@ def operate(action, clock):
     here = now.astimezone(CT)
     day = here.date()
     if action == "stop":
-        if mode != "cloud" or not instant(LAST, time(21)) <= now < instant(
-            LAST + timedelta(days=1), time(0)
+        if mode != "cloud" or not instant(last, time(21)) <= now < instant(
+            last + timedelta(days=1), time(0)
         ):
             return {"status": "inactive"}
 
         def variable(name):
             return gh("variable", "get", name, "--repo", REPO)
 
+        if phase4_profile.expanded() and (
+            variable("PHASE4_SOURCE_PROFILE") != phase4_profile.PROFILE
+            or variable("PHASE4_WARMUP_DATE") != str(phase4_profile.WARMUP)
+        ):
+            raise ValueError("Window changed")
         if (
-            variable("PHASE4_START_DATE") != str(START)
+            variable("PHASE4_START_DATE") != str(start)
             or variable("PHASE4_OPERATOR") != "cloud"
         ):
             raise ValueError("Window changed")
+        if not now <= clock() < instant(last + timedelta(days=1), time(0)):
+            return {"status": "inactive"}
         gh(
             "variable",
             "set",
@@ -158,7 +173,7 @@ def operate(action, clock):
         if variable("PHASE4_SHADOW_ENABLED") != "false":
             raise RuntimeError("Shutdown not confirmed")
         return {"status": "disabled"}
-    if not START <= day <= LAST:
+    if not start <= day <= last:
         return {"status": "inactive"}
     if action == "audit":
         if here.time() < time(8):
@@ -186,8 +201,12 @@ def operate(action, clock):
         for at in times:
             slot = instant(day, at)
             trigger = slot + timedelta(minutes=8)
-            dates = "20-24" if trigger.date() != day else "19-23"
-            expected = f"{trigger.minute} {trigger.hour} {dates} 12 *"
+            offset = trigger.date() - day
+            first_trigger, last_trigger = start + offset, last + offset
+            dates = f"{first_trigger.day}-{last_trigger.day}"
+            expected = (
+                f"{trigger.minute} {trigger.hour} {dates} {first_trigger.month} *"
+            )
             if (
                 env["GITHUB_EVENT_NAME"] == "schedule"
                 and env["SHADOW_SCHEDULE"] != expected

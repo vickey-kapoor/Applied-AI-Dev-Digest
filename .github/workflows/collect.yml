@@ -19,9 +19,13 @@ permissions:
   contents: read
   actions: read
 
+env:
+  PHASE4_SOURCE_PROFILE: ${{ vars.PHASE4_SOURCE_PROFILE }}
+  PHASE4_WARMUP_DATE: ${{ vars.PHASE4_WARMUP_DATE }}
+
 jobs:
   collect:
-    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' }}
+    if: ${{ github.ref == 'refs/heads/main' && vars.PHASE4_SHADOW_ENABLED == 'true' && vars.PHASE4_START_DATE == '2027-01-01' && vars.PHASE4_SOURCE_PROFILE == 'expanded-19' && vars.PHASE4_WARMUP_DATE == '2026-12-29' && vars.PHASE4_OPERATOR == 'cloud' && vars.SHADOW_DELIVERY_OBSERVATION_ENABLED != 'true' && vars.SHADOW_REDIS_PROBE_ENABLED != 'true' && vars.SHADOW_COLLECTION_ENABLED != 'true' && vars.SHADOW_PREPARATION_ENABLED != 'true' && vars.SHADOW_RECOVERY_ENABLED != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: digest-shadow
@@ -51,6 +55,7 @@ jobs:
 
       - name: Run isolated collect
         env:
+          SHADOW_GITHUB_RELEASES_TOKEN: ${{ github.token }}
           PHASE4_OPERATOR: ${{ vars.PHASE4_OPERATOR }}
           PHASE4_RETRY_SLOT: ${{ inputs.retry_slot }}
           DELIVERY_DRY_RUN: 'true'

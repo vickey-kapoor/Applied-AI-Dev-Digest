@@ -4,8 +4,7 @@ import pytest
 
 from src.brief_model import draft_candidate
 from src.prepared_brief import MAX_BRIEF_WORDS, prepare_brief
-from tests.offline_stage import stage
-from tests.test_editorial_v2 import DRAFT, ROW, SOURCE, client_for, reply
+from tests.test_editorial_v2 import DRAFT, ROW, SOURCE, client_for, reply, stage
 from tests.test_prepared_brief import _DRAFT, _EVIDENCE, _REVISION, _SOURCE
 
 

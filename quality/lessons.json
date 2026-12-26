@@ -24,61 +24,93 @@
     "test": "test_memory_package_pin"
   },
   {
-    "id":"83-redis", "pr":83, "area":"delivery", "requirement":"D1",
-    "failed":"562804f3b79f9165069883f6a54785f5092d2359", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"With Redis unconfigured, a simulated direct run reached Telegram without a claim.",
-    "invariant":"Missing credentials prevent transmission.",
-    "test":"test_direct_production_execution_without_kv_refuses_delivery"
+    "id": "83-redis",
+    "pr": 83,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "562804f3b79f9165069883f6a54785f5092d2359",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "With Redis unconfigured, a simulated direct run reached Telegram without a claim.",
+    "invariant": "Missing credentials prevent transmission.",
+    "test": "test_direct_production_execution_without_kv_refuses_delivery"
   },
   {
-    "id":"83-outage", "pr":83, "area":"selection", "requirement":"R1",
-    "failed":"562804f3b79f9165069883f6a54785f5092d2359", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"A total collection failure exited successfully.",
-    "invariant":"An outage must fail visibly and remain retryable.",
-    "test":"test_total_outage_writes_step_summary_diagnostics_and_exits_nonzero"
+    "id": "83-outage",
+    "pr": 83,
+    "area": "selection",
+    "requirement": "R1",
+    "failed": "562804f3b79f9165069883f6a54785f5092d2359",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "A total collection failure exited successfully.",
+    "invariant": "An outage must fail visibly and remain retryable.",
+    "test": "test_total_outage_writes_step_summary_diagnostics_and_exits_nonzero"
   },
   {
-    "id":"84-midnight", "pr":84, "area":"delivery", "requirement":"D1",
-    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"At midnight an owner lost its original key and a second runner acquired a claim.",
-    "invariant":"Suppress duplicates despite rollover or failed persistence.",
-    "test":"test_no_resend_after_uncertain_persistence"
+    "id": "84-midnight",
+    "pr": 84,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "1fd11cb9728473674974261da3da10fe5267dba6",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "At midnight an owner lost its original key and a second runner acquired a claim.",
+    "invariant": "Suppress duplicates despite rollover or failed persistence.",
+    "test": "test_no_resend_after_uncertain_persistence"
   },
   {
-    "id":"84-receipt", "pr":84, "area":"delivery", "requirement":"D2",
-    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"Conflicting Telegram success and rejection evidence released the lock.",
-    "invariant":"Quarantine contradictory responses.",
-    "test":"test_contradiction_stays_locked"
+    "id": "84-receipt",
+    "pr": 84,
+    "area": "delivery",
+    "requirement": "D2",
+    "failed": "1fd11cb9728473674974261da3da10fe5267dba6",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "Conflicting Telegram success and rejection evidence released the lock.",
+    "invariant": "Quarantine contradictory responses.",
+    "test": "test_contradiction_stays_locked"
   },
   {
-    "id":"84-length", "pr":84, "area":"selection", "requirement":"R1",
-    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"Parseable JSON from a truncated response selected a candidate.",
-    "invariant":"Incomplete model verdicts fail closed.",
-    "test":"test_incomplete_verdict"
+    "id": "84-length",
+    "pr": 84,
+    "area": "selection",
+    "requirement": "R1",
+    "failed": "1fd11cb9728473674974261da3da10fe5267dba6",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "Parseable JSON from a truncated response selected a candidate.",
+    "invariant": "Incomplete model verdicts fail closed.",
+    "test": "test_incomplete_verdict"
   },
   {
-    "id":"84-units", "pr":84, "area":"grounding", "requirement":"G2",
-    "failed":"1fd11cb9728473674974261da3da10fe5267dba6", "corrected":"6b34dbc05241daee728392ecf3a6cd880288f730",
-    "observation":"64 GB supported an incorrect 999 GiB claim.",
-    "invariant":"Verify values, units and complete arguments.",
-    "test":"test_artifacts"
+    "id": "84-units",
+    "pr": 84,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "1fd11cb9728473674974261da3da10fe5267dba6",
+    "corrected": "6b34dbc05241daee728392ecf3a6cd880288f730",
+    "observation": "64 GB supported an incorrect 999 GiB claim.",
+    "invariant": "Verify values, units and complete arguments.",
+    "test": "test_artifacts"
   },
   {
-    "id":"85-version", "pr":85, "area":"grounding", "requirement":"G2",
-    "failed":"165ddfdb116e559a0a2afc33525296321229b92d", "corrected":"2278c10df8b480d50ceb60632ea6d4cf3f75752b",
-    "observation":"A GPT-5.4 source allowed a GPT-5.5 brief.",
-    "invariant":"Reject unsupported model identifiers.",
-    "test":"test_memory_model_identity"
+    "id": "85-version",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "165ddfdb116e559a0a2afc33525296321229b92d",
+    "corrected": "2278c10df8b480d50ceb60632ea6d4cf3f75752b",
+    "observation": "A GPT-5.4 source allowed a GPT-5.5 brief.",
+    "invariant": "Reject unsupported model identifiers.",
+    "test": "test_memory_model_identity"
   },
   {
-    "id":"85-paraphrase", "pr":85, "area":"grounding", "requirement":"G2",
-    "failed":"2278c10df8b480d50ceb60632ea6d4cf3f75752b", "corrected":"3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
-    "review":4922816457,
-    "observation":"The first version fix rejected PyTorch version 2.5 for PyTorch 2.5.",
-    "invariant":"Accept supported wording without accepting a different family.",
-    "test":"test_memory_release_paraphrase"
+    "id": "85-paraphrase",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "2278c10df8b480d50ceb60632ea6d4cf3f75752b",
+    "corrected": "3bc4f05fc4e0d8f129f06fc63da205219b409ba0",
+    "review": 4922816457,
+    "observation": "The first version fix rejected PyTorch version 2.5 for PyTorch 2.5.",
+    "invariant": "Accept supported wording without accepting a different family.",
+    "test": "test_memory_release_paraphrase"
   },
   {
     "id": "85-prerelease",
@@ -105,12 +137,16 @@
     "test": "test_memory_context_window"
   },
   {
-    "id":"85-adjective", "pr":85, "area":"grounding", "requirement":"G2",
-    "failed":"6079c731db4411f7f602db9748ae3aead53664a1", "corrected":"c946befed7759a4ee077f3182ea41e0ec7da3bd2",
-    "review":4922951468,
-    "observation":"The verifier treated the adjective in PyTorch 2.5.1-based as a release suffix.",
-    "invariant":"Accept prose modifiers while retaining prerelease identifiers.",
-    "test":"test_memory_version_adjective"
+    "id": "85-adjective",
+    "pr": 85,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "6079c731db4411f7f602db9748ae3aead53664a1",
+    "corrected": "c946befed7759a4ee077f3182ea41e0ec7da3bd2",
+    "review": 4922951468,
+    "observation": "The verifier treated the adjective in PyTorch 2.5.1-based as a release suffix.",
+    "invariant": "Accept prose modifiers while retaining prerelease identifiers.",
+    "test": "test_memory_version_adjective"
   },
   {
     "id": "88-reviews",
@@ -633,6 +669,50 @@
     "observation": "The papers adapter omitted entries past row 50 of a daily listing because it relied on the API default page size and reported success.",
     "invariant": "Request the documented maximum listing size and fail the source closed when a listing fills the page.",
     "test": "test_papers_beyond_default_page_are_collected"
+  },
+  {
+    "id": "148-suite-before-send",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D2",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Runs 51615351791 and 51858436171 delivered a message, then one date-dependent test failed in the publisher and no record of the delivery was kept.",
+    "invariant": "Run the application suite on current main before ranking or sending, and stop while nothing has been spent.",
+    "test": "test_a_broken_suite_stops_the_run_before_anything_is_spent"
+  },
+  {
+    "id": "148-staged-record",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D2",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "The publisher staged the record only after its suite passed, so a failure after the send left no durable copy.",
+    "invariant": "Stage the validated data commit before anything that can fail, and keep unverified data off main.",
+    "test": "test_a_record_is_kept_when_the_suite_rejects_the_new_data"
+  },
+  {
+    "id": "148-lost-abstention",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Runs 51819916717 and 51825783769 abstained but could not publish, so each later run repeated the paid ranking and one sent.",
+    "invariant": "Treat an outcome staged today as closing the day even when it has not reached main.",
+    "test": "test_a_staged_abstention_closes_the_day"
+  },
+  {
+    "id": "148-queued-checkout",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Run 50520760217 used its creation commit after waiting in the queue, missed the published abstention, sent, and then failed to rebase its record.",
+    "invariant": "Move to the tip of main after any hold or queue wait, before deciding to spend or send.",
+    "test": "test_a_queued_run_sees_the_abstention_that_finished_while_it_waited"
   },
   {
     "id": "149-anthropic-chunks",

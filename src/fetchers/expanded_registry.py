@@ -27,6 +27,7 @@ from src.source_collection import ChangelogEntry, SourceItem, SourcePage
 
 _MAX_BYTES = 2_000_000
 _MAX_ITEMS = 100
+_PAPERS_PER_DAY = 100  # The API returns 50 by default and rejects more than 100.
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 12_000_000
@@ -223,7 +224,10 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
     items: list[SourceItem] = []
     for offset in range(4):  # inclusive 72-hour collection window
         day = first + timedelta(days=offset)
-        for row in _rows(f"{HF_DAILY_PAPERS_URL}?date={day}"):
+        rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
+        if len(rows) >= _PAPERS_PER_DAY:
+            raise ValueError("Paper listing reaches replay limit")
+        for row in rows:
             paper = row.get("paper")
             pid = paper.get("id") if isinstance(paper, dict) else None
             if not isinstance(pid, str) or not re.fullmatch(

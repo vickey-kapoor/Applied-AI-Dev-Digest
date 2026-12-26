@@ -4,8 +4,6 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from routine import routine
-
 ROOT = Path(__file__).resolve().parent
 POLICY = json.loads((ROOT / "policy.json").read_text())
 LESSONS = json.loads((ROOT / "lessons.json").read_text())
@@ -17,8 +15,8 @@ def plan(paths):
 
     areas = [name for name, patterns in POLICY["areas"].items() if touches(patterns)]
     # All lessons run. Relevance only affects the pre-work checklist.
-    existing = [p for p in paths if p.startswith("tests/") and Path(p).exists()]
-    return {"areas": areas, "owner_review": touches(POLICY["protected"]) or not routine(paths, None, existing),
+    # Changed lines can also affect cost. The report checks those from the diff.
+    return {"areas": areas, "owner_review": touches(POLICY["cost"]),
             "prior_failures": [row for row in LESSONS if not paths or row["area"] in areas]}
 
 

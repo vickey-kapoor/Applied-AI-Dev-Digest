@@ -1,28 +1,37 @@
-"""Shared path and evidence checks for the reporter and the trusted controller."""
+"""Shared cost, lesson and test-retention checks for the reporter and the controller."""
 
 import json
 import re
-from fnmatch import fnmatchcase
 
 from history import fingerprint
+from pins import bump, changes, workflow
 
 LEDGER = "quality/lessons.json"
-DOC = re.compile(r"README\.md|docs/(?:[\w-]+/)*[\w-]+\.md")
+NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
 TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
-# Application logic and source adapters. Infrastructure, paid clients, live
-# entry points, security boundaries and unknown areas stay owner-controlled.
-CODE = re.compile(
-    r"src/(?:ai_text|article_fetcher|editorial_scope|editorial_selection|fetcher|"
-    r"grounding|quantities|topic_config|prepared_brief|"
-    r"(?:features|fetchers|editorial|parsing|ranking|selection|formatting|utils)/"
-    r"(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*)\.py"
+SPEND = re.compile(
+    r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
+    r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
+    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|sanitize_prompt_text|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
+    r"max_budget_usd|confirm.paid"
 )
-SENSITIVE = re.compile(
-    r"(?:^|[/_])(?:admin|auth|authentication|billing|budgets?|credentials?|delivery|deploy|infra|kv|"
-    r"clients?|cloud|costs?|github|keys?|live|migrations?|models?|oauth|paid|payments?|permissions?|"
-    r"production|publish|redis|secrets?|security|send|spend|telegram|tokens?|workflows?)"
-    r"(?:[/_.]|$)"
+# In files that build a paid request, any size is spending: a named limit, a
+# slice, or a bare number of two or more digits.
+MODEL_CALL = r"call_json\(|chat\.completions"
+SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]|.*(?<![\w.])\d[\d_]+\b")
+# How many candidates reach the paid ranking prompt, and from how far back.
+# Download and paging limits do not change the prompt.
+POOL_FILES = ("src/constants.py", "src/fetcher.py", "src/fetchers/", "main.py")
+POOL = re.compile(
+    r"\s*_?(?!TELEGRAM_|\w*(?:BYTES|PAGES?)\b)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\s*(?::[^=]+)?=(?!=)|"
+    r".*getenv\(\s*[\"'](?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*[\"']|"
+    r".*\b(?:max|min)_(?:results|items|candidates|age_hours)\s*(?::\s*int\s*)?=\s*\d"
 )
+# The same limits as environment settings in a workflow that holds a paid key.
+POOL_SETTING = re.compile(r"\b(?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\b[\"']?\s*[:=]")
+# Standard hosted runners are free for this public repository.
+RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
+SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
 
 
 def unique(pairs):
@@ -84,49 +93,92 @@ def additions(paths, base, head, number, git):
     return new
 
 
-def routine(paths, contract, touched=(), *, added=(), protected=(), fixed=()):
-    paths = set(paths)
-    changed = set(touched)
-    if contract is not None:
-        form = contract["path"]
-        if (
-            form not in paths
-            or not re.fullmatch(r"quality/contracts/[a-z0-9_-]+\.json", form)
-            or contract["kind"] not in {"docs", "feature", "fix"}
-        ):
-            return False
-        paths.remove(form)
-        source = any(CODE.fullmatch(p) for p in paths)
-        if (
-            (source and contract["kind"] == "docs")
-            or (not source and contract["kind"] != "docs")
-            or (contract["kind"] == "fix" and not added)
-        ):
-            return False
-    if added:
-        # The archive retains SHA-256 fingerprints of red-to-green case IDs.
-        # A different new file or a preexisting passing case cannot qualify.
-        modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p)]
-        if any(
-            not any(
-                fingerprint(f"{module}::{row['test']}") in fixed for module in modules
-            )
-            for row in added
-        ):
-            return False
-        paths.discard(LEDGER)
-        changed.discard(LEDGER)
-    return (
-        bool(paths)
-        and not changed
-        and all(
-            (
-                DOC.fullmatch(p)
-                or TEST.fullmatch(p)
-                or (CODE.fullmatch(p) and not SENSITIVE.search(p))
-            )
-            and p != "tests/test_quality_memory.py"
-            and not any(fnmatchcase(p, pattern) for pattern in protected)
-            for p in paths
-        )
+def costs(diff, files, paid=(), models=()):
+    """Why a change may alter spending. Only these need the owner.
+
+    `files` decide what counts as cost, so they cannot vouch for themselves.
+    `paid` are workflows that hold a paid key, where timing also matters.
+    `models` are modules that build paid requests, where sizes also matter.
+    """
+    reasons = set()
+    for path, _, text in changes(diff):
+        if bump(path, text) or text.lstrip().startswith("#"):
+            continue
+        if path in files:
+            reasons.add(f"{path}: cost controls")
+        elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
+                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text))):
+            reasons.add(f"{path}: paid key, runner or schedule")
+        elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
+                and (SPEND.search(text) or path in models and SIZE.match(text)
+                     or path.startswith(POOL_FILES) and POOL.match(text)):
+            reasons.add(f"{path}: model use")
+    return sorted(reasons)
+
+
+def patch(base, head, git):
+    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
+
+
+def spending(base, head, files, git):
+    """Read the change from git. Never trust the report for this decision."""
+    diff = patch(base, head, git)
+    paid, models = set(), set()
+    for ref in (base, head):
+        for path in git("ls-tree", "-r", "--name-only", ref, "--", ".github/workflows").splitlines():
+            if "OPENAI_API_KEY" in git("show", f"{ref}:{path}"):
+                paid.add(path)
+        found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
+        models.update(line.removeprefix(ref + ":") for line in found.splitlines())
+    return costs(diff, files, paid, models)
+
+
+def lessons_proven(paths, touched, added, fixed):
+    """New lessons need a new test that failed before. Old lessons never change."""
+    if LEDGER not in paths:
+        return True
+    modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p) and p not in touched]
+    return bool(added) and all(
+        row["area"] == "governance"  # Its own tests are not frozen. The replay still requires a pass.
+        or any(fingerprint(f"{module}::{row['test']}") in fixed for module in modules)
+        for row in added
     )
+
+
+def tests_retained(diff, deleted):
+    """Named tests may only go together with application code they covered.
+
+    The frozen suite hides a removed test on its own PR. The next PR would
+    freeze the smaller suite, so the loss has to be caught here.
+    """
+    if any(p.startswith("src/") and p.endswith(".py") for p in deleted):
+        return True
+    kept, lost = set(), set()
+    for path, sign, text in changes(diff):
+        match = path.startswith("tests/") and NAMED.match(text)
+        if match:
+            (kept if sign == "+" else lost).add((path, match[1]))
+    return lost <= kept
+
+
+def corpora_retained(base, head, git):
+    """Evaluation cases may only be appended.
+
+    Measurement restores the base corpora on both sides, so a lost or edited
+    case would otherwise show no effect until it became the next baseline.
+    """
+    def files(ref):
+        names = git("ls-tree", "-r", "--name-only", ref, "--", "evals").splitlines()
+        return {p for p in names if p.endswith(".json")}
+
+    def load(ref, path):
+        return json.loads(git("show", f"{ref}:{path}"), object_pairs_hook=unique)
+
+    def kept(before, after):
+        return isinstance(after, dict) and all(
+            isinstance(after.get(key), list) and after[key][:len(old)] == old
+            for key, old in before.items() if isinstance(old, list)
+        )
+
+    old = files(base)
+    return old <= files(head) and all(kept(load(base, p), load(head, p)) for p in old)

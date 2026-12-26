@@ -666,5 +666,93 @@
     "observation": "Every merge left the other ready pull requests behind main, and nothing updated them or restarted their checks.",
     "invariant": "Merge main into one ready stale branch at a time and start its checks, without accepting a failed gate.",
     "test": "test_only_ready_stale_branches_are_updated"
+  },
+  {
+    "id": "154-assessment-pool",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "corrected": "1313c7b205c343b2da1d455ad428102df8069f52",
+    "observation": "One request assessed the whole pool. With 126 candidates the reply could exceed its output ceiling, and a truncated reply failed the day.",
+    "invariant": "Bound the assessed pool, split it into batches that fit the reply ceiling, and record every candidate left out. One incomplete batch fails the preparation.",
+    "test": "test_busy_day_is_bounded_batched_and_recorded"
+  },
+  {
+    "id": "154-event-copies",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "corrected": "a8200f56736219b2e52894392c105bec6049d1fc",
+    "observation": "The same announcement at two canonical URLs was assessed twice, and delivering one copy did not block the other.",
+    "invariant": "Group copies conservatively before assessment, prefer the publisher, and let a delivered copy block the others. Keep versions, incidents and price changes separate.",
+    "test": "test_delivery_blocks_the_copy_at_another_url"
+  },
+  {
+    "id": "154-unreadable-article",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "corrected": "8ab2b2b6daf215842e33da584caa70a75ccfb06f",
+    "observation": "One unreadable article discarded every readable candidate from its source.",
+    "invariant": "Store the readable articles, report the source as degraded, and leave its checkpoint in place. Degraded coverage never justifies a quiet day.",
+    "test": "test_readable_articles_survive_and_the_checkpoint_stays"
+  },
+  {
+    "id": "154-brief-length",
+    "pr": 154,
+    "area": "grounding",
+    "requirement": "G1",
+    "failed": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "corrected": "65bec435d3b930c37fe78309e0e2dedb789e9800",
+    "observation": "A 587-word brief was accepted because only the Telegram character limit applied.",
+    "invariant": "Refuse a brief over the word limit without truncating verified text, and report the length of each accepted brief.",
+    "test": "test_long_draft_fails_for_retry_without_a_payload"
+  },
+  {
+    "id": "154-double-settlement",
+    "pr": 154,
+    "area": "delivery",
+    "requirement": "G1",
+    "failed": "98aca39de872a8a0395e6febc23c14d057007dbf",
+    "corrected": "5823b02a7caf6967a29f4ed0e0bc4e7fc182606c",
+    "observation": "A settlement whose Redis reply was lost was applied again on retry. The refund counted twice, so recorded spending fell below the real cost.",
+    "invariant": "Give each reservation its own identity and settle it at most once. Uncertain writes may overstate spending but never understate it.",
+    "test": "test_lost_redis_replies_never_understate_spending"
+  },
+  {
+    "id": "154-opening-paragraph",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "9f6118c99da6321af81a474d882489657bb86145",
+    "corrected": "dd4043df7fb9799457c9ff25fc67545d25ad550a",
+    "observation": "A shared opening paragraph was treated as a headline, so unrelated stories on two hosts merged and delivering one suppressed the other.",
+    "invariant": "Match two pages only by an identified title, equal numbers and mostly shared body text. Extend 154-event-copies.",
+    "test": "test_only_titled_copies_with_shared_detail_match"
+  },
+  {
+    "id": "154-retry-evidence",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "9f6118c99da6321af81a474d882489657bb86145",
+    "corrected": "dd4043df7fb9799457c9ff25fc67545d25ad550a",
+    "observation": "A degraded retry replaced or was discarded by revision count, so articles read by only one attempt left the manifest.",
+    "invariant": "Keep the union of readable revisions across retries, each with the time it was first observed. Extend 154-unreadable-article.",
+    "test": "test_retries_that_read_different_articles_keep_all_of_them"
+  },
+  {
+    "id": "154-intake-rule",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "9f6118c99da6321af81a474d882489657bb86145",
+    "corrected": "dd4043df7fb9799457c9ff25fc67545d25ad550a",
+    "observation": "The snapshot admitted degraded evidence that the live review skipped, so preparation could look up a missing assessment.",
+    "invariant": "Every reader of a collection manifest uses one intake rule for status, revisions and observation times.",
+    "test": "test_live_review_reads_the_same_articles_as_the_snapshot"
   }
 ]

@@ -27,6 +27,27 @@ def read_run(namespace: str, run_id: str) -> dict | None:
     return None if raw is None else json.loads(raw)
 
 
+def _keep_earlier_evidence(previous: dict | None, latest: dict) -> dict | None:
+    """Add what an earlier degraded attempt read. None means nothing is new.
+
+    `first_observed` keeps the original times, so a retry after the cutoff does
+    not withdraw evidence that was read before it.
+    """
+    if previous is None or previous["status"] != "degraded":
+        return latest
+    known = {
+        **dict.fromkeys(previous["revision_ids"], previous["observed_at"]),
+        **previous.get("first_observed", {}),
+    }
+    merged = {**latest, "first_observed": known}
+    if latest["status"] == "confirmed":
+        return merged
+    revisions = list(dict.fromkeys([*known, *latest["revision_ids"]]))
+    if latest["status"] != "degraded" or len(revisions) == len(known):
+        return None
+    return {**merged, "revision_ids": revisions}
+
+
 def _persist(key: str, header: dict, result: CollectionResult) -> None:
     observation = asdict(result)
     observation["observed_at"] = result.observed_at.isoformat()
@@ -40,7 +61,10 @@ def _persist(key: str, header: dict, result: CollectionResult) -> None:
         observations = manifest["observations"]
         if observations.get(result.source, {}).get("status") == "confirmed":
             return
-        observations[result.source] = observation
+        merged = _keep_earlier_evidence(observations.get(result.source), observation)
+        if merged is None:
+            return
+        observations[result.source] = merged
         if kv_compare_and_set_keep_ttl(key, raw, manifest):
             return
     raise RuntimeError("Collection run changed during every write attempt")

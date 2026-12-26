@@ -18,7 +18,7 @@ from src.constants import (
 from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.prepare_snapshot import PreparationEvidence
 from src.editorial_scope import BRIEF_NAMES
-from src.prepared_brief import DRAFT_FIELDS
+from src.prepared_brief import DRAFT_FIELDS, MAX_BRIEF_WORDS, TARGET_WORDS
 
 
 def draft_candidate(
@@ -48,6 +48,9 @@ Return a JSON object with exactly these text fields:
 - {fields["experiment"]}: propose a runnable comparison, with observations and a condition
   for rejecting the idea when the evidence supports specifying one. Describe a
   future test. Never imply that the reader already ran it.
+
+Write {TARGET_WORDS[0]} to {TARGET_WORDS[1]} words across all fields, fewer when the evidence is thin.
+A brief over {MAX_BRIEF_WORDS} words is rejected, not shortened.
 
 Keep numbers, units, commands, arguments, and qualifications faithful to
 the evidence. Do not invent URLs, dependencies, measurements, or experience.

@@ -22,7 +22,7 @@ from src.collect_digest import collection_run_id
 from src.collection_runner import SourceAdapter, read_run
 from src.collection_schedule import expected_collection_slots
 from src.collection_store import _utc, read_revision
-from src.daily_snapshot import _LOOKBACK
+from src.daily_snapshot import _LOOKBACK, observed_evidence
 from src.editorial_model import assess_editorial_pool
 from src.editorial_scope import BRIEF_NAMES
 from src.fetchers.blog_adapter import curated_blog_adapters
@@ -128,19 +128,13 @@ def _collect_pool(
             _utc(datetime.fromisoformat(manifest["run"]["started_at"]))
         )
         for source in expected_sources:
-            result = manifest["observations"].get(source)
-            status = "pending"
-            if result is not None:
-                observed_at = datetime.fromisoformat(result["observed_at"])
-                if observed_at.utcoffset() is None or observed_at < started_at:
-                    raise ValueError("Invalid collection observation time")
-                if observed_at <= cutoff_utc:
-                    status = result["status"]
-                    if status == "confirmed":
-                        for revision in result["revision_ids"]:
-                            observations[revision] = min(
-                                observations.get(revision, observed_at), observed_at
-                            )
+            status, seen = observed_evidence(
+                manifest["observations"].get(source), started_at, cutoff_utc
+            )
+            for revision, observed_at in seen.items():
+                observations[revision] = min(
+                    observations.get(revision, observed_at), observed_at
+                )
             latest = latest_runs.get(source)
             if latest is None or started_at >= latest[0]:
                 latest_runs[source] = (started_at, status)

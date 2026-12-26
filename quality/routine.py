@@ -13,7 +13,9 @@ SPEND = re.compile(
     r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
     r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
     r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|sanitize_prompt_text|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
-    r"max_budget_usd|confirm.paid"
+    r"max_budget_usd|confirm.paid|"
+    # The morning digest's candidate limit and meter.
+    r"(?i:assessment_limit)|require_budget|\bModelBudget\("
 )
 # In files that build a paid request, any size is spending: a named limit, a
 # slice, or a bare number of two or more digits.

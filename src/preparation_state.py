@@ -135,6 +135,7 @@ def publish_ready(
     evidence_revision: str,
     verifier_version: str,
     editorial: dict | None = None,
+    usage: dict | None = None,
 ) -> bool:
     """Atomically record the verifier's exact rendered payload and ready status."""
     if not verified_payload.strip() or not verifier_version.strip():
@@ -150,6 +151,7 @@ def publish_ready(
         evidence_revision=evidence_revision,
         verifier_version=verifier_version,
         **({"editorial": editorial} if editorial is not None else {}),
+        **({"usage": usage} if usage is not None else {}),
     )
 
 
@@ -159,6 +161,7 @@ def record_skip(
     *,
     reason: str,
     editorial: dict | None = None,
+    usage: dict | None = None,
 ) -> bool:
     """Record a completed quiet day with the caller's editorial reason."""
     if not reason.strip():
@@ -169,11 +172,24 @@ def record_skip(
         "skipped",
         reason=reason,
         **({"editorial": editorial} if editorial is not None else {}),
+        **({"usage": usage} if usage is not None else {}),
     )
 
 
-def record_failure(lease: PreparationLease, now: datetime, *, reason: str) -> bool:
+def record_failure(
+    lease: PreparationLease,
+    now: datetime,
+    *,
+    reason: str,
+    usage: dict | None = None,
+) -> bool:
     """Record an operational failure that can retry the same snapshot."""
     if not reason.strip():
         raise ValueError("A failure reason is required")
-    return _finish(lease, now, "failed", reason=reason)
+    return _finish(
+        lease,
+        now,
+        "failed",
+        reason=reason,
+        **({"usage": usage} if usage is not None else {}),
+    )

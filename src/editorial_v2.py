@@ -7,11 +7,10 @@ from functools import partial
 from openai import OpenAI
 
 from src.brief_model import draft_candidate
-from src.daily_snapshot import _CHICAGO
 from src.editorial_model import assess_editorial_pool
 from src.editorial_scope import VERIFIER_VERSION, VERSION
 from src.editorial_selection import EditorialAssessment
-from src.model_budget import DailyBudget
+from src.model_budget import ModelBudget
 from src.preparation_stage import PreparationStageResult, run_preparation
 from src.prepare_snapshot import PreparationEvidence
 
@@ -47,13 +46,13 @@ def run_editorial_preparation(
 ) -> PreparationStageResult:
     """Assess a frozen pool, then publish one grounded brief or a quiet day.
 
-    A real client is always metered, so it cannot spend without a configured
-    daily budget. Recorded replies used offline cost nothing and stay unmetered.
+    A real client is always metered, so it cannot spend without configured
+    daily and monthly budgets. Recorded replies used offline cost nothing and stay unmetered.
     """
     assessor, drafter = client, client
     budget = None
     if isinstance(client, OpenAI):
-        budget = DailyBudget(namespace, cutoff.astimezone(_CHICAGO).date())
+        budget = ModelBudget(clock)
         assessor = budget.client(client, "assessment")
         drafter = budget.client(client, "draft")
     return run_preparation(

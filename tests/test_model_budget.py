@@ -2,20 +2,29 @@
 
 import json
 import re
-from datetime import date
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from threading import Lock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from openai import BadRequestError, OpenAI
 
 from src import kv_client
 from src.constants import OPENAI_MODEL_RANKING, OPENAI_MODEL_SUMMARY
-from src.model_budget import BUDGET_ENV, PRICES, BudgetRefused, DailyBudget
+from src.model_budget import (
+    DAILY_ENV,
+    MONTHLY_ENV,
+    PRICES,
+    BudgetRefused,
+    ModelBudget,
+)
 from src.shadow_rehearsal import _MemoryRedis
 from tests.test_editorial_v2 import DRAFT, ROW, reply, stage
 from tests.test_openai_call import bad_request
 
-DAY = date(2026, 12, 18)
+NOW = datetime(2026, 12, 18, 11, tzinfo=timezone.utc)
 USAGE = SimpleNamespace(
     prompt_tokens=5_000,
     completion_tokens=3_000,
@@ -60,11 +69,19 @@ class Api(OpenAI):
         return response
 
 
+def set_caps(monkeypatch, daily="0.50", monthly="10"):
+    for name, cap in ((DAILY_ENV, daily), (MONTHLY_ENV, monthly)):
+        if cap is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, cap)
+
+
 @pytest.fixture
 def budget(monkeypatch):
     monkeypatch.setattr(kv_client, "_kv_request", _MemoryRedis().request)
-    monkeypatch.setenv(BUDGET_ENV, "0.50")
-    return DailyBudget("offline", DAY)
+    set_caps(monkeypatch)
+    return ModelBudget(lambda: NOW)
 
 
 def call(budget, api, **changes):
@@ -72,12 +89,12 @@ def call(budget, api, **changes):
     return client.chat.completions.create(**{**REQUEST, **changes})
 
 
-@pytest.mark.parametrize("cap", [None, "", " ", "0", "-1", "nan", "inf", "five"])
-def test_no_usable_cap_means_no_request(monkeypatch, cap):
-    if cap is None:
-        monkeypatch.delenv(BUDGET_ENV, raising=False)
-    else:
-        monkeypatch.setenv(BUDGET_ENV, cap)
+@pytest.mark.parametrize("period", ["daily", "monthly"])
+@pytest.mark.parametrize(
+    "cap", [None, "", " ", "0", "-1", "nan", "inf", "five", "1e9", "0.0000001"]
+)
+def test_no_usable_cap_means_no_request(monkeypatch, period, cap):
+    set_caps(monkeypatch, **{period: cap})
     api = Api()
     result, state, _ = stage(monkeypatch, ["event"], api)
     assert (result.status, result.reason) == ("failed", "budget_refused")
@@ -85,7 +102,7 @@ def test_no_usable_cap_means_no_request(monkeypatch, cap):
 
 
 def test_prepared_record_reports_usage_by_stage_and_model(monkeypatch):
-    monkeypatch.setenv(BUDGET_ENV, "0.50")
+    set_caps(monkeypatch)
     api = Api()
     result, state, _ = stage(monkeypatch, [f"event-{n}" for n in range(30)], api)
     assert result.status == "ready" and len(api.sent) == 3
@@ -100,18 +117,18 @@ def test_prepared_record_reports_usage_by_stage_and_model(monkeypatch):
 
 
 def test_cap_is_checked_before_sending_and_shared_by_the_whole_day(budget, monkeypatch):
-    monkeypatch.setenv(BUDGET_ENV, "0.20")
+    set_caps(monkeypatch, daily="0.20")
     api = Api()
     call(budget, api)  # Settles at $0.04 after reserving about $0.16.
     with pytest.raises(BudgetRefused, match="daily"):
-        call(DailyBudget("offline", DAY), api)
+        call(ModelBudget(lambda: NOW), api)
     assert len(api.sent) == 1
-    call(DailyBudget("offline", date(2026, 12, 19)), api)
+    call(ModelBudget(lambda: NOW + timedelta(days=1)), api)
     assert len(api.sent) == 2
 
 
 def test_failed_day_still_records_what_was_spent(monkeypatch):
-    monkeypatch.setenv(BUDGET_ENV, "0.20")
+    set_caps(monkeypatch, daily="0.20")
     api = Api()
     result, state, _ = stage(monkeypatch, [f"event-{n}" for n in range(30)], api)
     assert result.reason == "budget_refused" and len(api.sent) == 1
@@ -134,7 +151,7 @@ def test_unknown_cost_keeps_the_reservation_without_hidden_retries(budget, fail)
 
 def test_rejected_request_returns_its_reservation(budget):
     with pytest.raises(BadRequestError):
-        call(budget, Api(fail=bad_request("Invalid value")))
+        call(budget, Api(fail=bad_request("Unsupported: max_completion_tokens")))
     usage = budget.usage()
     assert usage["committed_usd"] == "0.000000"
     assert usage["stages"]["assessment:gpt-6.1-sol"]["refused"] == 1
@@ -163,3 +180,131 @@ def test_unreadable_spending_record_blocks_the_request(budget, monkeypatch):
 
 def test_default_models_have_prices():
     assert {"gpt-6.1-sol", "gpt-6-luna"} <= PRICES.keys()
+
+
+def test_other_rejections_keep_the_reservation(budget):
+    """A 400 for reaching the token limit can follow billed reasoning."""
+    with pytest.raises(BadRequestError):
+        call(budget, Api(fail=bad_request("Model output limit was reached")))
+    assert float(budget.usage()["committed_usd"]) >= 0.16
+
+
+def test_monthly_cap_binds_across_days_and_restarts_next_month(monkeypatch, budget):
+    set_caps(monkeypatch, monthly="0.21")
+    api = Api()
+    for days in (0, 1):
+        call(ModelBudget(lambda: NOW + timedelta(days=days)), api)
+    third = ModelBudget(lambda: NOW + timedelta(days=2))
+    with pytest.raises(BudgetRefused, match="monthly"):
+        call(third, api)
+    assert len(api.sent) == 2
+    assert third.usage()["month_committed_usd"] == "0.080000"
+    # 05:59 UTC on January 1 is still December in Chicago.
+    for minute, refused in ((359, True), (360, False)):
+        late = datetime(2027, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=minute)
+        if refused:
+            with pytest.raises(BudgetRefused, match="monthly"):
+                call(ModelBudget(lambda: late), api)
+        else:
+            call(ModelBudget(lambda: late), api)
+
+
+def test_month_change_while_reserving_counts_in_both_months(monkeypatch, budget):
+    before = datetime(2027, 1, 1, 5, 59, 59, tzinfo=timezone.utc)
+    after = before + timedelta(seconds=2)
+    times = [before, after]
+    crossing = ModelBudget(lambda: times.pop(0) if times else after)
+    api = Api(usage=None)
+    call(crossing, api)
+    assert len(api.sent) == 1
+    assert crossing.usage()["day"] == "2027-01-01"
+    for moment in (before, after):
+        spent = ModelBudget(lambda: moment).usage()["month_committed_usd"]
+        assert float(spent) >= 0.16
+
+
+def test_reply_after_midnight_settles_in_the_month_it_was_sent(budget):
+    before = datetime(2027, 1, 1, 5, 59, 59, tzinfo=timezone.utc)
+    now = [before]
+
+    class Slow(Api):
+        def answer(self, **body):
+            now[0] = before + timedelta(minutes=2)
+            return super().answer(**body)
+
+    call(ModelBudget(lambda: now[0]), Slow())
+    december = ModelBudget(lambda: before).usage()
+    assert december["month_committed_usd"] == "0.040000"
+    january = ModelBudget(lambda: now[0]).usage()
+    assert january["month_committed_usd"] == "0.000000"
+
+
+def test_lost_redis_replies_never_understate_spending(monkeypatch):
+    """Every write is applied, its reply is lost once, and the client retries."""
+    redis, lost = _MemoryRedis(), set()
+
+    def flaky(method, path, body):
+        result = redis.request(method, path, body)
+        written = json.dumps(body)
+        if body[0] != "GET" and result["result"] and written not in lost:
+            lost.add(written)
+            raise OSError("reply lost")
+        return result
+
+    monkeypatch.setattr(kv_client, "_kv_request", flaky)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    set_caps(monkeypatch)
+    budget, api = ModelBudget(lambda: NOW), Api()
+    call(budget, api)
+    call(budget, api)
+    row = budget.usage()["stages"]["assessment:gpt-6.1-sol"]
+    assert len(lost) == 4 and (row["calls"], row["unsettled"]) == (2, 0)
+    assert row["cost_nanousd"] == 2 * ASSESS_COST
+
+
+def test_concurrent_attempts_cannot_pass_the_cap(monkeypatch):
+    redis, lock = _MemoryRedis(), Lock()
+
+    def locked(*args):
+        with lock:
+            return redis.request(*args)
+
+    monkeypatch.setattr(kv_client, "_kv_request", locked)
+    set_caps(monkeypatch, daily="5", monthly="0.50")
+    api = Api(usage=None)
+
+    def attempt(_):
+        try:
+            call(ModelBudget(lambda: NOW), api)
+        except (BudgetRefused, RuntimeError):
+            return False
+        return True
+
+    with ThreadPoolExecutor(12) as workers:
+        sent = sum(workers.map(attempt, range(24)))
+    # About $0.162 is reserved per request, so only three can fit.
+    assert sent == len(api.sent) and 1 <= sent <= 3
+    assert float(ModelBudget(lambda: NOW).usage()["month_committed_usd"]) <= 0.50
+
+
+def test_failed_settlement_keeps_the_paid_reply_and_the_reservation(
+    monkeypatch, budget
+):
+    working = kv_client._kv_request
+
+    class Cut(Api):
+        def answer(self, **body):
+            monkeypatch.setattr(kv_client, "_kv_request", Mock(side_effect=OSError))
+            return super().answer(**body)
+
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    assert call(budget, Cut()).usage is USAGE
+    monkeypatch.setattr(kv_client, "_kv_request", working)
+    assert float(budget.usage()["committed_usd"]) >= 0.16
+
+
+def test_client_with_uncontrolled_retries_is_refused(budget):
+    client = SimpleNamespace(chat=Mock())
+    with pytest.raises(BudgetRefused, match="retries"):
+        budget.client(client, "draft").chat.completions.create(**REQUEST)
+    client.chat.completions.create.assert_not_called()

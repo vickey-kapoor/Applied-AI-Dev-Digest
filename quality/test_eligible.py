@@ -55,10 +55,11 @@ class Eligibility(unittest.TestCase):
     def test_any_request_size_in_a_model_module_is_a_cost(self):
         path = "src/news_ranker.py"
         for line in ("-RANKING_ARTICLE_CHARS = 900", "+_NEW_LIMIT: int = 12", "+    text = article[:9000]",
-                     "+    text = article[:LIMIT]"):
+                     "+    text = article[:LIMIT]", "+    text = clean(source.text, 80_000)",
+                     "+    text = clean(source.text, limit=950)"):
             self.assertTrue(costs(patch_for(path, line), COST, models={path}), line)
             self.assertEqual(costs(patch_for("src/fetcher.py", line), COST, models={path}), [], line)
-        self.assertEqual(costs(patch_for(path, "+    return kept or None"), COST, models={path}), [])
+        self.assertEqual(costs(patch_for(path, "+    return kept[0] or gpt4"), COST, models={path}), [])
 
     def test_optional_contract_cannot_expand_scope(self):
         # A contract file is just another path. It cannot waive a cost.

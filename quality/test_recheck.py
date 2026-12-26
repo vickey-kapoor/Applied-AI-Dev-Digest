@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ class Recheck(unittest.TestCase):
     def setUp(self):
         self.pr = dict(number=7, state="open", draft=False, mergeable=True, base=dict(ref="main", sha=MAIN),
                        head=dict(sha=HEAD, ref="topic", repo=dict(full_name="org/repo")))
-        self.states = [dict(context=recheck.CONTEXT, state="failure")]
+        self.states = [dict(context=recheck.CONTEXT, state="failure", created_at="2026-01-01T00:00:00Z")]
         self.runs = [dict(id=5, event="pull_request", status="completed", conclusion="success")]
         gates = {f"G0{i} x": "PASS" for i in range(1, 9) if i != 7}
         self.report = dict(contract=None, decision="PASS", gates={**gates, recheck.REVIEW: "PASS"})
@@ -60,6 +61,10 @@ class Recheck(unittest.TestCase):
         self.assertEqual(self.go()[0], "accepted")
         self.assertEqual((self.report["decision"], self.record["gates"]["G07"]), ("PASS", "PASS"))
 
+    def test_abandoned_pending_status_is_retried(self):
+        self.states[0]["state"] = "pending"
+        self.assertEqual(self.go()[0], "accepted")
+
     def test_waiting_prs_collect_no_status(self):
         self.approved = False
         self.refused("waiting for the owner's cost approval")
@@ -78,8 +83,9 @@ class Recheck(unittest.TestCase):
                 self.refused(reason)
         with patch.dict(self.record, pr=8):
             self.refused("a check failed")
-        for state in ("success", "pending"):
-            with patch.dict(self.states[0], state=state):
+        now = datetime.now(timezone.utc).isoformat()
+        for change in (dict(state="success"), dict(state="pending", created_at=now)):
+            with patch.dict(self.states[0], change):
                 self.refused("nothing to recheck")
         for change in (dict(state="closed"), dict(draft=True), dict(base=dict(ref="other")),
                        dict(head=dict(sha=HEAD, repo=None)),

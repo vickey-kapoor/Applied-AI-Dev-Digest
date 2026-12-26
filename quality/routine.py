@@ -12,12 +12,13 @@ TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
 SPEND = re.compile(
     r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
     r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
-    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
+    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|sanitize_prompt_text|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
     r"max_budget_usd|confirm.paid"
 )
-# In files that build a paid request, a size limit is spending whatever its name.
+# In files that build a paid request, any size is spending: a named limit, a
+# slice, or a bare number of two or more digits.
 MODEL_CALL = r"call_json\(|chat\.completions"
-SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]")
+SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]|.*(?<![\w.])\d[\d_]+\b")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")

@@ -44,3 +44,26 @@ class ArchiveTests(unittest.TestCase):
             body = json.loads(write.call_args.kwargs["input"])
             self.assertEqual(body["branch"], "quality-evidence")
             self.assertNotIn("sha", body)
+
+    def test_dispatched_receipt_survives_a_later_push(self):
+        sha, repo = "a" * 40, "sample/example"
+        run = dict(id=1001, run_attempt=1, head_repository={"full_name": repo}, head_sha=sha,
+                   path=".github/workflows/quality.yml", event="workflow_dispatch", head_branch="topic",
+                   pull_requests=[], updated_at="2026-12-15T00:00:00Z")
+        report = dict.fromkeys(["base", "candidate", "tree", "head"], sha)
+        report.update(repo=repo, run=1001, attempt=1, pr=9, policy=1, counts=[], coverage=[],
+                      hashes={}, inputs={}, failed=["case"], red_to_green=[], metrics={},
+                      gates={f"G0{i}": "FAIL" for i in range(1, 9)})
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            z.writestr("decision.json", json.dumps(report))
+        artifact = dict(id=101, size_in_bytes=500, name=f"quality-evidence-{sha}-1")
+        for branch, accepted in (("topic", True), ("other", False)):
+            pull = dict(head=dict(sha="b" * 40, ref=branch))
+            with patch.object(archive, "api", side_effect=[{"artifacts": [artifact]}, pull]), patch(
+                    "subprocess.check_output", return_value=stream.getvalue()):
+                if accepted:
+                    self.assertEqual(archive.load(run, repo)[1]["head"], sha)
+                else:
+                    with self.assertRaises(ValueError):
+                        archive.load(run, repo)

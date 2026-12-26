@@ -41,9 +41,9 @@ def load(run, repo):
         if record["pr"] not in [p["number"] for p in run["pull_requests"]]:
             raise ValueError("PR mismatch")
     elif run["event"] == "workflow_dispatch":
-        # The controller also checks the base, head and merge commit live.
-        head = api(f"/pulls/{record['pr']}")["head"]
-        if (head["sha"], head["ref"]) != (run["head_sha"], run["head_branch"]):
+        # The PR may have moved on. Keep its receipt anyway. The controller
+        # checks the live base, head and merge commit before any success.
+        if api(f"/pulls/{record['pr']}")["head"]["ref"] != run["head_branch"]:
             raise ValueError("PR mismatch")
     elif record["pr"] or run["head_branch"] != "main":
         raise ValueError("Unexpected push")

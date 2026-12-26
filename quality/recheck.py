@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import correction
@@ -27,9 +28,12 @@ NONE = "no evidence for this head"
 
 def settled(head):
     """The controller already accepted this head, or is deciding right now."""
-    states = [row["state"] for row in api(f"/commits/{head}/statuses?per_page=100")
-              if row["context"] == CONTEXT]
-    return bool(states) and states[0] != "failure"
+    rows = [row for row in api(f"/commits/{head}/statuses?per_page=100") if row["context"] == CONTEXT]
+    if not rows or rows[0]["state"] == "failure":
+        return False
+    # Both controller jobs stop within 10 minutes. An older pending is abandoned.
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(rows[0]["created_at"])
+    return rows[0]["state"] != "pending" or age < timedelta(minutes=15)
 
 
 def refresh(report, record):

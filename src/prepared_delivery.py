@@ -18,6 +18,7 @@ from src.digest_claim import (
     acquire_sending_claim,
     mark_ambiguous_today,
     mark_delivered_today,
+    mark_pre_delivery_failed,
     release_pre_delivery_claim,
     validate_attempt,
 )
@@ -149,6 +150,9 @@ def deliver_prepared(
     if reserve_attempt is not None and not _confirmed(
         lambda: reserve_attempt(prepared, attempt_id)
     ):
+        # The transport was never called. Leaving "sending" here would report a
+        # possible transmission and close this day and the next.
+        _confirmed(lambda: mark_pre_delivery_failed("intent_unconfirmed", claim))
         return DeliveryStop.INTENT_UNCONFIRMED
     try:
         before_attempt()

@@ -150,6 +150,14 @@ def _previous_attempt_blocks(day: str) -> bool:
     return prior["status"] == STATUS_SENDING or prior.get("crossed_midnight") is True
 
 
+def _proven_unsent(claim: dict) -> bool:
+    """Only a recorded proof of non-delivery on one date may be retried."""
+    return (
+        claim.get("status") == STATUS_PRE_DELIVERY_FAILED
+        and claim.get("crossed_midnight") is not True
+    )
+
+
 def can_send_today() -> bool:
     """Return False for contention. Infrastructure failures must fail the job."""
     if not kv_configured():
@@ -160,7 +168,8 @@ def can_send_today() -> bool:
         claim = _parse_claim_raw(raw)
         if not claim or claim.get("status") not in KNOWN_STATUSES:
             raise ClaimAcquisitionError("Unreadable delivery claim")
-        return False
+        if not _proven_unsent(claim):
+            return False
     return not _previous_attempt_blocks(today)
 
 
@@ -247,7 +256,8 @@ def acquire_sending_claim(owner: str | None = None, *, message: str = "",
         logger.info("Acquired sending claim for %s (owner=%s)", today, claim_owner)
         return True, handle
 
-    # Key already exists: allow transition ONLY if this exact owner holds STATUS_CLAIMED.
+    # Key already exists: allow transition ONLY if this exact owner holds
+    # STATUS_CLAIMED, or the previous owner proved that nothing was sent.
     try:
         existing_raw = kv_get_raw(key)
     except Exception as exc:
@@ -258,8 +268,14 @@ def acquire_sending_claim(owner: str | None = None, *, message: str = "",
     parsed = _parse_claim_raw(existing_raw)
     if (
         parsed is not None
-        and parsed.get("status") == STATUS_CLAIMED
-        and _owner_matches(parsed, claim_owner)
+        and existing_raw is not None
+        and (
+            (
+                parsed.get("status") == STATUS_CLAIMED
+                and _owner_matches(parsed, claim_owner)
+            )
+            or _proven_unsent(parsed)
+        )
     ):
         try:
             updated = kv_compare_and_set(key, existing_raw, sending_payload, CLAIM_TTL_SECONDS)
@@ -381,6 +397,17 @@ def mark_ambiguous_today(reason: str = "", owner: SendingClaim | str | None = No
         logger.warning(
             "Marked claim as ambiguous_delivery — manual inspection required"
         )
+    return ok
+
+
+def mark_pre_delivery_failed(reason: str, owner: SendingClaim) -> bool:
+    """Record that this exact attempt ended before any request was made."""
+    ok, _ = _transition_owned_claim(
+        STATUS_PRE_DELIVERY_FAILED,
+        allowed_from=frozenset({STATUS_SENDING}),
+        owner=owner,
+        extra={"reason": reason[:300]},
+    )
     return ok
 
 

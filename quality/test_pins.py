@@ -28,6 +28,12 @@ class Pins(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 pins.pinned(bad)
 
+    def test_audit_covers_the_whole_resolved_graph(self):
+        rows = [dict(metadata=dict(name=name, version="1.0")) for name in ("openai", "httpx")]
+        self.assertEqual(pins.resolved(dict(install=rows)), "httpx==1.0\nopenai==1.0\n")
+        with self.assertRaises(ValueError):
+            pins.resolved(dict(install=[]))
+
     def test_version_only(self):
         flow = ".github/workflows/ci.yml"
         good = [diff("requirements.txt", "-openai==3.67.0", "+openai==3.74.1"),

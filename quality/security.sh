@@ -12,6 +12,10 @@ python -m pip install pip-audit==2.10.1
 if git diff --quiet "$BASE" "$CANDIDATE" -- requirements.txt quality/tools.txt; then
   pip-audit --strict -r requirements.txt -r quality/tools.txt
 else
-  # Look up the proposed versions without installing or building them here.
-  pip-audit --strict --no-deps --disable-pip -r "$tool/requirements.txt" -r "$tool/tools.txt"
+  # Resolve the proposed versions and everything they pull in. Wheels only and a
+  # dry run, so no proposed code is built or executed here.
+  python -m pip install --quiet --dry-run --ignore-installed --only-binary :all: \
+    --report "$tool/resolved.json" -r "$tool/requirements.txt" -r "$tool/tools.txt"
+  python quality/pins.py --resolved "$tool/resolved.json" "$tool/resolved.txt"
+  pip-audit --strict --no-deps --disable-pip -r "$tool/resolved.txt"
 fi

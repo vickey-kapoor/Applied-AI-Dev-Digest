@@ -15,6 +15,9 @@ SPEND = re.compile(
     r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
     r"max_budget_usd|confirm.paid"
 )
+# In files that build a paid request, a size limit is spending whatever its name.
+MODEL_CALL = r"call_json\(|chat\.completions"
+SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -80,11 +83,12 @@ def additions(paths, base, head, number, git):
 
 
 
-def costs(diff, files, paid=()):
+def costs(diff, files, paid=(), models=()):
     """Why a change may alter spending. Only these need the owner.
 
     `files` decide what counts as cost, so they cannot vouch for themselves.
     `paid` are workflows that hold a paid key, where timing also matters.
+    `models` are modules that build paid requests, where sizes also matter.
     """
     reasons = set()
     for path, _, text in changes(diff):
@@ -96,7 +100,7 @@ def costs(diff, files, paid=()):
                                  or path in paid and SCHEDULE.search(text)):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
-                and SPEND.search(text):
+                and (SPEND.search(text) or path in models and SIZE.match(text)):
             reasons.add(f"{path}: model use")
     return sorted(reasons)
 
@@ -108,12 +112,14 @@ def patch(base, head, git):
 def spending(base, head, files, git):
     """Read the change from git. Never trust the report for this decision."""
     diff = patch(base, head, git)
-    paid = set()
+    paid, models = set(), set()
     for ref in (base, head):
         for path in git("ls-tree", "-r", "--name-only", ref, "--", ".github/workflows").splitlines():
             if "OPENAI_API_KEY" in git("show", f"{ref}:{path}"):
                 paid.add(path)
-    return costs(diff, files, paid)
+        found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
+        models.update(line.removeprefix(ref + ":") for line in found.splitlines())
+    return costs(diff, files, paid, models)
 
 
 def lessons_proven(paths, touched, added, fixed):

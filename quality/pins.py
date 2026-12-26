@@ -1,4 +1,5 @@
 """Recognize version-only updates. Never pass PR-supplied directives to pip."""
+import json
 import re
 import subprocess
 import sys
@@ -57,7 +58,19 @@ def bumps_only(diff):
     return bool(names["+"]) and names["+"] == names["-"]
 
 
+def resolved(report):
+    """The full dependency graph from a pip installation report."""
+    rows = [row["metadata"] for row in report["install"]]
+    if not rows:
+        raise ValueError("Nothing was resolved")
+    return "".join(sorted(f"{row['name']}=={row['version']}\n" for row in rows))
+
+
 def main():
+    if sys.argv[1] == "--resolved":
+        source, target = map(Path, sys.argv[2:])
+        target.write_text(resolved(json.loads(source.read_text())))
+        return
     revision, folder = sys.argv[1:]
     for path in FILES:
         text = subprocess.check_output(["git", "show", f"{revision}:{path}"], text=True)

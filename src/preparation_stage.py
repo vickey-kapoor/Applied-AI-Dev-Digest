@@ -130,6 +130,7 @@ def run_preparation(
     assess: Callable[[tuple[PreparationEvidence, ...]], Sequence[EditorialAssessment]],
     draft: Callable[[PreparationEvidence], object],
     read_delivered_identities: Callable[[str], Collection[str]],
+    assessment_limit: int | None = None,
 ) -> PreparationStageResult:
     """Freeze collection once, then atomically record the outcome of its owner."""
     cutoff = datetime.fromisoformat(_utc(cutoff))
@@ -195,6 +196,7 @@ def run_preparation(
             assess=assess,
             draft=draft,
             read_delivered_identities=read_delivered_identities,
+            assessment_limit=assessment_limit,
         )
     except Exception:
         result = PreparationResult("failed", "preparation_failed", snapshot_id)

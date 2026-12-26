@@ -9,7 +9,27 @@ from openai import OpenAI
 from src.brief_model import draft_candidate
 from src.editorial_model import assess_editorial_pool
 from src.editorial_scope import VERSION, VERIFIER_VERSION
+from src.editorial_selection import EditorialAssessment
 from src.preparation_stage import PreparationStageResult, run_preparation
+from src.prepare_snapshot import PreparationEvidence
+
+# The daily spending cap: paid assessments per attempt. Raising it needs owner
+# approval. See "Assessment limit" in docs/EDITORIAL_V2.md.
+ASSESSMENT_LIMIT = 25
+# Shadow runs averaged at most 760 output tokens per candidate with every draft
+# token counted, so a full batch stays inside the 16,000-token reply ceiling.
+ASSESSMENT_BATCH_SIZE = 15
+
+
+def assess_in_batches(
+    client: OpenAI, pool: tuple[PreparationEvidence, ...]
+) -> list[EditorialAssessment]:
+    """Assess the whole pool or raise. One bad reply fails every batch."""
+    assessments: list[EditorialAssessment] = []
+    for start in range(0, len(pool), ASSESSMENT_BATCH_SIZE):
+        batch = pool[start : start + ASSESSMENT_BATCH_SIZE]
+        assessments += assess_editorial_pool(client, batch, v2=True)
+    return assessments
 
 
 def run_editorial_preparation(
@@ -34,6 +54,7 @@ def run_editorial_preparation(
         lease_for=lease_for,
         clock=clock,
         read_delivered_identities=read_delivered_identities,
-        assess=partial(assess_editorial_pool, client, v2=True),
+        assess=partial(assess_in_batches, client),
         draft=partial(draft_candidate, client, v2=True),
+        assessment_limit=ASSESSMENT_LIMIT,
     )

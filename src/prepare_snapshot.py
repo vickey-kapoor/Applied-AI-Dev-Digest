@@ -9,6 +9,7 @@ from src.collection_store import read_revision
 from src.daily_snapshot import read_snapshot
 from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
+from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
 
@@ -110,6 +111,7 @@ def prepare_snapshot(
     draft: Callable[[PreparationEvidence], object],
     v2: bool = False,
     read_delivered_identities: Callable[[str], Collection[str]] | None = None,
+    assessment_limit: int | None = None,
 ) -> PreparationResult:
     """Assess the frozen pool and verify no more than two ranked drafts.
 
@@ -117,7 +119,8 @@ def prepare_snapshot(
     raise an exception on failed calls or malformed responses. The collection
     owner supplies completeness from source health for this frozen snapshot.
     With an archive reader, assess one representative per undelivered event and
-    fail when history or a canonical identity is unavailable.
+    fail when history or a canonical identity is unavailable. An assessment
+    limit bounds paid work and records every candidate left unassessed.
     """
     try:
         snapshot = read_snapshot(namespace, day)
@@ -142,6 +145,7 @@ def prepare_snapshot(
         draft=draft,
         v2=v2,
         read_delivered_identities=read_delivered_identities,
+        assessment_limit=assessment_limit,
     )
 
 
@@ -155,6 +159,7 @@ def prepare_evidence(
     draft: Callable[[PreparationEvidence], object],
     v2: bool,
     read_delivered_identities: Callable[[str], Collection[str]] | None,
+    assessment_limit: int | None = None,
 ) -> PreparationResult:
     """Apply the same policy to validated evidence without accessing storage."""
     reasons: dict[str, str] = {}
@@ -168,6 +173,9 @@ def prepare_evidence(
             status, "empty_collection", snapshot_id, editorial=editorial
         )
 
+    if assessment_limit is not None and editorial is None:
+        # Without a decision log the omissions would be silent.
+        return PreparationResult("failed", "assessment_failed", snapshot_id)
     if v2 and read_delivered_identities is None:
         return PreparationResult("failed", "event_history_unavailable", snapshot_id)
     if read_delivered_identities is not None:
@@ -190,6 +198,16 @@ def prepare_evidence(
             )
 
     try:
+        if editorial is not None and assessment_limit is not None:
+            chosen = shortlist(evidence, assessment_limit)
+            reasons.update(dict.fromkeys(chosen.omitted, NOT_ASSESSED))
+            editorial["shortlist"] = {
+                "limit": assessment_limit,
+                "available": len(evidence),
+                "assessed": len(chosen.selected),
+                "omitted": chosen.omitted,
+            }
+            evidence = chosen.selected
         assessments = assess(tuple(evidence.values()))
         for assessment in assessments:
             if (

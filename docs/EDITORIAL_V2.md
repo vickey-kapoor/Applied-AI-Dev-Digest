@@ -22,6 +22,20 @@ The assessment model must return a complete, indexed decision for each remaining
 
 The domain, substantive change, primary evidence and practical experiment are all required. Rank by experiment strength, evidence, project fit, recency and stable revision ID. Only a grounding rejection permits a second candidate. A malformed response, refusal or service error fails the run for recovery. A healthy pool without a verified candidate produces a silent skip. An incomplete pool cannot justify abstention.
 
+## Assessment limit
+
+A 72-hour window over all 19 sources can hold more than 100 candidates. `ASSESSMENT_LIMIT` in `src/editorial_v2.py` caps the paid assessments per attempt at 25, after delivered events and duplicates are removed. A smaller pool is assessed in full. Raising the limit raises daily model spending and needs owner approval.
+
+`src/editorial_shortlist.py` decides who is assessed when the pool is larger. It is free and deterministic:
+
+1. Each source host takes a turn, so a long paper listing cannot displace changelogs or engineering blogs.
+2. Within a turn, candidates with more engineering signals in their first 1,800 characters go first. The signals are the word patterns in `SIGNALS`, one per domain plus artifact, measurement and comparison.
+3. Recency and then the revision break ties. Entries under 12 words wait until all usable evidence has had a turn.
+
+The shortlist is not a judgment. It never selects an item and an omitted item is never sent. Each omission appears as `not-assessed` in `decisions`, and `editorial.shortlist` records the limit, the pool size and every omitted revision with its source, position and signals. A quiet day therefore shows how much of the pool was not read. Review those omissions when sampling quiet days for missed items.
+
+Candidates are assessed in batches of 15 so a complete reply fits the output ceiling. A truncated, refused or malformed batch fails the whole preparation. Partial assessments are discarded.
+
 The same atomic write that stores the verified Telegram payload also records the decisions by revision, selected event, focus area, artifact check and structured brief under `editorial`. The model provides six narrative fields. Trusted code attaches the seventh field from the collected source. Use `BRIEF_NAMES` in `src/editorial_scope.py` to map the archive and renderer's short keys to the V2 schema. Never reconstruct the delivery payload from a later generation. No raw evidence or model quotes are included in the decision log.
 
 ## Offline verification

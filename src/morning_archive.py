@@ -310,7 +310,16 @@ def _repair_claim(namespace: str, day: date, today: date) -> None:
     intent, proof = fence or (None, None)
     if intent is not None and proof is not None:
         if day < today or owner == PREPARED_OWNER + intent.attempt_id:
-            at = max(event.occurred_at for event in events) if events else None
+            # An outcome inferred after a crash is dated when it was inferred. The
+            # attempt itself stayed within the delivery window of its own day.
+            at = max(
+                (
+                    event.occurred_at
+                    for event in events
+                    if event.event_type != "ambiguous_delivery"
+                ),
+                default=None,
+            )
             settle_open_claim(
                 day,
                 _CLAIM_STATUSES[proof.outcome.value],

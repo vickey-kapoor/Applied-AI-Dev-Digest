@@ -36,4 +36,4 @@ For each confirmed defect, add a lesson to `quality/lessons.json` with the PR, f
 
 Use concise, imperative commit subjects such as `Preserve pending sources`. A prefix like `fix(phase4):` is optional. Describe expected behavior and verification results in the PR. JSON contracts are optional. See [PR checks](quality/README.md) for `Python tests` and `verified-quality`.
 
-Leave policy changes, new infrastructure, production behavior, migrations, permissions, and spending to owner review. Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Report-only results never authorize merging.
+Leave policy changes, new infrastructure, production behavior, migrations, permissions, and spending to owner review. Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Repeat failures on the same revision count once. Report-only results never authorize merging.

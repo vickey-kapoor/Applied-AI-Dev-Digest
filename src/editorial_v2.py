@@ -44,17 +44,21 @@ def run_editorial_preparation(
     clock: Callable[[], datetime],
     read_delivered_identities: Callable[[str], Collection[str]],
     lease_for: timedelta = timedelta(minutes=10),
-    offline: bool = False,
+    require_budget: bool = False,
 ) -> PreparationStageResult:
     """Assess a frozen pool, then publish one grounded brief or a quiet day.
 
-    Every client is metered, so nothing is spent without configured daily and
-    monthly budgets. `offline` is for recorded replies in tests only. It is
-    refused where a paid call is possible, and no production module may set it.
+    Production callers must pass `require_budget=True`, which meters any client:
+    nothing is spent without configured daily and monthly budgets. Without it, a
+    client is still metered whenever a paid call is possible. Only a stand-in in
+    an environment without an API key, as in offline tests, runs unmetered.
     """
-    if offline and (isinstance(client, OpenAI) or os.environ.get("OPENAI_API_KEY")):
-        raise ValueError("Offline preparation must not have access to a paid model")
-    budget = None if offline else ModelBudget(clock)
+    metered = (
+        require_budget
+        or isinstance(client, OpenAI)
+        or bool(os.environ.get("OPENAI_API_KEY"))
+    )
+    budget = ModelBudget(clock) if metered else None
     assessor = client if budget is None else budget.client(client, "assessment")
     drafter = client if budget is None else budget.client(client, "draft")
     return run_preparation(

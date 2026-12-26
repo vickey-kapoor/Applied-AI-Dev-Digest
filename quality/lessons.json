@@ -124,17 +124,6 @@
     "test": "test_effective_reviews"
   },
   {
-    "id": "144-thread-refresh",
-    "pr": 144,
-    "area": "governance",
-    "requirement": "G07",
-    "failed": "40b37875c425499dcac208b34fb7099db1d8c7fa",
-    "corrected": "821614a07bc91addb77462c81fd6fadf9d32e30c",
-    "observation": "A blocking thread ended the report immediately even when resolved during the existing review wait.",
-    "invariant": "Extend 88-reviews by checking live thread state within the original wait budget and rejecting stale revisions or unresolved findings.",
-    "test": "test_thread_rechecked_in_existing_wait"
-  },
-  {
     "id": "88-attempts",
     "pr": 88,
     "area": "governance",
@@ -600,6 +589,28 @@
     "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
     "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
     "test": "test_unrelated_test_cannot_qualify_a_lesson"
+  },
+  {
+    "id": "138-safe-phase4-errors",
+    "pr": 138,
+    "area": "governance",
+    "requirement": "4",
+    "failed": "d72136f2fd9108a7d2d73cba6d258b37dc0c3578",
+    "corrected": "596c46cda362a5698ac3588dd24ad2a4153849f7",
+    "observation": "Dec 20 Phase 4 jobs received a correctly hashed PHASE4_HISTORY record dated Dec 19; the parser requires the run's Chicago date, while the entry point hid the validation reason.",
+    "invariant": "Expose a fixed allowlisted diagnostic code for stale history while never printing exception text, reviewer content or secret values.",
+    "test": "test_main_redacts_reviewed_history_scope_failure"
+  },
+  {
+    "id": "144-thread-refresh",
+    "pr": 144,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "40b37875c425499dcac208b34fb7099db1d8c7fa",
+    "corrected": "821614a07bc91addb77462c81fd6fadf9d32e30c",
+    "observation": "A blocking thread ended the report immediately even when resolved during the existing review wait.",
+    "invariant": "Extend 88-reviews by checking live thread state within the original wait budget and rejecting stale revisions or unresolved findings.",
+    "test": "test_thread_rechecked_in_existing_wait"
   },
   {
     "id": "144-copied-measurements",

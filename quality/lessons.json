@@ -633,5 +633,49 @@
     "observation": "The papers adapter omitted entries past row 50 of a daily listing because it relied on the API default page size and reported success.",
     "invariant": "Request the documented maximum listing size and fail the source closed when a listing fills the page.",
     "test": "test_papers_beyond_default_page_are_collected"
+  },
+  {
+    "id": "148-suite-before-send",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D2",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Runs 51615351791 and 51858436171 delivered a message, then one date-dependent test failed in the publisher and no record of the delivery was kept.",
+    "invariant": "Run the application suite on current main before ranking or sending, and stop while nothing has been spent.",
+    "test": "test_a_broken_suite_stops_the_run_before_anything_is_spent"
+  },
+  {
+    "id": "148-staged-record",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D2",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "The publisher staged the record only after its suite passed, so a failure after the send left no durable copy.",
+    "invariant": "Stage the validated data commit before anything that can fail, and keep unverified data off main.",
+    "test": "test_a_record_is_kept_when_the_suite_rejects_the_new_data"
+  },
+  {
+    "id": "148-lost-abstention",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Runs 51819916717 and 51825783769 abstained but could not publish, so each later run repeated the paid ranking and one sent.",
+    "invariant": "Treat an outcome staged today as closing the day even when it has not reached main.",
+    "test": "test_a_staged_abstention_closes_the_day"
+  },
+  {
+    "id": "148-queued-checkout",
+    "pr": 148,
+    "area": "delivery",
+    "requirement": "D1",
+    "failed": "5f7b9d045a0d5fe6949512f7878ce124df98b535",
+    "corrected": "7dfccce055f0a4333113e6a89a1afc49178be933",
+    "observation": "Run 50520760217 used its creation commit after waiting in the queue, missed the published abstention, sent, and then failed to rebase its record.",
+    "invariant": "Move to the tip of main after any hold or queue wait, before deciding to spend or send.",
+    "test": "test_a_queued_run_sees_the_abstention_that_finished_while_it_waited"
   }
 ]

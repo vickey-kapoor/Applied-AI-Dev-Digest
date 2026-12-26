@@ -1,52 +1,48 @@
 # Applied AI Dev Digest
 
-**A daily digest of what's shipping in AI/ML, ranked for people who build with it, delivered to Telegram at noon.**
+**A daily Telegram brief for developers following AI models, APIs, tools and research.** The delivery target is noon in Chicago.
 
 [![CI](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/actions/workflows/ci.yml/badge.svg)](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/actions/workflows/ci.yml)
 [![Daily digest](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/actions/workflows/daily-news.yml/badge.svg)](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/actions/workflows/daily-news.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-The ranking question is *"what changes what I build this week?"*, not *"what matters most to the field?"* A callable model, a price change or a faster inference engine outranks a capability nobody can access yet.
-
-Running daily since March 2026.
+The ranking question is *"What changes what I build this week?"* A callable model, a price change or a faster inference engine can outrank a research result that developers cannot use yet.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    F[Fetch ~20 sources] --> S[LLM screens, dedupes, ranks] --> B[Opens the top link, writes a brief] --> T[Telegram: brief + 5 headlines]
-    T --> D[The day's record]
-```
+1. Collect candidates from lab blogs, changelogs, GitHub releases, Hacker News and Hugging Face Daily Papers.
+2. Fetch article text, then screen, deduplicate and rank candidates across nine topics. Try up to two ranked stories and select the first brief that passes the source checks.
+3. If a story qualifies, acquire a daily delivery claim in KV and send one brief to Telegram. On a quiet day, record the outcome without sending a message.
 
-Every run fetches the day's candidates, has an LLM screen, dedupe and rank them against nine topics, opens the top link to write a structured brief from the article itself, and sends the brief plus up to five headlines to Telegram. A noon-local scheduling guard and a KV claim make sure exactly one digest goes out per day, even when GitHub's scheduler fires late or twice.
+The scheduled workflow publishes the day's record separately. A failed workflow can still mean the message arrived.
 
-**Sources:** lab blogs (OpenAI, DeepMind, Google AI/Research, Meta AI, Mistral, Qwen, Hugging Face, NVIDIA, Together AI) · scraped Anthropic news and the OpenAI changelog · GitHub releases of the main SDKs and inference engines · Hacker News (score > 100) · Hugging Face Daily Papers (20+ upvotes).
+See [Operations](docs/OPERATIONS.md) for source filters, model settings, scheduling and what to check before retrying a failed run.
 
-**Topics:** Model Releases · Product & API · Lab Research · Agents & Tooling · Benchmarks & Evals · Safety & System Cards · Open Weights · Compute & Infrastructure · Multimodal & Generative Media. Lab feeds pass unfiltered (venue is the signal); the open sources are keyword-filtered. Each item is tagged with the topic it fits *best*, scored over matched keywords, not the first that matches.
+## Run the offline checks
 
-## Engineering notes
-
-- **515 tests, no secrets in CI.** Every network and OpenAI call is mocked; CI runs `pytest` on every PR.
-- **One job, nothing else.** The repo does exactly one thing: fetch, rank, summarize, send. A Next.js dashboard on Vercel for tuning topics, previewing and pausing was removed — nothing in the send path read it, and it was most of the upkeep.
-- **Noon means noon.** GitHub's scheduled runs arrived anywhere from 30 minutes to 5 hours late. An hourly poll plus a hold-until-target guard, backed by an external `workflow_dispatch` at 12:01, pins delivery to the minute. Target time is evaluated in `America/Chicago`, so it survives DST.
-- **Exactly-once sends.** A committed state file alone couldn't settle a race between a holding tick and a dispatch (it double-sent once). A KV claim that only one run can win closed that.
-- **Model choice is a config knob.** Ranking and summary models are set independently; the current defaults replace `gpt-4o-mini` ahead of its shutdown, with a one-line rollback.
-- **Cost:** well under a dollar a month.
-
-## Run it yourself
+Use Python 3.11 or newer. From the repository root, create and activate a virtual environment.
 
 ```bash
-git clone https://github.com/vickey-kapoor/Applied-AI-Dev-Digest.git
-cd Applied-AI-Dev-Digest
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env     # add Telegram + OpenAI keys
-python preview.py        # preview a digest without sending
-python main.py           # run the full pipeline
-pytest
+python -m venv .venv
+source .venv/bin/activate
 ```
 
-Secrets, scheduling details and the repo layout are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+In Windows PowerShell, use `.\.venv\Scripts\Activate.ps1` for activation. Then run the same commands on either platform.
+
+```bash
+python -m pip install -r requirements.txt -r quality/tools.txt
+python -m pytest
+python -m pytest quality
+python -m evals.run_eval --mode deterministic
+```
+
+These checks require no service credentials. See [contributor guidance](AGENTS.md) and [PR checks](quality/README.md) before making changes.
+
+## Preview, delivery and rehearsals
+
+- **Preview** with `python preview.py` after [local setup](docs/OPERATIONS.md#local-development). It prints JSON, uses the OpenAI API and can incur charges. It skips Telegram delivery.
+- **Live delivery** runs through [daily-news.yml](.github/workflows/daily-news.yml). Running `python main.py` directly can send a real message and bypasses the workflow's scheduling guard.
+- **Shadow rehearsals** exercise collection, preparation, recovery and read-only delivery observation in isolation. Follow the [shadow runbook](docs/SHADOW_RUNBOOK.md) for dry runs and the [archive guide](docs/DIGEST_ARCHIVE.md) for the optional history adapter.
 
 ## License
 

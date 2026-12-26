@@ -21,6 +21,12 @@ HOSTS = ("openai.com", "github.com", "mistral.ai", "somewhere.example")
 PLAIN = "A short note about the office move and what the team will do there next month."
 
 
+@pytest.fixture(autouse=True)
+def without_an_api_key(monkeypatch):
+    """Recorded replies run unmetered only where no paid call is possible."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
 def item(number, text=STRONG, host="arxiv.org", hours=1):
     revision = f"{number:064x}"
     return PreparationEvidence(

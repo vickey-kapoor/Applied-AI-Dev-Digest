@@ -39,7 +39,10 @@ A prior day's unresolved `sending` lock or a recorded crossing of midnight
 also blocks the following day while the record is retained. If Telegram may
 have accepted a message, inspect both dates, the workflow and the Redis record
 before reconciling history. A failed terminal write or archive export fails the
-job and leaves the lock in place. A competing runner does not record a skip.
+job and leaves the lock in place. If the ledger holds a delivered or uncertain
+outcome, the workflow publishes that record before it fails, which closes the
+day and keeps the story from being chosen again. An uncertain send stays
+`ambiguous_delivery` until a person reconciles it. A competing runner does not record a skip.
 Automatic archive repair belongs to the storage phase.
 
 ## Offline verification

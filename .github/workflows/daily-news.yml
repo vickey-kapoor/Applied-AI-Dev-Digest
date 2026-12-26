@@ -208,12 +208,22 @@ jobs:
           REQUIRE_DURABLE_CLAIM: "true"
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
           KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
-        run: python main.py
+        run: |
+          status=0
+          python main.py || status=$?
+          if [ "$status" != "0" ]; then
+            # A message may be out even though the run failed. Carry on only to
+            # publish that record; the last step then fails the run. Any other
+            # failure stops here and leaves the day open for a retry.
+            python -m src.terminal_record || exit "$status"
+            echo "uncertain=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      # Marked only after the send succeeds: a step with an `if:` also
+      # Marked only once the day has an outcome: a step with an `if:` also
       # requires every earlier step to have passed, so a failed send leaves
       # the day unmarked and the next tick retries it (when non-delivery was
       # positively established and main.py released its owned pre-delivery claim).
+      # A delivered or uncertain send closes the day even if the run failed.
       - name: Record the daily run
         if: steps.guard.outputs.daily == 'true' && steps.claim.outputs.claimed == 'true'
         run: python -m src.schedule_guard mark daily
@@ -249,6 +259,12 @@ jobs:
             if [ "$attempt" = 4 ]; then exit 1; fi
             git pull --rebase origin "$GITHUB_REF_NAME"
           done
+
+      - name: Fail a run whose delivery needs checking
+        if: steps.send.outputs.uncertain == 'true'
+        run: |
+          echo "::error::A message may have been sent. Its record is on main. Check Telegram and the Redis claim. Never resend."
+          exit 1
 
       - name: Annotate on failure
         if: failure()

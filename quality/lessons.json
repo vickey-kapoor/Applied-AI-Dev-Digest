@@ -492,6 +492,28 @@
     "test": "test_late_supervisor_never_retargets"
   },
   {
+    "id": "137-changelog-badges",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "0d853c077375b6b01632abb31933878a47b258d6",
+    "corrected": "124944ca898d8e92f1b284095bd0c605b6368559",
+    "observation": "The shadow adapter omitted model and endpoint badges when a changelog entry named the affected component only in its metadata.",
+    "invariant": "Keep the category and tags belonging to each changelog entry alongside its primary text without borrowing neighboring details.",
+    "test": "test_changelog_preserves_model_badges_without_neighboring_entries"
+  },
+  {
+    "id": "137-release-pagination",
+    "pr": 137,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "b09b2bcfcc0c174ef2e9737327b0341b9655b282",
+    "corrected": "88bbd09984f55d92ce8ba0dbab2af534c6c981d7",
+    "observation": "A published release on a later page was omitted when an earlier page contained only older published_at dates.",
+    "invariant": "Exhaust the bounded GitHub release listing without assuming publication-date ordering; fail the source closed when pagination or resource bounds leave coverage incomplete.",
+    "test": "test_release_pagination_finds_recent_publication_after_old_page"
+  },
+  {
     "id": "130-replay",
     "pr": 130,
     "area": "selection",

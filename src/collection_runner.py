@@ -40,6 +40,13 @@ def _persist(key: str, header: dict, result: CollectionResult) -> None:
         observations = manifest["observations"]
         if observations.get(result.source, {}).get("status") == "confirmed":
             return
+        previous = observations.get(result.source, {})
+        if (
+            result.status != "confirmed"
+            and previous.get("status") == "degraded"
+            and len(result.revision_ids) <= len(previous["revision_ids"])
+        ):
+            return  # A worse retry must not discard evidence already stored.
         observations[result.source] = observation
         if kv_compare_and_set_keep_ttl(key, raw, manifest):
             return

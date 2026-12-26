@@ -98,7 +98,7 @@ def freeze_from_collection_runs(
     expected_sources: Iterable[str],
     policy_version: str,
 ) -> dict:
-    """Freeze confirmed collection observations and source coverage as of cutoff.
+    """Freeze stored collection observations and source coverage as of cutoff.
 
     Repeated reports of a revision keep the earliest confirmed observation.
     Coverage reflects the latest run started by cutoff for each expected
@@ -132,7 +132,9 @@ def freeze_from_collection_runs(
                     raise ValueError("Invalid collection observation time")
                 if observed_at <= cutoff:
                     status = result["status"]
-                    if status == "confirmed":
+                    # Degraded sources contribute what was read. Their coverage
+                    # stays incomplete, so they cannot justify a quiet day.
+                    if status in ("confirmed", "degraded"):
                         for revision in result["revision_ids"]:
                             observations[revision] = min(
                                 observations.get(revision, observed_at), observed_at

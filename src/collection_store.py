@@ -97,6 +97,20 @@ def save_collection(
     write leaves the previously confirmed source checkpoint in place.
     """
     checkpoint = {"cursor": cursor, "fetched_at": _utc(fetched_at)}
+    revisions = save_revisions(namespace, candidates)
+
+    key = _checkpoint_key(namespace, source)
+    if expected_checkpoint is None:
+        committed = kv_set_if_absent(key, checkpoint, _CHECKPOINT_TTL)
+    else:
+        committed = kv_compare_and_set(
+            key, expected_checkpoint, checkpoint, _CHECKPOINT_TTL
+        )
+    return revisions if committed else None
+
+
+def save_revisions(namespace: str, candidates: list[Candidate]) -> list[str]:
+    """Store immutable evidence without claiming that its source is complete."""
     revisions = {}
     for candidate in candidates:
         record = candidate.record()
@@ -111,12 +125,4 @@ def save_collection(
                 raise ValueError("Collection revision missing or inconsistent")
             if not kv_compare_and_set(key, existing, record, _REVISION_TTL):
                 raise RuntimeError("Collection revision changed during replay")
-
-    key = _checkpoint_key(namespace, source)
-    if expected_checkpoint is None:
-        committed = kv_set_if_absent(key, checkpoint, _CHECKPOINT_TTL)
-    else:
-        committed = kv_compare_and_set(
-            key, expected_checkpoint, checkpoint, _CHECKPOINT_TTL
-        )
-    return list(revisions) if committed else None
+    return list(revisions)

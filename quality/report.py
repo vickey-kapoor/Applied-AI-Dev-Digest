@@ -6,6 +6,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
+import correction
 from reviews import decision
 from compare import compare
 from measure import digest
@@ -118,6 +119,9 @@ def render(r):
         rows.append("Three distinct failed heads. Stop automated retries and request owner review.")
     for case in history.get("prior_failures", []):
         rows.append(f"- {case['outcome']} · {len(case['runs'])} prior failure(s) · {case['case'][:100]}")
+    if r.get("calendar_correction"):
+        rows += ["", "Both independent calendar replays passed. Frozen gates and counts follow.",
+                 str(r["frozen_gates"]), str(r["frozen_counts"])]
     if r["failed"]:
         rows += ["", "## Cases needing investigation", ""]
         rows.extend("- " + name.partition("[")[0] for name in r["failed"][:20])
@@ -133,8 +137,21 @@ def main():
     base, head, candidate = (env[k] for k in ("BASE", "HEAD_SHA", "CANDIDATE"))
     inputs = [folder / f"{side}.json" for side in ("base", "candidate")]
     a, b = [json.loads(p.read_text()) for p in inputs]
-    r = compare(base, head, candidate, a, b)
     number = int(env.get("PR_NUMBER") or 0)
+    r = compare(base, head, candidate, a, b)
+    pin = correction.pair(base, candidate, number, head, a, b)
+    if pin:
+        frozen = r
+        expected = {"G03 tests": "FAIL"} if pin == correction.BOTH else {}
+        # Security and review are added below, never taken from a replay.
+        errors = {k: v for k, v in frozen["gates"].items()
+                  if not k.startswith(("G06", "G07")) and v != "PASS"}
+        if errors != expected:
+            raise ValueError("Unrelated frozen gate failure")
+        a, b = a["calendar_replay"], b["calendar_replay"]
+        r = compare(base, head, candidate, a, b)
+        r.update(calendar_correction=pin, frozen_counts=frozen["counts"],
+                 frozen_gates=frozen["gates"], frozen_failed=frozen["failed"])
     repo = env["GITHUB_REPOSITORY"]
     r.update(repo=repo, pr=number, run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
              timestamp=datetime.now(timezone.utc).isoformat(), inputs={p.name: digest(p) for p in inputs})

@@ -8,6 +8,7 @@ import zipfile
 from base64 import b64encode
 from pathlib import Path
 
+from correction import check_bundle
 from history import receipt
 from report import api
 
@@ -31,6 +32,7 @@ def main():
         if info.file_size > 1_000_000:
             raise ValueError("Oversize decision")
         report = json.loads(bundle.read(info))
+        check_bundle(report, bundle)
     record = receipt(report)
     if (report["repo"] != repo or report["head"] != run["head_sha"]
             or str(report["run"]) != str(number) or int(report["attempt"]) != attempt

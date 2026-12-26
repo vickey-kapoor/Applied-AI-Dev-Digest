@@ -1,0 +1,115 @@
+{
+  "advisory": true,
+  "artifact": 17889156180,
+  "attempt": 1,
+  "base": "69a2032049d9f5b7c05f3530a2c39b56db73c235",
+  "candidate": "cd76b592abffed539e43f3edd53aa985a52f3f29",
+  "counts": [
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 1365,
+      "skipped": 0
+    },
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 1369,
+      "skipped": 0
+    }
+  ],
+  "coverage": [
+    94.88,
+    94.88
+  ],
+  "created_at": "2026-12-26T03:12:04Z",
+  "digests": {
+    "archive.py": "c936a0c3f9cfbf42dacee1d981e1b3cef2b77d0ac89d4d06c861dde93116ee56",
+    "base.json": "be8a88a789692313be9685a7feae0a0effc7de5c9868aede378770d977648a46",
+    "candidate.json": "122a3d38b9ee8cb4e8ede84b5b9ff757cc12a77b4d328f0cd8c5044ffa67dfcc",
+    "compare.py": "5f3dbf4312090b8cb6c397d54b88376dd47fc31c841f41e651097b0bdbba59c4",
+    "correction.py": "f21fc8ea3191ad72a1a40ce17c89d79a8b4c876b5e10b0dd6d804433e7e8353a",
+    "enforce.py": "1ce287a86e586b8834916ae07d69da82914b895ed2e7cea78d8819d3ed56473d",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "aae01c21040e058c7cbba74d96583675d334af4c2deda4d3c9329afa4bec8b8d",
+    "lessons.json": "89c119d72e75b42f1d6553fbb44a746753b33b80406fe7ae4459605745f5907a",
+    "measure.py": "ab1e1be964fc7ff0c1cde3cb2cd751d307f49491005c6f03712d7f45a94cd8c5",
+    "plan.py": "54eafbac00c98d7034e7b6599ec587a6dbd806535617f82f85d749ad3b3dad47",
+    "policy.json": "1985610e8c8c0c1763d12e9db8226cb43ad2a995c3421b4807f712568761c83d",
+    "publication.py": "1c2711b2f5ee758cc15120eaf69986bf7abe20272fd1b3a329b93cba9c21a66e",
+    "replay.py": "ee5115f014685dc6f375d920730879d2e421938a3d4a63e53f2e170079b040da",
+    "report.py": "996747d6664d0f174a171e6c10fd4a84b288163753f3c41b5b99412faa40d775",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "reviews.py": "02efefde7dc2737353c8a41d6721751b4570a146f9d80445dadd750454aea718",
+    "routine.py": "6767fd383b20f604336a5a87f35b1847e011ecff452ad06965f27cf2aac072f8",
+    "test_archive.py": "ca15c380ea5037682d3a69f93f3f62595fc8355cefba28286c2bf657f7830f2d",
+    "test_contract_mapping.py": "3e5b031ca459297514ed2ed74c7fa9b04b7937152cfabc27b7973683244ccfca",
+    "test_correction.py": "e4466f21b578f12b59a5b15fac4cb648ab61b1d1c29ad109e51c0ae195ef0729",
+    "test_eligible.py": "5b9e51b114dad53adadf335738d1a3cdea93e5b00f272fd02667e405e04a1502",
+    "test_enforce.py": "6bd94c4deb0ab9653161d6f43d19bf95186f208429cb027e59b2e7810d5f1a47",
+    "test_policy.py": "1b41b6c6a1b6c99b9c3dd851dd46d6dea53c2f736e0848434c0ecd6309f4efe8",
+    "test_publication.py": "99aaae7ff9a52d2e6593117d086cb1d297006dedb1f84281f04ecf3f05112388",
+    "test_rollout.py": "612ed656a83315e6770383edb678393b6db11dfe3f2a0cc4b6a8adb4e1024657",
+    "test_scope_inputs.py": "eead5a2ff4e4f485a58cf9f686194ea2d462ee82153683b053b28a5caeafa2f9",
+    "test_simplify.py": "648c103459b17815b2cee3b31eb164f5c0421a9e62d6a627f2171afa49fcb81d"
+  },
+  "failed": [],
+  "fixed": [],
+  "gates": {
+    "G01": "PASS",
+    "G02": "PASS",
+    "G03": "PASS",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "PASS",
+    "G07": "PASS",
+    "G08": "PASS"
+  },
+  "head": "f4da8bf935ffb2d10fd8f89cf7e6cb565ba834ba",
+  "metrics": {
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "policy": 2,
+  "pr": 144,
+  "run": 51888523174,
+  "tree": "dfd05efc76b6649bf377e25f79b79e0d6e9e1c8c"
+}

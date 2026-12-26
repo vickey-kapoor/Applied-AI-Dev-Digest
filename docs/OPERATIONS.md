@@ -45,7 +45,7 @@ With all three unset, each step uses its own [default](../src/constants.py).
 
 | Kind | What |
 |---|---|
-| Blog feeds (RSS) | OpenAI, Google DeepMind, Google AI, Google Research, Meta AI, Mistral, Qwen, Hugging Face, NVIDIA, Together AI |
+| Blog feeds (RSS) | OpenAI, Google DeepMind, Google AI, Google Research, Meta AI, Mistral, Hugging Face, NVIDIA, Together AI |
 | Official pages | Anthropic news, engineering and release notes, plus the OpenAI platform changelog |
 | GitHub releases | openai-python, anthropic-sdk-python, python-genai, transformers, vllm, llama.cpp, mcp/servers |
 | Hacker News | Up to five stories with at least 100 points from the last 24 hours |
@@ -91,7 +91,7 @@ summary.
 |---|---|
 | Already recorded today, including a quiet day | skip |
 | At or after 12:00 local time | check the claim and run if eligible |
-| Target within 3 hours | wait until the target, then check eligibility |
+| Hourly poll with the target within 3 hours | wait until the target, then check eligibility |
 | Otherwise | skip |
 
 The target uses `America/Chicago` and follows daylight saving time. An
@@ -101,8 +101,8 @@ past the target.
 
 The defaults are `DIGEST_TIMEZONE=America/Chicago`, `DAILY_TARGET_HOUR=12`
 and `DAILY_MAX_WAIT_SECONDS=10800`. A manual **Run workflow** dispatch
-uses the same guard. **force** skips the timing and date guard. The KV
-claim check still applies.
+uses the same guard but never waits, so a dispatch before the target skips.
+**force** skips the timing and date guard. The KV claim check still applies.
 
 ### Investigate a failed daily run
 
@@ -113,7 +113,7 @@ before retrying. The workflow checks KV before doing expensive work.
 | Evidence | Next step |
 |---|---|
 | Successful run with a recorded abstention | No Telegram message is expected. Leave the day marked complete. |
-| Confirmed failure before delivery and the owned claim was released | Correct the cause and allow the next eligible tick to retry. |
+| Confirmed failure before delivery, with no claim taken or the owned claim released | Correct the cause and allow the next eligible tick to retry. |
 | Delivery is ambiguous or the claim is still locked | Preserve the claim. Check the Telegram destination and run logs before considering another send. |
 | Telegram accepted the digest but recording or publication failed | Do not resend. Recover the original record from verified evidence and reconcile both state files through review. |
 

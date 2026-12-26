@@ -1,5 +1,7 @@
 # Five-day digest shadow run
 
+> **Discontinued.** No further shadow rehearsals are planned. Leave every shadow flag off, including `PHASE4_SHADOW_ENABLED`. The rest of this page is kept as a reference for the shadow code.
+
 Collect real public-source evidence into isolated shadow Redis for five consecutive America/Chicago dates. Prepare with reviewed, recorded model replies and observe delivery eligibility. Keep the daily production workflow and external dispatcher on their existing schedule.
 
 ## Before starting
@@ -43,7 +45,7 @@ To halt the shadow run, unset or set all five flags to `false` and cancel in-pro
 
 ## Phase 4 scheduled rehearsal
 
-The five-day procedure below covers local operator mode. The [cloud operator](CLOUD_OPERATOR.md) and verification modes are pinned to December 19–23, 2026 in [the schedule](../src/phase4_schedule.py). That window has ended. Changing `PHASE4_START_DATE` alone cannot schedule another cloud rehearsal.
+The procedure below covers local operator mode. The [cloud operator](CLOUD_OPERATOR.md) and verification modes are pinned to December 19–23, 2026 in [the schedule](../src/phase4_schedule.py). That window has ended. Changing `PHASE4_START_DATE` alone cannot schedule another cloud rehearsal.
 
 Use this procedure separately from the manual V1 procedure above. Keep the legacy shadow flags off. Leave daily-news.yml unchanged. The four workflows require main, DELIVERY_DRY_RUN=true and PHASE4_SHADOW_ENABLED=true. Do not enable until the readiness probe, isolation and input review are complete. Set SHADOW_REDIS_EXPECTED_IDENTITY in both environments. Only digest-shadow-readonly receives the read-only token and it receives no writer token.
 
@@ -63,7 +65,7 @@ Start a fresh rehearsal when changing the source set. Pass the same adapters to 
 
 ### Troubleshoot an unavailable stage
 
-When the Phase 4 CLI catches an exception, it exits with code 1 and prints `{"status":"unavailable"}`. Revisions with [redacted diagnostics](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/pull/138) may include an `error` field. Record the stage, slot, revision and code. Keep raw inputs, tokens and exception text out of reports.
+When the Phase 4 CLI catches an exception, it exits with code 1 and prints `{"status":"unavailable"}`. Revisions with [redacted diagnostics](https://github.com/vickey-kapoor/Applied-AI-Dev-Digest/pull/138), including current main, may add an `error` field. Record the stage, slot, revision and code. Keep raw inputs, tokens and exception text out of reports.
 
 | Example code | What to check |
 |---|---|

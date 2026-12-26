@@ -42,7 +42,7 @@ These checks require no service credentials. See [contributor guidance](AGENTS.m
 
 - **Preview** with `python preview.py` after [local setup](docs/OPERATIONS.md#local-development). It prints JSON, uses the OpenAI API and can incur charges. It skips Telegram delivery.
 - **Live delivery** runs through [daily-news.yml](.github/workflows/daily-news.yml). Running `python main.py` directly can send a real message and bypasses the workflow's scheduling guard.
-- **Shadow rehearsals** exercise collection, preparation, recovery and read-only delivery observation in isolation. Follow the [shadow runbook](docs/SHADOW_RUNBOOK.md) for dry runs and the [archive guide](docs/DIGEST_ARCHIVE.md) for the optional history adapter.
+- **Shadow rehearsals** are discontinued. The [shadow runbook](docs/SHADOW_RUNBOOK.md) stays as a reference for that code. The [archive guide](docs/DIGEST_ARCHIVE.md) covers the optional history adapter.
 
 ## License
 

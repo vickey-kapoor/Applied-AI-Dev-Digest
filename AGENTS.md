@@ -18,7 +18,7 @@ Use four spaces for indentation, `snake_case` for modules and functions, and `Pa
 
 ## Offline verification
 
-Run these checks without credentials. Paid evaluations are prohibited.
+Run these checks without credentials. No paid evaluations.
 
 - `python -m pytest` runs application tests in `tests/`. Name files `test_*.py` and functions `test_*`.
 - `python -m pytest quality` runs governance tests.
@@ -36,6 +36,6 @@ For each confirmed defect, add a lesson to `quality/lessons.json` with the PR, f
 
 Use concise, imperative commit subjects such as `Preserve pending sources`. A prefix like `fix(phase4):` is optional. Describe expected behavior and verification results in the PR. JSON contracts are optional. See [PR checks](quality/README.md) for `Python tests` and `verified-quality`.
 
-PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations, and permissions.
+PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions.
 
 Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Repeat failures on the same revision count once. Report-only results never authorize merging.

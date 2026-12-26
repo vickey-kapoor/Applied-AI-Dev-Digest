@@ -210,3 +210,17 @@ def test_audit_ahead_of_the_ledger_is_refused(world):
         broken = {**files, AUDIT: files[AUDIT] + line + b"\n"}
         with pytest.raises(ValueError, match="missing from digest ledger"):
             rollback_ledger.build(world.legacy.read_bytes(), broken)
+
+
+def test_missing_state_is_refused_without_writing(tmp_path, capsys):
+    assert importlib.util.find_spec("src.rollback_ledger"), (
+        "The rollback command is required"
+    )
+    from src import rollback_ledger
+
+    ledger, output = tmp_path / "digests.json", tmp_path / "merged.json"
+    ledger.write_text('{"digests": []}')
+    arguments = ["--repo", str(tmp_path), "--ledger", str(ledger)]
+    assert rollback_ledger.main([*arguments, "--output", str(output)]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "refused"
+    assert not output.exists()

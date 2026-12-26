@@ -10,7 +10,7 @@ from src.collection_store import Candidate, save_collection
 from src.daily_snapshot import freeze_snapshot
 from src.prepared_delivery import DeliveryHistory, DeliveryStop, Outcome
 from src.preparation_state import acquire_preparation, publish_ready
-from tests.morning_support import FakeRedis, writes
+from tests.memory_redis import FakeRedis, writes
 
 NOW = datetime(2026, 12, 15, 13, 30, tzinfo=timezone.utc)
 SOURCE = "https://example.org/paper"

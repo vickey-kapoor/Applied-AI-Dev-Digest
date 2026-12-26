@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from tests.morning_support import World, telegram_reply, writes
+from tests.memory_redis import writes
+from tests.morning_support import World, telegram_reply
 
 REJECTED = {"ok": False, "error_code": 400, "description": "Bad Request"}
 

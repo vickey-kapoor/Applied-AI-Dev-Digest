@@ -22,7 +22,7 @@ from src.json_exporter import _paper_id_for_item
 from src.pending_archive import enqueue_archive_event, pending_archive_events
 from src.preparation_state import acquire_preparation, publish_ready, record_skip
 from src.prepared_brief import DRAFT_FIELDS, prepare_brief
-from tests.morning_support import FakeRedis, writes
+from tests.memory_redis import FakeRedis, writes
 
 NS = "digest-production-v1"
 NOW = datetime(2026, 12, 15, 13, 30, tzinfo=timezone.utc)

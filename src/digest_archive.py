@@ -11,6 +11,7 @@ from src.delivery_audit import (
     _unique_keys,
 )
 from src.editorial_selection import Domain
+from src.grounding import canonicalize_url
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.prepared_brief import DRAFT_FIELDS, render_brief
 from src.url_guard import check_url_shape
@@ -255,10 +256,17 @@ def validate_day(
             or not re.fullmatch("[0-9a-f]{64}", detail["evidence_revision"])
         ):
             raise ValueError("Incomplete grounded brief")
-        if not any(row["id"] == detail["evidence_revision"] for row in records):
-            raise ValueError("Winning evidence revision missing from candidate archive")
+        primary = detail["brief"]["primary_source"]
+        check_url_shape(primary)
+        if not any(
+            row["id"] == detail["evidence_revision"]
+            and canonicalize_url(row["canonical_url"]) == canonicalize_url(primary)
+            for row in records
+        ):
+            raise ValueError(
+                "Winning revision and source must match the archived candidate"
+            )
         Domain(detail["focus_area"])
-        check_url_shape(detail["brief"]["primary_source"])
         payload = render_brief(detail["brief"])
         if sha256(payload.encode()).hexdigest() != terminal[0]["payload_sha256"]:
             raise ValueError("Brief does not match the audited Telegram payload")

@@ -1,8 +1,9 @@
 """Collect one source for the prepared-digest pipeline."""
 
 import json
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -16,6 +17,9 @@ from src.collection_store import (
 from src.grounding import canonicalize_url
 from src.url_guard import UnsafeUrlError, check_url_shape
 
+_MAX_SKIP_LINKS = 20
+_MAX_SKIP_URL = 300
+
 
 @dataclass(frozen=True)
 class SourceItem:
@@ -24,6 +28,8 @@ class SourceItem:
     url: str
     published_at: datetime
     identity: str | None = None
+    # The discussion site that led here. Unset for an approved publisher.
+    discovered_via: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -34,11 +40,20 @@ class ChangelogEntry(SourceItem):
 
 
 @dataclass(frozen=True)
+class Skipped:
+    """A discovered link that supplied no evidence, and why."""
+
+    url: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class SourcePage:
     """A complete fetch from a source adapter. Adapters raise on partial fetches."""
 
     items: tuple[SourceItem, ...]
     cursor: str | None
+    skipped: tuple[Skipped, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +71,21 @@ class CollectionResult:
     revision_ids: tuple[str, ...] = ()
     attempted: int = 0
     failed: int = 0
+    # Counts and samples of discovered links left out. Never affects the status.
+    skipped: dict | None = None
+
+
+def _skip_record(skipped: tuple[Skipped, ...]) -> dict | None:
+    if not skipped:
+        return None
+    return {
+        "counts": dict(Counter(link.reason for link in skipped)),
+        "links": [
+            {"url": link.url[:_MAX_SKIP_URL], "reason": link.reason}
+            for link in skipped
+            if link.url
+        ][:_MAX_SKIP_LINKS],
+    }
 
 
 def collect_source(
@@ -124,18 +154,25 @@ def collect_source(
                 published_at=item.published_at,
                 extraction_method=method,
                 evidence=evidence,
+                discovered_via=item.discovered_via,
             )
         )
 
     attempted = len(page.items)
+    skipped = _skip_record(page.skipped)
     if failed and failed == unreadable and candidates:
         saved = save_revisions(namespace, candidates)
         return CollectionResult(
-            source, observed_at, "degraded", tuple(saved), attempted, failed
+            source, observed_at, "degraded", tuple(saved), attempted, failed, skipped
         )
     if failed:
         return CollectionResult(
-            source, observed_at, "evidence_failed", attempted=attempted, failed=failed
+            source,
+            observed_at,
+            "evidence_failed",
+            attempted=attempted,
+            failed=failed,
+            skipped=skipped,
         )
 
     revisions = save_collection(
@@ -144,5 +181,5 @@ def collect_source(
     if revisions is None:
         return CollectionResult(source, observed_at, "superseded", attempted=attempted)
     return CollectionResult(
-        source, observed_at, "confirmed", tuple(revisions), attempted
+        source, observed_at, "confirmed", tuple(revisions), attempted, skipped=skipped
     )

@@ -7,7 +7,7 @@ only decide which links are opened. Date, address and text come from the page.
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
@@ -21,7 +21,7 @@ from src.constants import HN_MIN_SCORE
 from src.fetchers.expanded_registry import _page, _read
 from src.fetchers.hackernews_fetcher import _matches_keywords
 from src.logger import get_logger
-from src.source_collection import SourceItem, SourcePage
+from src.source_collection import Skipped, SourceItem, SourcePage
 from src.topic_config import get_active_keywords
 from src.url_guard import UnsafeUrlError, check_url_shape
 
@@ -59,14 +59,8 @@ _META_DATE = re.compile(
 _CONTENT = re.compile(r"""\bcontent\s*=\s*["']([^"']+)""", re.IGNORECASE)
 _JSON_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
 _TIME = re.compile(r"""<time\b[^>]*\bdatetime\s*=\s*["']([^"']+)""", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class Skipped:
-    """A story that supplied no evidence, and why."""
-
-    url: str
-    reason: str
+# A full date in the address, as in /2026/12/10/ or /2026/Dec/21/.
+_PATH_DATE = re.compile(r"/(20\d\d)/(\d\d?|[A-Za-z]{3})/(\d\d?)/")
 
 
 class _Unusable(ValueError):
@@ -107,8 +101,11 @@ def _stories(start: datetime) -> list[dict]:
     return hits
 
 
-def _publication(markup: str) -> datetime:
-    """The page's own publication date. Conflicting dates count as none."""
+def _publication(markup: str, url: str) -> datetime:
+    """The date the page states, in its markup or else in its own address.
+
+    Dates that conflict within one kind of markup are ignored.
+    """
     metadata = [
         match[1]
         for tag in _META.findall(markup)
@@ -127,6 +124,13 @@ def _publication(markup: str) -> datetime:
             stamps.append(stamp.astimezone(UTC))
         if stamps and max(stamps) - min(stamps) <= timedelta(days=1):
             return stamps[0]
+    if match := _PATH_DATE.search(urlsplit(url).path):
+        month = "%m" if match[2].isdigit() else "%b"
+        try:
+            stamp = datetime.strptime("/".join(match.groups()), f"%Y/{month}/%d")
+            return stamp.replace(tzinfo=UTC)
+        except ValueError:
+            pass
     raise _Unusable("no clear publication date")
 
 
@@ -159,15 +163,17 @@ def _primary_page(url: str) -> SourceItem:
         raise _Unusable("too little readable text")
     if _NEWS_REPORT.search(markup.replace('\\"', '"')):
         raise _Unusable("news report, not a primary source")
-    return SourceItem(final_url, _publication(markup))
+    return SourceItem(
+        final_url, _publication(markup, final_url), discovered_via="Hacker News"
+    )
 
 
 def _attempt(url: str) -> SourceItem | tuple[str, bool]:
     """The page, or why it was skipped and whether its server never answered."""
     try:
         check_url_shape(url)
-    except UnsafeUrlError as exc:
-        return f"unsafe address: {exc}", False
+    except UnsafeUrlError:
+        return "unsafe address", False
     try:
         return _primary_page(url)
     except _Unusable as exc:
@@ -216,11 +222,11 @@ def discover(start: datetime) -> tuple[list[SourceItem], list[Skipped]]:
 
 
 def read_linked_pages(start: datetime, cursor: str | None) -> SourcePage:
-    """Source adapter. Skipped stories are logged and never fail the source."""
+    """Source adapter. Skipped stories are recorded and never fail the source."""
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
     items, skipped = discover(start)
     for story in skipped:
         logger.info("Hacker News story skipped (%s): %s", story.reason, story.url)
     logger.info("Hacker News: %d pages found, %d skipped", len(items), len(skipped))
-    return _page(start, cursor, items)
+    return replace(_page(start, cursor, items), skipped=tuple(skipped))

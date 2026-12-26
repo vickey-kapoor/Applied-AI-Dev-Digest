@@ -30,6 +30,8 @@ def read_run(namespace: str, run_id: str) -> dict | None:
 def _persist(key: str, header: dict, result: CollectionResult) -> None:
     observation = asdict(result)
     observation["observed_at"] = result.observed_at.isoformat()
+    if observation["skipped"] is None:
+        del observation["skipped"]
     for _ in range(_MAX_WRITE_ATTEMPTS):
         raw = kv_get_raw(key)
         if raw is None:

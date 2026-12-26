@@ -199,7 +199,7 @@ def test_posts_without_a_page_and_discussion_links_are_never_opened(web):
     ]
     urls, skipped = reasons()
     assert urls == [] and skipped[:2] == ["self-post", "discussion page"]
-    assert "localhost" in skipped[2]
+    assert skipped[2] == "unsafe address"
     assert "https://garden.dev/" not in web["opened"]
     assert "https://x.com/a/status/1" not in web["opened"]
 
@@ -220,6 +220,46 @@ def test_outage_never_supports_a_quiet_day(web, outage):
     report, manifest = collect("Hacker News")
     assert report["status"] == "incomplete"
     assert quiet_day(manifest) == "failed"
+
+
+def test_skips_are_stored_with_counts_and_a_bounded_sample(web):
+    stories(web, **{f"n{number}": html(None) for number in range(25)})
+    web["stories"] += [("Ask HN: Claude?", None), ("Claude", "https://good.dev/")]
+    web["pages"]["https://good.dev/"] = html()
+    _, manifest = collect("Hacker News")
+    seen = manifest["observations"]["Hacker News"]
+    assert (seen["status"], seen["attempted"], seen["failed"]) == ("confirmed", 1, 0)
+    assert seen["skipped"]["counts"] == {
+        "self-post": 1,
+        "no clear publication date": 25,
+    }
+    assert len(seen["skipped"]["links"]) == 20
+    assert seen["skipped"]["links"][0] == {
+        "url": "https://n0.dev/",
+        "reason": "no clear publication date",
+    }
+
+
+def test_sources_without_skips_store_no_skip_record(web):
+    web["listing"] = listing(("launch", "2026-12-21"))
+    web["pages"] = {POST: html()}
+    _, manifest = collect("Anthropic")
+    seen = manifest["observations"]["Anthropic"]
+    assert "skipped" not in seen
+    assert "discovered_via" not in read_revision(NS, seen["revision_ids"][0])
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("2026/12/22", 22), ("2026/Dec/21", 21), ("2026/13/40", None), ("v/20/1", None)],
+)
+def test_full_date_in_the_address_is_used_when_the_page_has_none(web, path, expected):
+    url = f"https://a.dev/{path}/post"
+    web["stories"] = [("Claude post", url)]
+    web["pages"] = {url: html(None)}
+    items, skipped = hn.discover(START)
+    assert [item.published_at.day for item in items] == ([expected] if expected else [])
+    assert len(skipped) == (0 if expected else 1)
 
 
 def test_refused_links_are_skips_and_not_an_outage(web):
@@ -299,6 +339,43 @@ def test_large_page_is_read_up_to_the_byte_limit(web, monkeypatch):
     monkeypatch.setattr(hn, "MAX_DOWNLOAD_BYTES", 10)
     stories(web, a=html(), b=html())
     assert reasons()[0] == ["https://a.dev/", "https://b.dev/"]
+
+
+@pytest.mark.parametrize("found_longer", [True, False])
+def test_approved_source_is_kept_over_a_page_found_through_hacker_news(found_longer):
+    def item(revision, url, text, **extra):
+        return decode_evidence(
+            revision,
+            {
+                "source_url": url,
+                "canonical_id": url,
+                "published_at": NOW.isoformat(),
+                "evidence": f"Introducing the new Claude agent harness\n{text}",
+                **extra,
+            },
+        )
+
+    found = item(
+        "a",
+        "https://copy.dev/post",
+        TEXT * (2 if found_longer else 1),
+        discovered_via="Hacker News",
+    )
+    approved = item("b", POST, TEXT + "More.")
+    kept, explained = _resolve_events({"a": found, "b": approved}, ())
+    assert list(kept) == ["b"]
+    assert explained["a"] == {"reason": "duplicate-event", "matched": "b"}
+
+
+def test_invalid_discovery_marker_is_rejected():
+    record = {
+        "source_url": POST,
+        "published_at": NOW.isoformat(),
+        "evidence": TEXT,
+        "discovered_via": 1,
+    }
+    with pytest.raises(ValueError, match="discovery"):
+        decode_evidence("a", record)
 
 
 def test_naive_window_and_excess_links_are_rejected(web, monkeypatch):

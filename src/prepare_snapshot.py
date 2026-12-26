@@ -24,6 +24,7 @@ class PreparationEvidence:
     text: str
     canonical_id: str | None = None
     truncated: bool = False
+    discovered_via: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,19 @@ def decode_evidence(
         or canonical_id != canonical_id.strip()
     ):
         raise ValueError("Invalid canonical event identity")
+    discovered_via = record.get("discovered_via")
+    if discovered_via is not None and not isinstance(discovered_via, str):
+        raise ValueError("Invalid stored discovery source")
     if not isinstance(truncated, bool):
         raise ValueError("Invalid stored truncation flag")
     return PreparationEvidence(
-        revision, source_url, timestamp, text, canonical_id, truncated
+        revision,
+        source_url,
+        timestamp,
+        text,
+        canonical_id,
+        truncated,
+        discovered_via,
     )
 
 
@@ -101,11 +111,13 @@ def _resolve_events(
     delivered_ids = set(delivered)
     if any(source.canonical_id is None for source in evidence.values()):
         raise ValueError("A canonical event identity is required when using history")
-    # Prefer the publisher over hosts that republish, then untruncated evidence,
-    # fuller text and a stable revision tie-break.
+    # Prefer an approved source over a page found through a discussion site, then
+    # the publisher over hosts that republish, then untruncated evidence, fuller
+    # text and a stable revision tie-break.
     ordered = sorted(
         evidence.values(),
         key=lambda item: (
+            item.discovered_via is not None,
             is_secondary(item),
             item.truncated,
             -len(item.text),

@@ -30,11 +30,12 @@ class Candidate:
     published_at: datetime
     extraction_method: str
     evidence: str
+    discovered_via: str | None = None
 
     def record(self) -> dict[str, str | bool]:
         raw = self.evidence.encode("utf-8")
         bounded = raw[:_EVIDENCE_LIMIT].decode("utf-8", errors="ignore")
-        return {
+        record: dict[str, str | bool] = {
             "canonical_id": self.canonical_id,
             "source_url": self.source_url,
             "published_at": _utc(self.published_at),
@@ -43,6 +44,10 @@ class Candidate:
             "evidence_sha256": _hash(bounded),
             "truncated": bounded != self.evidence,
         }
+        # Written only when set, so every other revision keeps its ID.
+        if self.discovered_via:
+            record["discovered_via"] = self.discovered_via
+        return record
 
 
 def _checkpoint_key(namespace: str, source: str) -> str:

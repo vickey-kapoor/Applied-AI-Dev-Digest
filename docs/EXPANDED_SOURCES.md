@@ -18,9 +18,9 @@ The release scan is bounded to 100 pages of 100 entries, 12 MB per page and 256 
 
 **Anthropic and Anthropic Engineering** use the same listing reader as the live digest. Each address comes from the post's own data. A listing that was not read completely fails its source. Bare dates count as UTC midnight.
 
-**Hacker News** only discovers links. One request to the public [Hacker News Search API](https://hn.algolia.com/api) covers the 72-hour window, with no key and a stated limit of 10,000 requests an hour per address. Stories need at least `HN_MIN_SCORE` points and a topic keyword in the title. Titles, points and comments are never stored. The linked page, reached through the guarded reader, supplies the address, publication date and text. arXiv and Hugging Face paper links become the arXiv abstract address, so they match the paper source.
+**Hacker News** only discovers links. One request to the public [Hacker News Search API](https://hn.algolia.com/api) covers the 72-hour window, with no key and a stated limit of 10,000 requests an hour per address. Stories need at least `HN_MIN_SCORE` points and a topic keyword in the title. Titles, points and comments are never stored. The linked page, reached through the guarded reader, supplies the address, publication date and text. The date comes from the page metadata or, failing that, a full date in the page address. arXiv and Hugging Face paper links become the arXiv abstract address, so they match the paper source.
 
-Each story that supplies nothing is logged with its reason and does not degrade the source:
+Each story that supplies nothing is skipped with a reason and does not degrade the source. The collection manifest keeps a count per reason and up to 20 of the links under `skipped`, for the life of the run record:
 
 - a post without a link, or a link to a discussion site such as X or Reddit
 - a refused, unreadable or non-HTML page
@@ -28,5 +28,7 @@ Each story that supplies nothing is logged with its reason and does not degrade 
 - a page marked as a news report by its own metadata
 
 The source fails, and so cannot support a quiet day, when the search request fails, is truncated, returns nothing or shows no story from the last day of the window, or when two or more links were tried and no server answered.
+
+Evidence found this way is stored with `discovered_via`. When it matches an approved source, the approved source is kept.
 
 Limits: undated pages, including most GitHub repositories and model cards, are skipped because the sharing time is not a publication date. Press reports without news metadata are not recognized. A story reaching the score floor after its page leaves the window is missed.

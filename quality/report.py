@@ -20,13 +20,47 @@ def api(path):
     return json.loads(result.stdout)
 
 
+def _original_attempt(job, jobs):
+    """Bind an Actions copy to the unique execution that uploaded its artifact."""
+    fields = ("run_id", "head_sha", "name", "runner_id", "started_at", "completed_at")
+    if (
+        job["run_id"] != int(os.environ["GITHUB_RUN_ID"])
+        or job["head_sha"] != os.environ["HEAD_SHA"]
+        or job["status"] != "completed"
+        or not all(job[key] for key in fields)
+    ):
+        raise ValueError("Invalid measurement identity")
+    originals = [
+        row["run_attempt"]
+        for row in jobs
+        if all(row[key] == job[key] for key in fields)
+        and row["status"] == "completed"
+        and row["conclusion"] == "success"
+        and 1 <= row["run_attempt"] < job["run_attempt"]
+        and row["created_at"] <= row["started_at"] <= row["completed_at"]
+    ]
+    if len(originals) != 1:
+        raise ValueError("Missing or ambiguous original measurement")
+    return originals[0]
+
+
 def producers(jobs, attempt):
     result = {}
+    history = None
     for side in ("base", "candidate"):
-        job, = [j for j in jobs if j["name"] == f"measure ({side})"]
+        (job,) = [j for j in jobs if j["name"] == f"measure ({side})"]
         number = int(job["run_attempt"])
         if job["conclusion"] != "success" or not 1 <= number <= attempt:
             raise ValueError("Missing successful measurement")
+        # Actions can copy completed jobs into a later attempt with new IDs.
+        # The copy is created after execution and uploads no new artifact.
+        if job.get("created_at") and job["created_at"] > job["completed_at"]:
+            if history is None:
+                run = int(os.environ["GITHUB_RUN_ID"])
+                history = api(f"/actions/runs/{run}/jobs?filter=all&per_page=100")
+                if history["total_count"] != len(history["jobs"]):
+                    raise ValueError("Incomplete measurement history")
+            number = _original_attempt(job, history["jobs"])
         result[side] = number
     return result
 

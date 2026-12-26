@@ -644,5 +644,27 @@
     "observation": "The Anthropic listing scan stopped at the first streamed chunk with posts, so newer posts in later chunks were missed while source health reported success.",
     "invariant": "Read every chunk, keep the most complete copy of each post, and report a listing as incomplete when the page shows a newer post that could not be read.",
     "test": "test_newest_post_in_a_later_chunk_is_returned"
+  },
+  {
+    "id": "153-owner-scope",
+    "pr": 153,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "2b7cc3a73c8341b6b598b0836b1760611f19fc9f",
+    "corrected": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "observation": "Ready pull requests without any cost change waited for the owner, because the label rule followed a list of protected files instead of the spending effect.",
+    "invariant": "Require the owner only for changes that can alter spending. Automated gates decide every other change.",
+    "test": "test_business_code_and_protected_boundaries"
+  },
+  {
+    "id": "153-stale-branch",
+    "pr": 153,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "2b7cc3a73c8341b6b598b0836b1760611f19fc9f",
+    "corrected": "3810eca98b81994df81eb6a88e3c21e715586d7c",
+    "observation": "Every merge left the other ready pull requests behind main, and nothing updated them or restarted their checks.",
+    "invariant": "Merge main into one ready stale branch at a time and start its checks, without accepting a failed gate.",
+    "test": "test_only_ready_stale_branches_are_updated"
   }
 ]

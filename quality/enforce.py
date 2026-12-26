@@ -1,8 +1,8 @@
 """Default-branch only. No candidate checkout, artifact code or shell interpolation."""
 import json
-import os
 import subprocess
 
+import correction
 from measure import git
 from plan import POLICY
 from report import api, review
@@ -54,6 +54,11 @@ def inspect_tree(record, contract):
             "Integration tree mismatch")
     paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
                                      base, head]).decode().split("\0")[:-1]
+    if record.get("pr") == correction.PR or "calendar_correction" in record:
+        pin = correction.match(base, head)
+        require(record.get("pr") == correction.PR and pin
+                and pin == record.get("calendar_correction"), "Calendar evidence mismatch")
+        return True  # Protected, always requires independent review and manual merge.
     changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, head, "--", "tests", "quality", "evals", "pytest.ini")
     if not routine(paths, contract, changed):

@@ -20,8 +20,19 @@ Reports wait up to three minutes for Codex. For late reviews or resolved threads
 
 1. Protect the quality-evidence branch from deletion and force pushes. Verify daily publication as described below before requiring checks on main.
 2. Create a strict main branch ruleset requiring **Python tests** and **verified-quality** from GitHub Actions (15368). Require up-to-date branches. Keep the generated daily data push path available.
-3. Turn on **Allow auto-merge** in repository settings. The trusted archive job requests native squash auto-merge for README.md, docs Markdown and new standalone test files while verified-quality is pending. GitHub owns the queue and checks. Disabling the repository option stops new requests.
-4. For all other changes leave auto-merge off and use GitHub’s manual merge after reviewing the evidence. No comment command approves a PR. Workflow and policy changes require particular attention because a proposed workflow can affect its own artifacts.
+3. Enable **Allow auto-merge** and squash merging for native enrollment. GitHub enforces both required checks. There is no direct merge fallback.
+
+## Native squash eligibility
+
+The trusted controller checks the actual integration tree and current independent review. With all eight quality gates passing, it requests native squash for the exact head while **verified-quality** is pending. It checks the PR again before posting success. GitHub waits for **Python tests** and **verified-quality** on the current revision. A changed head must pass the checks again.
+
+- README and documentation Markdown, new standalone tests, and ordinary features and fixes in the application paths listed in `quality/routine.py` qualify by default. These include editorial selection, ranking, formatting, parsing, source adapters, and feature packages. Optional contracts still have to pass their named tests. Fix contracts require a reproduced failure.
+- An append-only `quality/lessons.json` change can accompany new regression tests. Prior records must remain intact and in order. Each new record must belong to the PR, have a unique ID, include distinct failure and correction revisions, and pass regression replay.
+- Existing test edits, infrastructure, workflows, dependencies, delivery, policy, credentials, data and unknown paths require owner review. PR 142 remains manual under its separate pinned correction rules.
+
+For sensitive work, leave auto-merge off for manual merge. Alternatively, the repository owner can approve the current head of another author's PR, or explicitly apply the label `squash-<full 40-character head SHA>` to the PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, stale revisions, self-authored approvals, comments and the auto-merge switch alone cannot authorize sensitive changes. A visible label without a matching owner action is insufficient.
+
+When a previously eligible branch gains sensitive changes, any existing native request requires fresh owner authorization. Without it, disable the request before manual verification. If approval arrives after the check, rerun the report on the same revision. No PR gains permission to modify its own checks.
 
 ## Local reproduction
 

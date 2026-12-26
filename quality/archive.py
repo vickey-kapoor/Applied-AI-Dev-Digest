@@ -55,6 +55,9 @@ def main():
     if run["event"] == "pull_request" and any(
             p["number"] == record["pr"] and p.get("base", {}).get("ref") == "main"
             for p in run["pull_requests"]):
+        # Archive every attempt, but never publish over a newer attempt.
+        if api(f"/actions/runs/{number}")["run_attempt"] != attempt:
+            return
         from enforce import enforce
         mode = "merge" if api("")["allow_auto_merge"] else "check"
         enforce(report, record, run, repo, mode)

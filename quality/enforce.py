@@ -6,7 +6,7 @@ import correction
 from measure import git
 from plan import POLICY
 from report import api, review
-from routine import routine
+from routine import LEDGER, additions, routine
 
 CONTEXT = "verified-quality"
 REQUIRED = {CONTEXT, "Python tests"}
@@ -24,7 +24,7 @@ def validate(report, record, run, *, protected=False):
             and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
             and not record["failed"] and report["scope"]["owner_review"] is protected
             and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
-            and (protected or not report["changed_harness"]), "Missing or unsuccessful evidence")
+            and (protected or report["changed_harness"] in ([], [LEDGER])), "Missing or unsuccessful evidence")
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
@@ -61,7 +61,8 @@ def inspect_tree(record, contract):
         return True  # Protected, always requires independent review and manual merge.
     changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, head, "--", "tests", "quality", "evals", "pytest.ini")
-    if not routine(paths, contract, changed):
+    added = additions(paths, base, head, record["pr"], git)
+    if not routine(paths, contract, changed.splitlines(), added=added, protected=POLICY["protected"]):
         return True
     for path in paths:
         require(git("ls-tree", head, "--", path).startswith("100644 blob "), "Unsafe file type")
@@ -101,6 +102,46 @@ def enroll(pr, head):
             "GitHub did not accept auto-merge")
 
 
+def owner_approved(pr, record):
+    """Only a head-bound owner action can opt sensitive work into squash."""
+    if record["pr"] == correction.PR:
+        return False
+    owner = pr.get("base", {}).get("repo", {}).get("owner", {})
+    if owner.get("type") != "User" or not owner.get("id"):
+        return False
+
+    def human(actor):
+        return (actor or {}).get("type") == "User" and actor.get("id") == owner["id"]
+
+    number, head = record["pr"], record["head"]
+    if pr["user"]["id"] != owner["id"]:
+        reviews = api(f"/pulls/{number}/reviews?per_page=100")
+        if len(reviews) >= 100:
+            return False
+        for review_item in reversed(reviews):
+            if human(review_item["user"]) and review_item["state"] in (
+                    "APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                return (review_item["state"] == "APPROVED" and review_item["commit_id"] == head
+                        and not review_item.get("performed_via_github_app"))
+    label = "squash-" + head
+    if label not in {item["name"] for item in pr["labels"]}:
+        return False
+    events = api(f"/issues/{number}/events?per_page=100")
+    if len(events) >= 100:
+        return False
+    for event in reversed(events):
+        if event["event"] in ("labeled", "unlabeled") and event["label"]["name"] == label:
+            return (event["event"] == "labeled" and human(event.get("actor"))
+                    and "performed_via_github_app" in event and event["performed_via_github_app"] is None)
+    return False
+
+
+def squash_only(pr):
+    if pr and "auto_merge" in pr and pr["auto_merge"]:
+        require(pr["auto_merge"].get("merge_method") == "squash",
+                "Existing auto-merge must use squash")
+
+
 def enforce(report, record, run, repo, mode):
     require(mode in {"check", "merge"}, "Unknown enforcement mode")
     url = f"https://github.com/{repo}/actions/runs/{record['run']}/attempts/{record['attempt']}"
@@ -118,13 +159,23 @@ def enforce(report, record, run, repo, mode):
         protected = inspect_tree(record, report["contract"]) is True
         validate(report, record, run, protected=protected)
         pr = current(record, repo)
-        require(not protected or not pr.get("auto_merge"), "Disable auto-merge for protected changes")
+        squash_only(pr)
+        eligible = not protected or (mode == "merge" and owner_approved(pr, record))
+        require(eligible or not pr.get("auto_merge"),
+                "Protected auto-merge needs current owner authorization or manual merge")
         latest = api(f"/actions/runs/{record['run']}")
         require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",
                 "Superseded run")
-        if mode == "merge" and not protected:
+        if mode == "merge" and eligible:
             require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
-            enroll(current(record, repo), record["head"])
+            ready = current(record, repo)
+            squash_only(ready)
+            require(not protected or owner_approved(ready, record), "Owner authorization changed")
+            enroll(ready, record["head"])
+            # The required status remains pending during native enrollment.
+            final = current(record, repo)
+            squash_only(final)
+            require(not protected or owner_approved(final, record), "Owner authorization changed")
     except Exception:
         status("failure")
         raise

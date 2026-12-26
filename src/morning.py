@@ -34,7 +34,7 @@ from src.morning_archive import (
     LEGACY_LEDGER,
 )
 from src.morning_deliver import archive, deliver
-from src.morning_prepare import collect, prepare, recover
+from src.morning_prepare import MODEL_TIMEOUT_SECONDS, collect, prepare, recover
 from src.morning_runtime import NAMESPACE as NAMESPACE
 from src.morning_runtime import Runtime
 from src.telegram_sender import send_telegram_message
@@ -65,6 +65,17 @@ STAGES: dict[str, Callable[[Runtime], dict]] = {
 }
 
 
+_MODEL = {"OPENAI_API_KEY"}
+_TELEGRAM = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+_RELEASES = {"DIGEST_GITHUB_RELEASES_TOKEN", "SHADOW_GITHUB_RELEASES_TOKEN"}
+# Redis credentials are left out, because every stage needs them.
+_NEEDED: dict[str, set[str]] = {
+    "collect": _RELEASES,
+    "prepare": _MODEL,
+    "recover": _MODEL,
+    "deliver": _TELEGRAM,
+    "archive": set(),
+}
 _PAID_STAGES = {"prepare", "recover"}
 
 
@@ -92,6 +103,9 @@ def run(stage: str, runtime: Runtime) -> dict:
         runtime = replace(runtime, model_client=_not_paid)
     if runtime.trusted is not True:
         return {"stage": stage, "status": "untrusted_invocation"}
+    unexpected = sorted(runtime.credentials - _NEEDED[stage])
+    if unexpected:
+        return {"stage": stage, "status": "unexpected_credentials", "names": unexpected}
     return {"stage": stage, **STAGES[stage](runtime)}
 
 
@@ -112,6 +126,13 @@ def _trusted(env: Mapping[str, str]) -> bool:
     )
 
 
+def _required(env: Mapping[str, str], name: str) -> str:
+    value = env.get(name, "")
+    if not value.strip():
+        raise KeyError(name)
+    return value
+
+
 def from_environment(env: Mapping[str, str]) -> Runtime:
     """Read each credential only when the stage that owns it needs it."""
     return Runtime(
@@ -119,14 +140,21 @@ def from_environment(env: Mapping[str, str]) -> Runtime:
         read_switch=lambda: env.get(SWITCH),
         trusted=_trusted(env),
         run_id=env.get("GITHUB_RUN_ID", ""),
+        credentials=frozenset(
+            name for name in _MODEL | _TELEGRAM | _RELEASES if env.get(name)
+        ),
         archive=DigestArchive(f"https://github.com/{REPOSITORY}"),
         legacy_ledger=LEGACY_LEDGER,
         sources=morning_adapters,
         model_client=lambda: OpenAI(
-            api_key=env["OPENAI_API_KEY"], max_retries=1, timeout=60.0
+            api_key=_required(env, "OPENAI_API_KEY"),
+            max_retries=0,
+            timeout=MODEL_TIMEOUT_SECONDS,
         ),
         transport=lambda: partial(
-            send_telegram_message, env["TELEGRAM_BOT_TOKEN"], env["TELEGRAM_CHAT_ID"]
+            send_telegram_message,
+            _required(env, "TELEGRAM_BOT_TOKEN"),
+            _required(env, "TELEGRAM_CHAT_ID"),
         ),
     )
 

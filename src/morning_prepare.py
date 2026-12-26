@@ -33,6 +33,13 @@ from src.recovery_lease import RecoveryLease, claim_recovery, release_recovery
 from src.shadow_recovery import ShadowRecoveryAdapters, run_recovery
 from src.shadow_recovery_dispatch import _state
 
+# One attempt makes at most two assessment and two drafting calls. The lease also
+# covers reading a full pool from Redis and the archive. Recovery's lease never
+# passes its own cutoff.
+MODEL_TIMEOUT_SECONDS = 180.0
+PREPARE_LEASE = timedelta(minutes=25)
+RECOVER_LEASE = timedelta(minutes=25)
+
 
 def collect(runtime: Runtime) -> dict:
     """Run the most recent scheduled slot. A repeat only fills missing sources."""
@@ -77,13 +84,13 @@ def prepare(runtime: Runtime) -> dict:
     current = read_preparation(NAMESPACE, day)
     if current is not None and current["status"] in {"ready", "skipped"}:
         return {"status": "existing", "preparation": current["status"]}
+    if not settle_previous(runtime):
+        return {"status": "failed", "reason": "archive_unsettled"}
     # Never pay for a brief that today's claim already prevents from sending.
     if not can_send_today():
         return {"status": "held"}
-    if not settle_previous(runtime):
-        return {"status": "failed", "reason": "archive_unsettled"}
     return _run_preparation(
-        runtime, instant(day, PREPARE_AT), runtime.sources(), timedelta(minutes=10)
+        runtime, instant(day, PREPARE_AT), runtime.sources(), PREPARE_LEASE
     )
 
 
@@ -116,7 +123,7 @@ def recover(runtime: Runtime) -> dict:
         NAMESPACE,
         window_start=instant(day, RECOVER_AT),
         cutoff=instant(day, DELIVER_AT),
-        lease_for=timedelta(minutes=5),
+        lease_for=RECOVER_LEASE,
         adapters=ShadowRecoveryAdapters(
             read_state=read_state,
             claim=claim_recovery,

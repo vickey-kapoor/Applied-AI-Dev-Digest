@@ -119,3 +119,20 @@ def test_environment_defaults_are_off_and_stage_scoped(monkeypatch, capsys):
     runtime = morning.from_environment(trusted)
     with pytest.raises(KeyError):
         runtime.model_client()
+
+
+@pytest.mark.parametrize("stage", ["prepare", "recover"])
+def test_slow_model_calls_do_not_outlast_the_lease(world, stage):
+    """Two calls of five minutes and a half lost the old ten-minute lease."""
+    from datetime import timedelta
+
+    world.at(4, 30).run("collect")
+    world.at(*((5, 0) if stage == "prepare" else (6, 30)))
+    answer = world.model.chat.completions.create.side_effect
+
+    def slow(**request):
+        world.now += timedelta(minutes=5, seconds=30)
+        return answer(**request)
+
+    world.model.chat.completions.create.side_effect = slow
+    assert world.run(stage)["status"] in {"ready", "completed"}

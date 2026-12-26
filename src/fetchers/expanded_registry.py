@@ -34,8 +34,16 @@ _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 12_000_000
 _MAX_RELEASE_LISTING_BYTES = 256_000_000
+_PRODUCTION_RELEASES_TOKEN_ENV = "DIGEST_GITHUB_RELEASES_TOKEN"
 _RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
+
+
+def _releases_token() -> str:
+    """Prefer the production name. The shadow workflows still use the old one."""
+    return os.environ.get(_PRODUCTION_RELEASES_TOKEN_ENV) or os.environ.get(
+        _RELEASES_TOKEN_ENV, ""
+    )
 
 
 def _read(url: str, accept: str) -> str:
@@ -116,10 +124,10 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     """
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
-    token = os.environ.get(_RELEASES_TOKEN_ENV, "")
+    token = _releases_token()
     if not token:
         raise ValueError(
-            "GitHub release listing incomplete: shadow workflow token missing"
+            "GitHub release listing incomplete: workflow token missing"
         )
     if token and ("\r" in token or "\n" in token):
         raise ValueError("Invalid GitHub API credential")

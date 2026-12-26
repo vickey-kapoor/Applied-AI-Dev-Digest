@@ -54,6 +54,10 @@ LOCKED_CLAIM_STATUSES = frozenset({STATUS_DELIVERED, STATUS_AMBIGUOUS, STATUS_SE
 KNOWN_STATUSES = LOCKED_CLAIM_STATUSES | {STATUS_PRE_DELIVERY_FAILED}
 
 
+# Owners of claims taken by the prepared delivery path. The attempt ID follows.
+PREPARED_OWNER = "prepared-"
+
+
 @dataclass(frozen=True)
 class SendingClaim:
     day: str
@@ -398,6 +402,37 @@ def mark_ambiguous_today(reason: str = "", owner: SendingClaim | str | None = No
             "Marked claim as ambiguous_delivery — manual inspection required"
         )
     return ok
+
+
+def settle_open_claim(day: date, status: str, *, at: datetime, owner: str) -> bool:
+    """Close a prepared claim left in ``sending``, from evidence held elsewhere.
+
+    The caller proves the outcome with the durable intent and audit records of
+    this day. ``at`` is the time of that evidence, not of this repair, so a late
+    repair does not look like a send that crossed midnight.
+    """
+    if status not in (STATUS_DELIVERED, STATUS_AMBIGUOUS, STATUS_PRE_DELIVERY_FAILED):
+        raise ValueError("An open claim can only take a terminal status")
+    key = claim_key(day.isoformat())
+    raw = kv_get_raw(key)
+    claim = _parse_claim_raw(raw)
+    if (
+        raw is None
+        or claim is None
+        or claim.get("status") != STATUS_SENDING
+        or not owner.startswith(PREPARED_OWNER)
+        or not _owner_matches(claim, owner)
+    ):
+        return False
+    local = at.astimezone(DIGEST_TIMEZONE)
+    settled = {
+        **claim,
+        "status": status,
+        "crossed_midnight": claim.get("crossed_midnight") is True or local.date() != day,
+        "at": local.isoformat(),
+        "reason": "settled_from_archive",
+    }
+    return kv_compare_and_set(key, raw, settled, CLAIM_TTL_SECONDS)
 
 
 def mark_pre_delivery_failed(reason: str, owner: SendingClaim) -> bool:

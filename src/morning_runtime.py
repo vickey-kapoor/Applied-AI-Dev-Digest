@@ -20,6 +20,7 @@ from src.morning_archive import (
     settle_day,
     settle_previous_days,
 )
+from src.other_sender import read_other_deliveries
 from src.preparation_state import read_preparation
 from src.prepared_delivery import (
     Transport,
@@ -48,9 +49,14 @@ class Runtime:
     sources: Callable[[], Mapping[str, SourceAdapter]]
     model_client: Callable[[], OpenAI]
     transport: Callable[[], Transport]
+    credentials: frozenset[str] = frozenset()
 
     def active(self) -> bool:
-        """Any missing, unreadable or different value means this path is off."""
+        """Any missing, unreadable or different value means this path is off.
+
+        GitHub fixes the value when a job starts. A later change cannot stop a
+        running job, so drain running jobs before relying on a new value.
+        """
         try:
             return self.read_switch() == ACTIVE
         except Exception:
@@ -101,8 +107,13 @@ def _close_previous(runtime: Runtime, day: date) -> bool:
     """Record a day that no delivery run ever closed. True means newly closed."""
     if read_missed(NAMESPACE, day) is not None or not _operated(day):
         return False
-    in_ledger = partial(day_is_closed, day, runtime.archive, runtime.legacy_ledger)
-    return close_missed(runtime, day, in_ledger) is not None
+
+    def closed_elsewhere() -> bool:
+        return day.isoformat() in read_other_deliveries(NAMESPACE) or day_is_closed(
+            day, runtime.archive, runtime.legacy_ledger
+        )
+
+    return close_missed(runtime, day, closed_elsewhere) is not None
 
 
 def settle_previous(runtime: Runtime) -> bool:

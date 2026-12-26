@@ -12,6 +12,7 @@ import requests
 from src.article_fetcher import _get
 from src.collection_runner import SourceAdapter
 from src.constants import (
+    ANTHROPIC_LISTINGS,
     ANTHROPIC_RELEASE_NOTES_SOURCE,
     ANTHROPIC_RELEASE_NOTES_URL,
     GITHUB_REPOS,
@@ -20,6 +21,7 @@ from src.constants import (
 )
 from src.fetchers import anthropic_release_notes_fetcher as anthropic
 from src.fetchers import openai_changelog_fetcher as openai
+from src.fetchers.anthropic_fetcher import parse_listing
 from src.fetchers.blog_adapter import curated_blog_adapters
 from src.fetchers.github_fetcher import GITHUB_API_BASE, PRERELEASE_TAG
 from src.fetchers.huggingface_fetcher import HF_DAILY_PAPERS_URL
@@ -310,4 +312,34 @@ def expanded_adapters() -> dict[str, SourceAdapter]:
     )
     for repo in GITHUB_REPOS:
         sources[f"GitHub:{repo}"] = partial(_releases, repo)
+    return sources
+
+
+def _anthropic_posts(
+    url: str, source: str, prefix: str, start: datetime, cursor: str | None
+) -> SourcePage:
+    """Read one Anthropic listing, or fail when it was not read completely."""
+    posts, complete = parse_listing(
+        _read(url, "text/html"), source, prefix, _MAX_ITEMS + 1
+    )
+    if not complete:
+        raise ValueError("Incomplete Anthropic listing")
+    items: list[SourceItem] = []
+    for post in posts:
+        stamp = datetime.fromisoformat(post["published"])
+        if stamp.tzinfo is None:
+            # A bare date is read as UTC midnight, like the changelogs.
+            stamp = stamp.replace(tzinfo=UTC)
+        items.append(SourceItem(post["url"], stamp))
+    return _page(start, cursor, items)
+
+
+def morning_adapters() -> dict[str, SourceAdapter]:
+    """The morning roster: the expanded registry plus three approved sources."""
+    from src.fetchers.hackernews_adapter import read_linked_pages
+
+    sources = expanded_adapters()
+    for url, (source, prefix) in ANTHROPIC_LISTINGS.items():
+        sources[source] = partial(_anthropic_posts, url, source, prefix)
+    sources["Hacker News"] = read_linked_pages
     return sources

@@ -1,5 +1,7 @@
 """The three approved morning sources, replayed offline through the collector."""
 
+import importlib
+import importlib.util
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -11,9 +13,12 @@ from src.collect_digest import collect_digest
 from src.collection_store import read_revision
 from src.daily_snapshot import freeze_from_collection_runs
 from src.fetchers import expanded_registry as registry
-from src.fetchers import hackernews_adapter as hn
 from src.prepare_snapshot import _resolve_events, decode_evidence, prepare_evidence
 from src.shadow_rehearsal import _MemoryRedis
+
+# The base revision lacks the adapter. Let it collect these tests and fail them.
+_ADAPTER = "src.fetchers.hackernews_adapter"
+hn = importlib.import_module(_ADAPTER) if importlib.util.find_spec(_ADAPTER) else None
 
 NOW = datetime(2026, 12, 23, 11, tzinfo=UTC)
 START = NOW - timedelta(hours=72)
@@ -49,6 +54,8 @@ class Response:
 def web(monkeypatch):
     """Serve stories and pages. A missing page is a network failure."""
     state = {"stories": [], "pages": {}, "opened": []}
+    if hn is None:
+        return state  # Each test then fails in its own body.
 
     def get(url, **_):
         state["opened"].append(url)
@@ -116,6 +123,7 @@ def listing(*posts):
 
 
 def test_morning_roster_adds_three_sources_to_the_expanded_registry():
+    assert hasattr(registry, "morning_adapters")
     added = set(registry.morning_adapters()) - set(registry.expanded_adapters())
     assert added == {"Hacker News", "Anthropic", "Anthropic Engineering"}
     assert len(registry.morning_adapters()) == 22

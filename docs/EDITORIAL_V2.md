@@ -44,13 +44,20 @@ The same atomic write that stores the verified Telegram payload also records the
 
 ## Spending cap
 
-`src/model_budget.py` meters every request made with a real client. Set `DIGEST_DAILY_MODEL_BUDGET_USD` and `DIGEST_MONTHLY_MODEL_BUDGET_USD` to the approved dollar amounts, for example `0.75`. Days and months follow Chicago time. While either is unset, zero or malformed, no paid request is sent and preparation fails with `budget_refused`.
+`src/model_budget.py` meters every request when the caller passes `require_budget=True`. Production callers must pass it, and a test fails if one does not. Without it, requests are still metered for a real client or when `OPENAI_API_KEY` is set. Only a recorded stand-in with no key runs unmetered. Set `DIGEST_DAILY_MODEL_BUDGET_USD` and `DIGEST_MONTHLY_MODEL_BUDGET_USD` in dollars. The owner approved these production values with the 25-candidate limit:
+
+```
+DIGEST_DAILY_MODEL_BUDGET_USD=0.70
+DIGEST_MONTHLY_MODEL_BUDGET_USD=7.00
+```
+
+The code has no default amounts. Days and months follow Chicago time. While either is unset, zero or malformed, no paid request is sent and preparation fails with `budget_refused`.
 
 Before each request the meter reserves its worst possible cost: the prompt's size in bytes as tokens plus the full reply ceiling, at the prices in `PRICES`. A request that could pass either cap is refused before it is sent. The reported usage then replaces the reservation. One Redis record, `model-budget:YYYY-MM`, holds a whole month, so one atomic write reserves against both caps. All namespaces share it.
 
 Uncertain requests keep their full reservation: a crash, a timeout, a missing usage block, a failed settlement, or a rejection other than a refused argument. A request counts in the day and month in which it was sent. If midnight passes while a reservation is being written, both days count it. Retries share the caps, and the SDK's own retries are off. A model without a listed price is refused, so update `PRICES` when changing models.
 
-The daily cap must leave room for reservations, which are much larger than normal spending. The first full assessment batch alone reserves about $0.23. The prepared, skipped or failed record stores `usage`: requests, tokens and cost by stage and model for the whole day, plus the month's total.
+The daily cap must leave room for reservations, which are much larger than normal spending. The first full assessment batch alone reserves about $0.23. The approved amounts cover a full day at the limit with both drafts, and one full retry after any single timeout. Two timeouts on one day can stop the retry, and so can the monthly cap if replies stay far longer than expected all month. The prepared, skipped or failed record stores `usage`: requests, tokens and cost by stage and model for the whole day, plus the month's total.
 
 This meter covers `run_editorial_preparation` only. The current daily sender is not changed.
 

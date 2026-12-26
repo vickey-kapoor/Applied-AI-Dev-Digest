@@ -8,6 +8,12 @@ from tests.test_editorial_v2 import DRAFT, ROW, SOURCE, client_for, reply, stage
 from tests.test_prepared_brief import _DRAFT, _EVIDENCE, _REVISION, _SOURCE
 
 
+@pytest.fixture(autouse=True)
+def without_an_api_key(monkeypatch):
+    """Recorded replies run unmetered only where no paid call is possible."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
 def prepare(words):
     """Build a brief whose rendered message has exactly `words` words."""
 

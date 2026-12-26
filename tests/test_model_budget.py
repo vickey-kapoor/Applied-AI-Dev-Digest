@@ -1,9 +1,12 @@
 """A real client cannot spend without a cap, nor past it. No network is used."""
 
+import ast
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import partial
+from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,7 +14,8 @@ from unittest.mock import Mock
 import pytest
 from openai import BadRequestError, OpenAI
 
-from src import kv_client
+from src import editorial_v2, kv_client
+from src.brief_model import draft_candidate
 from src.constants import OPENAI_MODEL_RANKING, OPENAI_MODEL_SUMMARY
 from src.model_budget import (
     DAILY_ENV,
@@ -20,8 +24,9 @@ from src.model_budget import (
     BudgetRefused,
     ModelBudget,
 )
+from src.prepare_snapshot import PreparationEvidence
 from src.shadow_rehearsal import _MemoryRedis
-from tests.test_editorial_v2 import DRAFT, ROW, reply, stage
+from tests.test_editorial_v2 import DRAFT, ROW, TEXT, URL, client_for, reply, stage
 from tests.test_openai_call import bad_request
 
 NOW = datetime(2026, 12, 18, 11, tzinfo=timezone.utc)
@@ -308,3 +313,180 @@ def test_client_with_uncontrolled_retries_is_refused(budget):
     with pytest.raises(BudgetRefused, match="retries"):
         budget.client(client, "draft").chat.completions.create(**REQUEST)
     client.chat.completions.create.assert_not_called()
+
+
+def prepare(monkeypatch, client, **options):
+    """Run the shared stage with extra options at the entry point."""
+    real = editorial_v2.run_editorial_preparation
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            editorial_v2, "run_editorial_preparation", partial(real, **options)
+        )
+        result, state, _ = stage(patch, ["event"], client)
+    return result, state
+
+
+def stand_in():
+    client = client_for(reply({"assessments": [ROW]}), reply(DRAFT))
+    client.with_options.return_value = client
+    return client
+
+
+@pytest.mark.parametrize("trigger", ["require_budget", "api_key"])
+def test_unrecognised_client_is_metered(monkeypatch, trigger):
+    """A wrapper must not spend just because it is not an `OpenAI` instance."""
+    options = {}
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if trigger == "require_budget":
+        options["require_budget"] = True
+    else:
+        monkeypatch.setenv("OPENAI_API_KEY", "present")
+    set_caps(monkeypatch, monthly=None)
+    client = stand_in()
+    result, state = prepare(monkeypatch, client, **options)
+    assert result.reason == "budget_refused" and "payload" not in state
+    client.chat.completions.create.assert_not_called()
+
+    set_caps(monkeypatch)
+    result, state = prepare(monkeypatch, stand_in(), **options)
+    assert result.status == "ready"
+    assert sum(row["unsettled"] for row in state["usage"]["stages"].values()) == 2
+
+
+def test_stand_in_without_a_key_runs_unmetered(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    set_caps(monkeypatch, daily=None, monthly=None)
+    result, state = prepare(monkeypatch, stand_in())
+    assert result.status == "ready" and "usage" not in state
+
+
+ENTRY = "run_editorial_preparation"
+
+
+def unbudgeted_uses(source):
+    """Lines that use the entry point without a literal require_budget=True."""
+    tree = ast.parse(source)
+    approved = {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and any(
+            keyword.arg == "require_budget"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+            for keyword in node.keywords
+        )
+    }
+    lines = []
+    for node in ast.walk(tree):
+        # A renamed import, a getattr string or a bare reference could hide a call.
+        hidden = isinstance(node, ast.alias) and node.name == ENTRY and node.asname
+        text = isinstance(node, ast.Constant) and node.value == ENTRY
+        named = ENTRY in (getattr(node, "id", None), getattr(node, "attr", None))
+        if hidden or text or (named and id(node) not in approved):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_every_production_call_requires_a_budget():
+    root = Path(editorial_v2.__file__).resolve().parents[1]
+    modules = [*root.glob("*.py"), *(root / "src").rglob("*.py")]
+    assert root / "src" / "editorial_v2.py" in modules
+    found = {str(p): unbudgeted_uses(p.read_text(encoding="utf-8")) for p in modules}
+    assert not {path: lines for path, lines in found.items() if lines}
+
+
+@pytest.mark.parametrize(
+    "source, allowed",
+    [
+        (f"{ENTRY}(client=c, require_budget=True)", True),
+        (f"v2.{ENTRY}(client=c, require_budget=True)", True),
+        (f"{ENTRY}(client=c)", False),
+        (f"v2.{ENTRY}(client=c, require_budget=False)", False),
+        (f"{ENTRY}(client=c, require_budget=flag)", False),
+        (f"{ENTRY}(client=c, **options)", False),
+        (f"partial({ENTRY}, client=c)", False),
+        (f"from src.editorial_v2 import {ENTRY} as run", False),
+        (f"getattr(v2, '{ENTRY}')(client=c)", False),
+    ],
+)
+def test_call_site_check_detects_omissions(source, allowed):
+    assert (unbudgeted_uses(source) == []) is allowed
+
+
+# The owner's approved production values, documented in docs/EDITORIAL_V2.md.
+APPROVED = {"daily": "0.70", "monthly": "7.00"}
+# Output tokens per candidate in the recorded shadow runs: the expected high, and
+# the most possible when every draft token is counted as assessment output.
+EXPECTED_TOKENS, OBSERVED_CEILING = 391, 758
+
+
+class DayApi(Api):
+    """Answer full-length requests with shadow-run usage. One may time out."""
+
+    def __init__(self, per_candidate, timeout_at=None):
+        super().__init__()
+        self.per_candidate = per_candidate
+        self.timeout_at = timeout_at
+
+    def answer(self, **body):
+        if len(self.sent) == self.timeout_at:
+            self.sent.append(body)
+            raise TimeoutError
+        assessing = body["model"] == OPENAI_MODEL_RANKING
+        count = len(re.findall(r'"index": \d+', body["messages"][0]["content"]))
+        self.usage = SimpleNamespace(
+            prompt_tokens=1_000 + 430 * count if assessing else 1_900,
+            completion_tokens=self.per_candidate * count if assessing else 1_200,
+        )
+        return super().answer(**body)
+
+
+def full_attempt(budget, api):
+    """Every paid request of one attempt at the limit, with both drafts."""
+    text = (TEXT + " ") * 400
+    pool = tuple(
+        PreparationEvidence(f"{n:064x}", f"{URL}/{n}", NOW, text, f"event-{n}")
+        for n in range(editorial_v2.ASSESSMENT_LIMIT)
+    )
+    editorial_v2.assess_in_batches(budget.client(api, "assessment"), pool)
+    for source in pool[:2]:
+        draft_candidate(budget.client(api, "draft"), source, v2=True)
+
+
+@pytest.mark.parametrize("timeout_at", range(4))
+def test_approved_caps_fit_a_full_day_with_a_retry_after_a_timeout(
+    budget, monkeypatch, timeout_at
+):
+    assert editorial_v2.ASSESSMENT_LIMIT == 25
+    set_caps(monkeypatch, **APPROVED)
+    api = DayApi(OBSERVED_CEILING, timeout_at)
+    with pytest.raises(TimeoutError):
+        full_attempt(budget, api)
+    full_attempt(budget, api)
+    assert len(api.sent) == timeout_at + 1 + 4
+
+
+def test_approved_monthly_cap_fits_that_retry_after_a_month_of_full_days(
+    budget, monkeypatch
+):
+    set_caps(monkeypatch, **APPROVED)
+    start = datetime(2026, 12, 1, 11, tzinfo=timezone.utc)
+    for day in range(30):
+        moment = start + timedelta(days=day)
+        full_attempt(ModelBudget(lambda: moment), DayApi(EXPECTED_TOKENS))
+    last = ModelBudget(lambda: start + timedelta(days=30))
+    api = DayApi(OBSERVED_CEILING, timeout_at=1)
+    with pytest.raises(TimeoutError):
+        full_attempt(last, api)
+    full_attempt(last, api)
+    assert float(last.usage()["month_committed_usd"]) <= 7
+
+
+def test_approved_values_are_documented_but_never_defaults():
+    root = Path(editorial_v2.__file__).resolve().parents[1]
+    guide = (root / "docs/EDITORIAL_V2.md").read_text(encoding="utf-8")
+    assert f"{DAILY_ENV}={APPROVED['daily']}\n" in guide
+    assert f"{MONTHLY_ENV}={APPROVED['monthly']}\n" in guide
+    source = (root / "src/model_budget.py").read_text(encoding="utf-8")
+    assert not any(amount in source for amount in APPROVED.values())

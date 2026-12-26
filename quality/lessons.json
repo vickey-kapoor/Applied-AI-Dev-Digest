@@ -534,5 +534,38 @@
     "observation": "Automatic CRLF checkout changed the recorded replay file checksum on Windows.",
     "invariant": "Check out quality/replay.py with LF endings and retain the exact historical checksum comparison.",
     "test": "test_historical_witnesses"
+  },
+  {
+    "id": "145-owner-status",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "A protected change could receive a passing status without owner evidence when native enrollment was off.",
+    "invariant": "Require head-bound owner authorization for protected success even before enrollment, and recheck it after a native request.",
+    "test": "test_enrollment_withdrawn_before_success"
+  },
+  {
+    "id": "145-owner-label",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G07",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An earlier approval masked an explicit owner action for the new revision.",
+    "invariant": "Extend 88-reviews by checking current owner label evidence after stale approvals, without overriding change requests.",
+    "test": "test_owner_label_after_old_review"
+  },
+  {
+    "id": "145-lesson-proof",
+    "pr": 145,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "7509989f47d9536c4505366f215c2e73a80617c5",
+    "corrected": "fe4a044ed81a2c918bdb5173fab7e900a56eb36f",
+    "observation": "An unrelated new test file could qualify a lesson referencing an old passing case.",
+    "invariant": "Require the named new test case to transition from failure on the base to success on the candidate for automatic eligibility.",
+    "test": "test_unrelated_test_cannot_qualify_a_lesson"
   }
 ]

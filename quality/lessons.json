@@ -996,5 +996,27 @@
     "observation": "A protected main rejected four direct pushes after a simulated send or abstention. Posting success statuses on the staged commit did not publish the record.",
     "invariant": "Extend 148-staged-record. Preserve the receipt, request one reviewed data PR and start its independent checks. Never repeat ranking or delivery to repair a rejected publication.",
     "test": "test_protected_publication_requests_review_without_retrying_delivery"
+  },
+  {
+    "id": "163-legacy-identities",
+    "pr": 163,
+    "area": "selection",
+    "requirement": "D1",
+    "failed": "0d1fc29a6a584e2609680587821af83906493069",
+    "corrected": "39571598d78c4ce46e1ddc99ca081f029b9af945",
+    "observation": "The archive reader and the sealed review compared collected arXiv and changelog evidence with ledger IDs built from other URLs, so a paper or changelog entry already sent could be selected again.",
+    "invariant": "Derive every ledger ID the noon sender could have stored for the evidence. A shared changelog page never hides its other entries.",
+    "test": "test_archive_excludes_only_the_legacy_sent_event"
+  },
+  {
+    "id": "163-uncertain-identities",
+    "pr": 163,
+    "area": "selection",
+    "requirement": "D1",
+    "failed": "0d1fc29a6a584e2609680587821af83906493069",
+    "corrected": "1eba34ec289989fdf5c10eb86fb751f35010a08c",
+    "observation": "The archive returned only confirmed deliveries, so an event whose send was uncertain could be selected a second time.",
+    "invariant": "Exclude an event with an uncertain delivery from later selection. Skipped and failed days exclude nothing.",
+    "test": "test_only_a_possible_delivery_excludes_its_event"
   }
 ]

@@ -57,3 +57,8 @@ def test_a_different_sized_name_is_rejected(claim):
 )
 def test_a_real_range_stays_ambiguous(text):
     assert check(text, text) == (False, ["ambiguous_quantity"])
+
+
+def test_a_sized_name_does_not_settle_an_ambiguous_measurement():
+    text = "LFM3-1.7B: 20 ms latency 30 GB."
+    assert check(text, text) == (False, ["ambiguous_quantity"])

@@ -1062,5 +1062,16 @@
     "observation": "Branch updates made with the Actions token left PR 152 waiting for 9 hours and PR 162 blocked with green checks. GitHub held their pull_request runs for approval and sent no completion event for the dispatched runs.",
     "invariant": "Update branches with the owner's token and fall back to the Actions token with a warning. Start the recheck explicitly when a dispatched evidence run ends.",
     "test": "test_owner_updates_start_checks_without_a_dispatch"
+  },
+  {
+    "id": "180-lesson-conflicts",
+    "pr": 180,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "65b5e08076c5bc51e3cb2d02e9f1d6d35970c65d",
+    "corrected": "7086660edff5cd5d80b32b0d397ecd17ef5db31f",
+    "observation": "Two PRs that each added a lesson conflicted at the end of the ledger. Resolving that by hand cancelled the cost approval on PR 166 twice.",
+    "invariant": "Resolve a conflict between added lessons in one fixed way and carry decisions over that exact merge only. Leave every other conflict to a person.",
+    "test": "test_added_lessons_merge_and_keep_the_decision"
   }
 ]

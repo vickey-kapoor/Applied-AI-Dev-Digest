@@ -384,3 +384,85 @@ def test_title_is_short_and_falls_back_to_the_event_identity():
     assert morning_archive._title(record) == "event"
     record["evidence"] = "word " * 400
     assert len(morning_archive._title(record)) <= 300
+
+
+def open_claim(redis, brief, owner):
+    key = f"digest:claim:{DAY}"
+    redis.values[key] = json.dumps(
+        {
+            "status": "sending",
+            "owner": owner,
+            "payload_hash": brief.payload_sha256,
+            "at": NOW.isoformat(),
+            "crossed_midnight": False,
+        }
+    )
+    return key
+
+
+@pytest.mark.parametrize(
+    ("event", "status"),
+    [("delivered", "delivered"), ("ambiguous_delivery", "ambiguous_delivery")],
+)
+def test_open_claim_is_closed_from_the_archived_outcome(setup, event, status):
+    module, redis, archive, _, _ = setup
+    brief = prepare()
+    attempt(brief, "claimed", event)
+    key = open_claim(redis, brief, "prepared-" + "a" * 32)
+    assert settle(module, archive) == "settled"
+    claim = json.loads(redis.values[key])
+    assert (claim["status"], claim["reason"]) == (status, "settled_from_archive")
+    assert claim["crossed_midnight"] is False
+
+
+@pytest.mark.parametrize(
+    ("owner", "later", "status"),
+    [
+        ("prepared-" + "a" * 32, 1, "pre_delivery_failed"),
+        ("prepared-" + "a" * 32, 0, "sending"),
+        ("the-current-sender", 1, "sending"),
+    ],
+)
+def test_claim_without_an_attempt_is_closed_only_when_its_day_is_over(
+    setup, owner, later, status
+):
+    module, redis, archive, _, _ = setup
+    key = open_claim(redis, prepare(), owner)
+    settle(module, archive, later=timedelta(days=later))
+    assert json.loads(redis.values[key])["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("events", "minutes", "reason"),
+    [
+        ((), -1, None),
+        ((), 0, "not_sent"),
+        (("claimed",), 0, None),
+        (("claimed", "ambiguous_delivery"), 0, None),
+        (("claimed", "delivered"), 0, None),
+        (("claimed", "proven_non_delivery"), 0, "rejected"),
+    ],
+)
+def test_only_a_brief_that_cannot_have_arrived_is_missed(
+    setup, events, minutes, reason
+):
+    from src.missed_day import close_if_missed, read_missed
+
+    brief = prepare()
+    if events:
+        attempt(brief, *events)
+    closes = NOW + timedelta(minutes=30)
+    now = closes + timedelta(minutes=minutes)
+    record = close_if_missed(
+        NS, DAY, now, preparation_closed=NOW, delivery_closed=closes
+    )
+    assert (record and record["reason"]) == reason
+    assert read_missed(NS, DAY) == record
+
+
+def test_damaged_missed_record_is_never_read_as_an_open_day(setup):
+    from src import missed_day
+
+    setup[1].values[missed_day._key(NS, DAY)] = json.dumps({"day": str(DAY)})
+    with pytest.raises(ValueError, match="missed delivery record"):
+        missed_day.read_missed(NS, DAY)

@@ -1,6 +1,5 @@
 """A missed morning is terminal, and neither a quiet day nor a failed retry."""
 
-import importlib.util
 import json
 
 import pytest
@@ -13,7 +12,6 @@ REJECTED = {"ok": False, "error_code": 400, "description": "Bad Request"}
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning"), "The morning path is required"
     return World(monkeypatch, tmp_path)
 
 

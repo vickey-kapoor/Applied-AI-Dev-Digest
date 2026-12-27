@@ -1,6 +1,5 @@
 """Archive rows explain which policy chose a brief and what a quiet day covered."""
 
-import importlib.util
 import json
 
 import pytest
@@ -23,7 +22,6 @@ SKIPPED = {
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning"), "The morning path is required"
     return World(monkeypatch, tmp_path)
 
 

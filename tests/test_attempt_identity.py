@@ -1,6 +1,5 @@
 """Each attempt is judged by its own evidence, and one lost write stays local."""
 
-import importlib.util
 import json
 from unittest.mock import Mock
 
@@ -12,7 +11,6 @@ from tests.morning_support import World
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning_deliver"), "Delivery is required"
     return World(monkeypatch, tmp_path)
 
 

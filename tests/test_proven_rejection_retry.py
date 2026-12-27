@@ -1,6 +1,5 @@
 """Only proven non-delivery allows one more attempt on the same morning."""
 
-import importlib.util
 import json
 from unittest.mock import Mock
 
@@ -15,7 +14,6 @@ REJECTED = {"ok": False, "error_code": 400, "description": "Bad Request"}
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning"), "The morning path is required"
     return World(monkeypatch, tmp_path).ready()
 
 

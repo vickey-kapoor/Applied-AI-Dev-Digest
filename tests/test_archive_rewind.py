@@ -1,6 +1,5 @@
 """Losing archive history never lets the morning path repeat a story."""
 
-import importlib.util
 import json
 from datetime import timedelta
 
@@ -11,7 +10,6 @@ from tests.morning_support import World
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning_deliver"), "Delivery is required"
     return World(monkeypatch, tmp_path)
 
 

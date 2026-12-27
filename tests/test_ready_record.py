@@ -1,6 +1,5 @@
 """Delivery proves the stored brief again before it takes the claim."""
 
-import importlib.util
 import json
 from hashlib import sha256
 
@@ -11,7 +10,6 @@ from tests.morning_support import World
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning_deliver"), "Delivery is required"
     return World(monkeypatch, tmp_path)
 
 

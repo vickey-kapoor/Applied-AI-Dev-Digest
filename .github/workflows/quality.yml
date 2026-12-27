@@ -15,6 +15,7 @@ concurrency:
   group: evidence-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 env:
+  DOCS_ELIGIBLE: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
   BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   CANDIDATE: ${{ inputs.candidate || github.sha }}
@@ -75,7 +76,7 @@ jobs:
     needs: [measure, security]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

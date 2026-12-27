@@ -79,6 +79,15 @@ def materialize(work, base, candidate, revision):
         snapshot(work, candidate, *added)
 
 
+def documentation(base, candidate):
+    from docs_scope import docs_only
+
+    env = os.environ
+    return (env.get("GITHUB_EVENT_NAME") == "pull_request" and env.get("DOCS_ELIGIBLE") == "true"
+            and env.get("BASE") == base and env.get("CANDIDATE") == candidate
+            and docs_only(base, env.get("HEAD_SHA", ""), candidate, git))
+
+
 def measure(base, candidate, revision, tmp, *, replay=False):
     work = tmp / "tree"
     materialize(work, base, candidate, revision)
@@ -127,6 +136,9 @@ def measure(base, candidate, revision, tmp, *, replay=False):
         if code and not findings:
             raise ValueError(f"Unrecognized {tool} output")
         evidence["static"][tool] = sorted(findings)
+    if not replay and documentation(base, candidate):
+        evidence["path"] = "docs"
+        return evidence
     code, _ = run("pytest", "-o", "addopts=", "-o", "junit_family=xunit1", "-q", "--tb=no", "--junitxml=cases.xml",
                   "--cov=src", "--cov=main", "--cov=preview", "--cov-report=json:coverage.json")
     evidence["pytest_exit"] = code

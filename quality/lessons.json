@@ -1062,5 +1062,16 @@
     "observation": "Branch updates made with the Actions token left PR 152 waiting for 9 hours and PR 162 blocked with green checks. GitHub held their pull_request runs for approval and sent no completion event for the dispatched runs.",
     "invariant": "Update branches with the owner's token and fall back to the Actions token with a warning. Start the recheck explicitly when a dispatched evidence run ends.",
     "test": "test_owner_updates_start_checks_without_a_dispatch"
+  },
+  {
+    "id": "170-discovery-turns",
+    "pr": 170,
+    "area": "selection",
+    "requirement": "R1",
+    "failed": "aa3998ef72927f99c52f0f3c6ab3504ef6ae7f33",
+    "corrected": "fcad96b214411db7ef1e0c4d120bd33cc99936b4",
+    "observation": "Pages found through Hacker News on arXiv, GitHub or a publisher's own site took those publishers' turns, so their directly collected releases and posts were left out of the assessment.",
+    "invariant": "Give every page found through a discussion site one shared discovery turn, even when its host is an approved publisher.",
+    "test": "test_discovered_pages_on_approved_hosts_do_not_take_publisher_turns"
   }
 ]

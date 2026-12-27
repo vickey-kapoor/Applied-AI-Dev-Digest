@@ -798,5 +798,148 @@
     "observation": "A delivered 2.1 release suppressed version 2.2 when the two pages used the same heading and put the version in the opening paragraph.",
     "invariant": "Extend 154-event-copies and 154-opening-paragraph. Suppress a cross-post of the delivered release while retaining a release with different numbers in its opening lines.",
     "test": "test_delivery_suppresses_only_the_matching_release_in_the_opening"
+  },
+  {
+    "id": "159-draft-duplicate",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "35a340d39c2ef275ffb4c470aaf8179572f79d71",
+    "observation": "PR 157 ran security and both measurements on the draft. Marking the same commit ready cancelled its report and started the three jobs again.",
+    "invariant": "Keep Python tests on every PR. Start the complete quality checks on ready changes and preserve the dispatch path for branch updates.",
+    "test": "test_quality_waits_for_ready_without_losing_dispatch_or_failure_reports"
+  },
+  {
+    "id": "159-empty-recheck",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "35a340d39c2ef275ffb4c470aaf8179572f79d71",
+    "observation": "The skipped archive for run 51961860357 still started recheck 51962047540 without a new receipt.",
+    "invariant": "Skip sweeps triggered by skipped or cancelled archives. Preserve scheduled and manual runs and recheck failed archives for late approvals.",
+    "test": "test_skip_empty_archive_events_but_recheck_failed_owner_gates"
+  },
+  {
+    "id": "159-lesson-identity",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "bd2091b9434dd4f7dc0b071d89cfd62e07bd597f",
+    "observation": "An equivalent URL failed on the base and passed on the candidate. Replay recognized the parameterized test, but its exact case ID did not match the bare function name in the lesson.",
+    "invariant": "Extend 145-lesson-proof. Require identical case IDs in one new frozen module and retain exact pytest identities for parameterized and class tests.",
+    "test": "test_parameterized_lesson_keeps_the_exact_failing_case"
+  },
+  {
+    "id": "159-lesson-import",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "bd2091b9434dd4f7dc0b071d89cfd62e07bd597f",
+    "observation": "A missing import inside a test counted as the failure proving a regression when the candidate supplied the missing module.",
+    "invariant": "Extend 145-lesson-proof. Require an assertion failure for the named application regression and a pass for every case on the candidate.",
+    "test": "test_missing_import_is_not_behavioral_proof"
+  },
+  {
+    "id": "159-lesson-ambiguity",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "bd2091b9434dd4f7dc0b071d89cfd62e07bd597f",
+    "observation": "A bare lesson name matched a passing class method and a failing standalone function, so a correction could be attributed to the wrong test.",
+    "invariant": "Extend 92-cross-suite and 145-lesson-proof. A new application lesson must identify a single module and class or standalone function across both frozen measurements.",
+    "test": "test_same_name_on_two_classes_is_ambiguous"
+  },
+  {
+    "id": "159-proof-path",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G05",
+    "failed": "d503f8b04accb0232a0fb83249fa666ad4a3522a",
+    "corrected": "878273018a2455bc0af3fcae56b701a1dd1f6016",
+    "observation": "A filename containing a dot mapped to the same collected module name as a new file in a nested directory.",
+    "invariant": "Require the exact collected path to be a valid new test module before converting it to a dotted name.",
+    "test": "test_a_dotted_filename_cannot_borrow_a_sibling_modules_proof"
+  },
+  {
+    "id": "159-cost-syntax",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "5e58cedb705c7e4d320a7cf150fc9ea3354217e3",
+    "observation": "Rewrapping an unchanged model invocation or adding an inline note to an unchanged limit triggered a cost approval.",
+    "invariant": "Extend 153-owner-scope. Clear a Python cost flag only when both complete files have identical syntax trees and the file is outside the protected set.",
+    "test": "test_equivalent_calls_and_limits_do_not_need_cost_approval"
+  },
+  {
+    "id": "159-runner-comment",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "5db775f7d737d1f5be4693d40ca471ea5ec582f9",
+    "corrected": "5e58cedb705c7e4d320a7cf150fc9ea3354217e3",
+    "observation": "A trailing comment on ubuntu-latest caused the default runner to be treated as a paid runner.",
+    "invariant": "Ignore only a comment on the same parsed standard job runner. Keep review for changed runners, scripts, protected files and ambiguous inputs.",
+    "test": "test_runner_annotation_is_not_a_runner_change"
+  },
+  {
+    "id": "159-controller-yaml",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "825a02040470b2d22aba73b8b37b7cdf4b22e95d",
+    "corrected": "661ccdc80c81c41b35ecd9db9366a4d0c8df0ad9",
+    "observation": "Without PyYAML in the controller interpreter a comment on an unchanged standard runner still requested owner approval.",
+    "invariant": "Extend 159-runner-comment. Pin the parser in the tools environment and use the same parser in isolated system Python if necessary. Keep the owner gate when neither interpreter can verify the workflow.",
+    "test": "test_controller_can_verify_plain_runner_without_local_yaml"
+  },
+  {
+    "id": "159-markdown-controls",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G01",
+    "failed": "f47d81c1723bd0dc236632de8f7bc47a4a666c56",
+    "corrected": "5b8e810ce8c8a2cdd581c5887d33a9bb77d2d179",
+    "observation": "The Git text helper removed a trailing form feed before the documentation check could reject it.",
+    "invariant": "Inspect exact UTF-8 bytes of each bounded Markdown blob. Nonprintable controls other than tabs and line breaks require the full checks.",
+    "test": "test_leading_and_trailing_controls_force_full_checks"
+  },
+  {
+    "id": "159-late-ci",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "96ba3faeace774eeecd14990e4b0e822b11e1a5e",
+    "corrected": "1b9604fc2742f5f92db1e92f917cce1a9b514782",
+    "observation": "A documentation report timed out after two minutes, before a valid Python test result arrived within the ten-minute job budget.",
+    "invariant": "Wait for the exact CI run and artifact within the job budget. Never accept a missing or superseded result.",
+    "test": "test_late_ci_stays_eligible_until_ci_timeout"
+  },
+  {
+    "id": "159-bounded-blob-id",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "79cc8ca81de636219f98d6273968a6394deba056",
+    "corrected": "d39f0e340d4c85e6222056693c63b3b205096b37",
+    "observation": "With legacy pytest IDs the oversized Markdown parameter produced a 1,048,658-character test name and Git failed to start.",
+    "invariant": "Extend 159-markdown-controls. Keep the complete oversized fixture and give it a short explicit ID so subprocess environments and archived results stay bounded.",
+    "test": "test_non_text_and_non_regular_files_use_full_checks"
+  },
+  {
+    "id": "159-isolated-parser-test",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "79cc8ca81de636219f98d6273968a6394deba056",
+    "corrected": "d39f0e340d4c85e6222056693c63b3b205096b37",
+    "observation": "The positive YAML fallback test selected a virtual environment interpreter that could import the parser only outside isolated mode.",
+    "invariant": "Extend 159-controller-yaml. Confirm the isolated interpreter can import PyYAML before hiding the in-process parser. Retain the unavailable-parser negative control.",
+    "test": "test_controller_can_verify_plain_runner_without_local_yaml"
   }
 ]

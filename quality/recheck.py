@@ -39,7 +39,9 @@ def settled(head):
 
 def refresh(report, record):
     """Only a missing review can clear later. current() reads the live review."""
-    if any(state != "PASS" for gate, state in report["gates"].items() if gate != REVIEW):
+    docs = report.get("path") == record.get("path") == "docs"
+    if any(state != ("N/A" if docs and gate == "G04 evaluation" else "PASS")
+           for gate, state in report["gates"].items() if gate != REVIEW):
         return False
     report["gates"][REVIEW] = record["gates"][REVIEW[:3]] = "PASS"
     report["decision"] = "PASS"

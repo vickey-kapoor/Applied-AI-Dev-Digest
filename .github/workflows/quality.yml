@@ -15,12 +15,14 @@ concurrency:
   group: evidence-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 env:
+  DOCS_ELIGIBLE: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
   BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   CANDIDATE: ${{ inputs.candidate || github.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
 jobs:
   security:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,6 +39,7 @@ jobs:
           git checkout --detach "$BASE"
           bash quality/security.sh
   measure:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -71,9 +74,10 @@ jobs:
       contents: read
       pull-requests: read
     needs: [measure, security]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Allow a late CI job, independent review and report setup.
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

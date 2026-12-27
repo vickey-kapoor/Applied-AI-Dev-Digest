@@ -16,6 +16,7 @@ concurrency:
   group: recheck-quality
 jobs:
   recheck:
+    if: github.event_name != 'workflow_run' || contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

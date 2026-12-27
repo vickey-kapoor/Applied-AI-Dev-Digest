@@ -40,7 +40,8 @@ from src.staged_record import staged_for
 logger = get_logger(__name__)
 
 WORKFLOW = "daily-news.yml"
-# The artifact that carries an approved retry to the job allowed to start it.
+# The artifact that carries an approved retry to the job allowed to start it. The
+# attempt number follows, because a rerun keeps the artifacts of earlier attempts.
 RETRY_ARTIFACT = "digest-retry"
 
 ABSENT = "absent"
@@ -109,9 +110,12 @@ def decide(day: str, send_outcome: str) -> str:
     if load_state().get("last_daily_date", "") >= day:
         # Main already holds the day's outcome, so nothing is left to recover.
         return NOTHING
+    now = now_local()
+    today = day == now.date().isoformat()
+    ahead = today and not is_due("daily", now, load_state())
     state = claim_state(day)
     if state == UNREADABLE:
-        return "unknown"
+        return NOTHING if ahead else "unknown"
     if state == STATUS_DELIVERED:
         return "sent_not_saved"
     if state not in (ABSENT, STATUS_PRE_DELIVERY_FAILED):
@@ -119,13 +123,11 @@ def decide(day: str, send_outcome: str) -> str:
     if send_outcome == "success":
         # The day was decided. Another run would pay for the ranking again.
         return "quiet_not_saved"
-    now = now_local()
-    if day == now.date().isoformat():
-        if not is_due("daily", now, load_state()):
-            # The digest is still ahead today.
-            return NOTHING
-        if state == ABSENT and _take_retry(day):
-            return RETRY
+    if ahead:
+        # Nothing was sent and the day's own run is still to come.
+        return NOTHING
+    if today and state == ABSENT and _take_retry(day):
+        return RETRY
     return "not_sent"
 
 
@@ -165,14 +167,13 @@ def _api(*args: str) -> str:
 
 
 def restart() -> None:
-    """Start one ordinary run if the failed run approved it. Never forced."""
+    """Start one ordinary run if this failed attempt approved it. Never forced."""
     repo = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+    approval = f"{RETRY_ARTIFACT}-{int(os.environ['FAILED_RUN_ATTEMPT'])}"
     found = json.loads(
-        _api(
-            f"{repo}/runs/{os.environ['FAILED_RUN_ID']}/artifacts?name={RETRY_ARTIFACT}"
-        )
+        _api(f"{repo}/runs/{os.environ['FAILED_RUN_ID']}/artifacts?name={approval}")
     )
-    if not any(artifact["name"] == RETRY_ARTIFACT for artifact in found["artifacts"]):
+    if not any(artifact["name"] == approval for artifact in found["artifacts"]):
         logger.info("The failed run did not approve a retry")
         return
     _api("-X", "POST", f"{repo}/workflows/{WORKFLOW}/dispatches", "-f", "ref=main")

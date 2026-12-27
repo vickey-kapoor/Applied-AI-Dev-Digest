@@ -142,7 +142,7 @@ When a daily run fails, its `recover` job reads the delivery claim and does one 
 |---|---|
 | Today is due, there is no claim, no staged record and no earlier retry today | Approve one retry. `retry-digest.yml` starts an ordinary run five minutes later, never a forced one. |
 | Anything else that failed on or after the target hour | Send one alert to the digest's Telegram chat, at most once a day for each kind of failure |
-| The target hour is still ahead, or main already records today | Nothing |
+| The target hour is still ahead and no send was started, or main already records the day | Nothing |
 
 A missing claim proves non-delivery because `main.py` takes the claim before it contacts Telegram and deletes it only after a proven rejection. An unreadable store proves nothing, so it is never retried. A retry can repeat the paid ranking and summary once that day.
 

@@ -8,7 +8,7 @@ from pins import bump, changes, workflow
 
 LEDGER = "quality/lessons.json"
 NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
-TEST = re.compile(r"tests/test_[a-z0-9_]+\.py")
+TEST = re.compile(r"tests/(?:[a-zA-Z_]\w*/)*test_[a-zA-Z0-9_]+\.py")
 SPEND = re.compile(
     r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
     r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
@@ -133,14 +133,19 @@ def spending(base, head, files, git):
     return costs(diff, files, paid, models)
 
 
-def lessons_proven(paths, touched, added, fixed):
+def lessons_proven(paths, touched, added, fixed, *, matched=None):
     """New lessons need a new test that failed before. Old lessons never change."""
     if LEDGER not in paths:
         return True
     modules = [p[:-3].replace("/", ".") for p in paths if TEST.fullmatch(p) and p not in touched]
+
+    def proven(module, name):
+        keys = [f"{module}::{name}"] if matched is None else matched.get((module, name), ())
+        return any(fingerprint(key) in fixed for key in keys)
+
     return bool(added) and all(
         row["area"] == "governance"  # Its own tests are not frozen. The replay still requires a pass.
-        or any(fingerprint(f"{module}::{row['test']}") in fixed for module in modules)
+        or any(proven(module, row["test"]) for module in modules)
         for row in added
     )
 

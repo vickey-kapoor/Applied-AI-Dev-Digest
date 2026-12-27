@@ -159,6 +159,8 @@ def render(r):
     blocked = [f"{name} ({state})" for name, state in r["gates"].items() if state != "PASS"]
     if blocked:
         rows += ["", "**Blocking gates** · " + ", ".join(blocked)]
+    if r.get("lesson_issue"):
+        rows += ["", "Regression evidence · " + r["lesson_issue"]]
     rows += review_help(r)
     rows += ["", f"Independent review · {r['review']}",
              "Owner approval for cost · " + (", ".join(r["scope"].get("cost") or []) or "not needed"),

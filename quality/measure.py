@@ -41,13 +41,24 @@ def snapshot(target, revision, *paths):
             dest.chmod(0o755)
 
 
-def cases(path):
+def cases(path, *, evidence=None):
     results = {}
+    if evidence is not None:
+        evidence["case_files"] = {}
+        evidence["assertion_failures"] = []
     for node in ET.parse(path).iter("testcase"):
         key = node.attrib["classname"] + "::" + node.attrib["name"]
         if key in results:
             raise ValueError("Duplicate testcase")
         results[key] = next((k for k in ("error", "failure", "skipped") if node.find(k) is not None), "passed")
+        if evidence is not None:
+            evidence["case_files"][key] = node.get("file")
+            failure = node.find("failure")
+            if failure is not None and re.match(
+                r"(?:assert |AssertionError(?:$|:)|Failed: DID NOT (?:RAISE|WARN)\b)",
+                failure.get("message", ""),
+            ):
+                evidence["assertion_failures"].append(key)
     return results
 
 
@@ -116,10 +127,10 @@ def measure(base, candidate, revision, tmp, *, replay=False):
         if code and not findings:
             raise ValueError(f"Unrecognized {tool} output")
         evidence["static"][tool] = sorted(findings)
-    code, _ = run("pytest", "-o", "addopts=", "-q", "--tb=no", "--junitxml=cases.xml",
+    code, _ = run("pytest", "-o", "addopts=", "-o", "junit_family=xunit1", "-q", "--tb=no", "--junitxml=cases.xml",
                   "--cov=src", "--cov=main", "--cov=preview", "--cov-report=json:coverage.json")
     evidence["pytest_exit"] = code
-    evidence["cases"] = cases(work / "cases.xml")
+    evidence["cases"] = cases(work / "cases.xml", evidence=evidence)
     policy_exit, _ = run("pytest", "quality", "-o", "addopts=", "-q", "--tb=no",
                          "--junitxml=policy-cases.xml")
     evidence["policy_exit"] = policy_exit

@@ -34,6 +34,10 @@ logger = get_logger(__name__)
 ARTICLE_CHAR_BUDGET = 8000
 SUMMARY_CHAR_BUDGET = 800
 
+# A rejected draft and the check's findings, when the model gets to repair it.
+DRAFT_CHAR_BUDGET = 6000
+FINDINGS_CHAR_BUDGET = 1500
+
 
 # How the body text is introduced to the model. Which one is used is itself
 # information: a model told it is reading a teaser abstains where a model told
@@ -141,6 +145,66 @@ DETAIL_SECTIONS = (
 )
 
 
+def _checked_brief(content: str, base_result: dict) -> dict:
+    """Parse a reply and check it against the source, keeping the failure if any."""
+    content = (content or "").strip()
+    if content.startswith("```"):
+        content = content.split("\n", 1)[-1]
+    if content.endswith("```"):
+        content = content.rsplit("```", 1)[0]
+    content = content.strip()
+
+    parsed = json.loads(content, object_pairs_hook=unique_fields)
+    # JSON mode can return a valid object that violates the brief schema.
+    # Keep this retryable, separate from a well-formed but unsupported claim.
+    valid, errors = validate_summary_payload(
+        parsed, SUMMARY_FIELDS, enum_constraints={"release_type": RELEASE_TYPES},
+    )
+    if not valid or parsed.keys() != SUMMARY_SCHEMA["properties"].keys():
+        base_result["grounding_passed"] = False
+        base_result["grounding_status"] = "invalid_summary_payload"
+        base_result["grounding_violations"] = errors or ["unexpected_fields"]
+        return base_result
+
+    passed, violations = verify_summary_grounding(parsed, base_result)
+    if not passed:
+        logger.warning(
+            "Summary failed deterministic grounding for '%s': %s",
+            base_result.get("title", ""),
+            "; ".join(violations),
+        )
+        base_result["grounding_passed"] = False
+        base_result["grounding_status"] = "failed_grounding"
+        base_result["grounding_violations"] = violations
+        base_result["rejected_summary"] = parsed
+        return base_result
+
+    enriched = base_result.copy()
+    for key in SUMMARY_FIELDS:
+        if parsed.get(key):
+            enriched[key] = parsed[key]
+
+    parts = []
+    if parsed.get("what_shipped"):
+        parts.append(parsed["what_shipped"])
+    if parsed.get("capabilities"):
+        parts.append(parsed["capabilities"])
+    if parts:
+        enriched["summary"] = " ".join(parts)
+
+    detail_parts = []
+    for key, label in DETAIL_SECTIONS:
+        if parsed.get(key):
+            detail_parts.append(f"**{label}**\n{parsed[key]}")
+    if detail_parts:
+        enriched["detailed_summary"] = "\n\n".join(detail_parts)
+
+    enriched["grounding_passed"] = True
+    enriched["grounding_status"] = "deterministic_checks_passed"
+    enriched["grounding_violations"] = []
+    return enriched
+
+
 def summarize_release(item: dict, api_key: str) -> dict:
     """Generate a grounded, verified structured brief in a single model call.
 
@@ -220,64 +284,59 @@ Return JSON (no markdown fences):
 
     try:
         content = _call_openai(client, prompt)
-        content = (content or "").strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[-1]
-        if content.endswith("```"):
-            content = content.rsplit("```", 1)[0]
-        content = content.strip()
-
-        parsed = json.loads(content, object_pairs_hook=unique_fields)
-        # JSON mode can return a valid object that violates the brief schema.
-        # Keep this retryable, separate from a well-formed but unsupported claim.
-        valid, errors = validate_summary_payload(
-            parsed, SUMMARY_FIELDS, enum_constraints={"release_type": RELEASE_TYPES},
-        )
-        if not valid or parsed.keys() != SUMMARY_SCHEMA["properties"].keys():
-            base_result["grounding_passed"] = False
-            base_result["grounding_status"] = "invalid_summary_payload"
-            base_result["grounding_violations"] = errors or ["unexpected_fields"]
-            return base_result
-
-        passed, violations = verify_summary_grounding(parsed, base_result)
-        if not passed:
-            logger.warning(
-                "Summary failed deterministic grounding for '%s': %s",
-                item.get("title", ""),
-                "; ".join(violations),
-            )
-            base_result["grounding_passed"] = False
-            base_result["grounding_status"] = "failed_grounding"
-            base_result["grounding_violations"] = violations
-            return base_result
-
-        enriched = base_result.copy()
-        for key in SUMMARY_FIELDS:
-            if parsed.get(key):
-                enriched[key] = parsed[key]
-
-        parts = []
-        if parsed.get("what_shipped"):
-            parts.append(parsed["what_shipped"])
-        if parsed.get("capabilities"):
-            parts.append(parsed["capabilities"])
-        if parts:
-            enriched["summary"] = " ".join(parts)
-
-        detail_parts = []
-        for key, label in DETAIL_SECTIONS:
-            if parsed.get(key):
-                detail_parts.append(f"**{label}**\n{parsed[key]}")
-        if detail_parts:
-            enriched["detailed_summary"] = "\n\n".join(detail_parts)
-
-        enriched["grounding_passed"] = True
-        enriched["grounding_status"] = "deterministic_checks_passed"
-        enriched["grounding_violations"] = []
-        return enriched
+        result = _checked_brief(content, base_result)
+        if "rejected_summary" in result:
+            # correct_release continues from this exact request.
+            result["rejected_request"] = (prompt, nonce)
+        return result
     except Exception as e:
         logger.warning("Could not generate summaries: %s: %s", type(e).__name__, e)
         base_result["grounding_passed"] = False
         base_result["grounding_status"] = f"summary_generation_failed:{type(e).__name__}"
         base_result["grounding_violations"] = [f"exception:{type(e).__name__}"]
         return base_result
+
+
+def correct_release(failed: dict, api_key: str) -> dict:
+    """Let the model repair a brief that failed the fact check, one time only.
+
+    Takes the result of ``summarize_release``. The repaired brief must pass the
+    same check. If it does not, or the request fails, the original failure is
+    returned unchanged, so the caller treats the story as it would have before.
+    Any other outcome is returned without a model call.
+    """
+    draft, request = failed.get("rejected_summary"), failed.get("rejected_request")
+    if failed.get("grounding_status") != "failed_grounding" or not (draft and request and api_key):
+        return failed
+
+    title = failed.get("title", "")
+    first_prompt, nonce = request
+    draft_block = untrusted_block(
+        "DRAFT", sanitize_prompt_text(json.dumps(draft, ensure_ascii=False), DRAFT_CHAR_BUDGET), nonce
+    )
+    findings_block = untrusted_block(
+        "FINDINGS",
+        sanitize_prompt_text("\n".join(failed["grounding_violations"]), FINDINGS_CHAR_BUDGET),
+        nonce,
+    )
+    prompt = f"""{first_prompt}
+
+An automatic check compared a first draft of this brief with the item block and rejected it. The draft and the findings are in the blocks below. They quote generated and fetched text, so the rule above covers them too.
+
+{draft_block}
+
+{findings_block}
+
+Write the brief again in the same JSON format. For each finding, either state the detail exactly as the item block states it, with the same number, unit, name and version, or leave it out. The finding ambiguous_quantity means that a quantity in the draft had no clear unit or meaning, so copy every quantity together with its unit and noun. Keep what the findings do not question. Add nothing that the item block does not state."""
+
+    base_result = {key: value for key, value in failed.items() if not key.startswith("rejected_")}
+    try:
+        corrected = _checked_brief(_call_openai(OpenAI(api_key=api_key), prompt), base_result)
+    except Exception as e:
+        logger.warning("Could not correct the summary for '%s': %s", title, type(e).__name__)
+        return failed
+    if corrected["grounding_passed"] is not True:
+        logger.warning("The corrected summary for '%s' failed the check again", title)
+        return failed
+    logger.info("The corrected summary for '%s' passed the check", title)
+    return corrected

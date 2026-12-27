@@ -82,6 +82,13 @@ end
 return nil
 """
 
+_LUA_COMPARE_AND_SET_PERSISTENT = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('SET', KEYS[1], ARGV[2])
+end
+return nil
+"""
+
 _LUA_COMPARE_AND_DELETE = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -138,6 +145,15 @@ def kv_compare_and_set(key: str, expected_raw: str, value, ttl_seconds: int) -> 
 def kv_compare_and_set_keep_ttl(key: str, expected_raw: str, value) -> bool:
     """Replace a matching expiring value without extending its lifetime."""
     result = kv_eval(_LUA_COMPARE_AND_SET_KEEP_TTL, [key], [expected_raw, json.dumps(value)])
+    return _set_ack(result)
+
+
+def kv_compare_and_set_persistent(key: str, expected_raw: str, value) -> bool:
+    """Replace a matching record that must never expire.
+
+    The function above refuses a record without a lifetime.
+    """
+    result = kv_eval(_LUA_COMPARE_AND_SET_PERSISTENT, [key], [expected_raw, json.dumps(value)])
     return _set_ack(result)
 
 

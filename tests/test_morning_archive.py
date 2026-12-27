@@ -465,3 +465,47 @@ def test_damaged_missed_record_is_never_read_as_an_open_day(setup):
     setup[1].values[missed_day._key(NS, DAY)] = json.dumps({"day": str(DAY)})
     with pytest.raises(ValueError, match="missed delivery record"):
         missed_day.read_missed(NS, DAY)
+
+
+@pytest.mark.parametrize("kind", ["quiet", "missed"])
+def test_a_staged_day_without_a_send_is_published_after_any_outage(setup, kind):
+    """Only a delivery was remembered by its story. These days have none."""
+    module, redis, archive, remote, _ = setup
+    prepare(ready=kind == "missed")
+    if kind == "missed":
+        from src.missed_day import close_if_missed
+
+        close_if_missed(
+            NS,
+            DAY,
+            NOW + timedelta(hours=1),
+            preparation_closed=NOW,
+            delivery_closed=NOW + timedelta(minutes=30),
+            closed_elsewhere=lambda: False,
+        )
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(archive, "record_day", unavailable)
+        settle(module, archive, later=timedelta(hours=1))
+    for key in list(redis.values):
+        if key.startswith(("digest:missed:", "preparation:")):
+            del redis.values[key]
+    now = NOW + timedelta(days=20)
+    for _ in range(2):
+        module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
+    row = json.loads(archived(remote, "digests.json"))["digests"][0]
+    assert row["date"] == str(DAY)
+    assert row["delivery_status"] == {"quiet": "skipped"}.get(kind, kind)
+    from src.archive_recovery import open_days
+
+    assert open_days(NS) == []
+
+
+def test_records_that_never_expire_can_be_extended_every_day(setup):
+    """The second delivery must not be refused because the record has no lifetime."""
+    from src.archive_recovery import _key, _known, remember_delivery
+
+    _, redis, *_ = setup
+    for back in range(3):
+        remember_delivery(NS, DAY - timedelta(days=back), f"item-{back}")
+    assert len(_known(redis.values[_key(NS)])) == 3
+    assert _key(NS) not in redis.expiring

@@ -9,7 +9,7 @@ from datetime import date
 
 from src.collection_store import _hash
 from src.digest_claim import PREPARED_OWNER, claim_key
-from src.kv_client import kv_compare_and_set_keep_ttl, kv_get_raw, kv_set_if_absent
+from src.kv_client import kv_compare_and_set_persistent, kv_get_raw, kv_set_if_absent
 from src.openai_call import unique_fields
 
 _SENT = {"delivered", "ambiguous_delivery"}
@@ -60,7 +60,7 @@ def remember_other_delivery(namespace: str, day: date) -> None:
         if (
             kv_set_if_absent(key, days)
             if raw is None
-            else kv_compare_and_set_keep_ttl(key, raw, days)
+            else kv_compare_and_set_persistent(key, raw, days)
         ):
             return
     raise RuntimeError("The other sender's record changed during every attempt")

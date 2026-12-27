@@ -668,6 +668,39 @@
     "test": "test_only_ready_stale_branches_are_updated"
   },
   {
+    "id": "156-blocked-trigger",
+    "pr": 156,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "7715ad261db608faeffa66236bb675504f56c7ae",
+    "corrected": "a8089d52c9d1c8ea5887507f96a02d4b8bbad6ff",
+    "observation": "A late owner label did nothing, because GitHub blocks pull_request_target in public repositories and the recheck ended in startup_failure.",
+    "invariant": "No workflow may depend on an event that GitHub blocks in public repositories.",
+    "test": "test_no_workflow_waits_for_an_event_github_blocks"
+  },
+  {
+    "id": "156-unknown-mergeability",
+    "pr": 156,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "7715ad261db608faeffa66236bb675504f56c7ae",
+    "corrected": "a8089d52c9d1c8ea5887507f96a02d4b8bbad6ff",
+    "observation": "Extends 153-stale-branch. Right after main moved, the recheck tried to update a branch whose mergeability GitHub had not computed, and the update failed without a reason.",
+    "invariant": "Update a stale branch only when GitHub reports it as mergeable, and log the reason when a call fails.",
+    "test": "test_only_ready_stale_branches_are_updated"
+  },
+  {
+    "id": "157-winner-source",
+    "pr": 157,
+    "area": "delivery",
+    "requirement": "3C",
+    "failed": "f17dab6b72969987811ecd778dee50898e3eb671",
+    "corrected": "e7fda372606637ffb7ef8c2448fc2e55580275f6",
+    "observation": "The archive accepted an unrelated source URL on the winning revision, even when a different candidate held the cited URL.",
+    "invariant": "Extend 126-winner by matching the winning revision and normalized primary-source URL on one candidate before staging and publication.",
+    "test": "test_archive_refuses_unrelated_winning_source"
+  },
+  {
     "id": "154-assessment-pool",
     "pr": 154,
     "area": "selection",

@@ -43,6 +43,7 @@ class Recheck(unittest.TestCase):
                 "recheck.current", side_effect=self.live, return_value=self.pr), patch(
                 "recheck.owner_approved", return_value=self.approved), patch(
                 "recheck.update", return_value="updated") as self.update, patch(
+                "recheck.ask", return_value=recheck.WAITING) as self.asked, patch(
                 "recheck.enforce") as enforce:
             return recheck.recheck(7, "org/repo", MAIN, **options), enforce
 
@@ -67,10 +68,12 @@ class Recheck(unittest.TestCase):
 
     def test_waiting_prs_collect_no_status(self):
         self.approved = False
-        self.refused("waiting for the owner's cost approval")
+        self.refused(recheck.WAITING)
+        self.asked.assert_called_once_with(self.pr, "org/repo")
         self.approved = True
         self.live = ValueError("No current independent approval")
         self.refused("No current independent approval")
+        self.asked.assert_not_called()
         self.live = None
         for gate, state in (("G06 security", "FAIL"), ("G03 tests", "BLOCKED")):
             with patch.dict(self.report["gates"], {gate: state}):
@@ -102,6 +105,8 @@ class Recheck(unittest.TestCase):
         self.update.assert_not_called()
         self.pr["mergeable"] = False
         self.refused("conflicts with main")
+        self.pr["mergeable"] = None
+        self.refused("mergeability not known yet")
         self.update.assert_not_called()
         self.report["gates"]["G03 tests"] = "FAIL"
         self.refused("a check failed")
@@ -135,12 +140,34 @@ class Recheck(unittest.TestCase):
                          dict(ref="topic", inputs=dict(pr="7", base=MAIN, candidate=MERGE)))
         run.reset_mock()
         with patch("recheck.spending", return_value=["cost"]), patch(
-                "recheck.owner_approved", return_value=False):
-            self.assertIn("cost approval", recheck.update(self.pr, "org/repo", MAIN))
+                "recheck.owner_approved", return_value=False), patch(
+                "recheck.ask", return_value=recheck.WAITING) as asked:
+            self.assertEqual(recheck.update(self.pr, "org/repo", MAIN), recheck.WAITING)
+        asked.assert_called_once_with(self.pr, "org/repo")
         run.assert_not_called()
         with patch("recheck.spending", return_value=[]), patch("recheck.api", return_value=self.pr):
             self.assertIn("not started", recheck.update(self.pr, "org/repo", MAIN))
         self.assertEqual(run.call_count, 1)
+
+    @patch("recheck.lineage", return_value=[HEAD])
+    @patch("recheck.subprocess.run")
+    def test_owner_is_asked_once_and_only_when_ready(self, run, lineage):
+        for earlier, state, asked in (([], "PASS", True), ([dict(id=9)], "PASS", False), ([], "BLOCKED", False)):
+            run.reset_mock()
+            with patch("recheck.approval_runs", return_value=earlier), patch(
+                    "recheck.review", return_value=(state, "")):
+                self.assertEqual(recheck.ask(self.pr, "org/repo"), recheck.WAITING)
+            self.assertEqual(run.called, asked)
+        with patch("recheck.approval_runs", return_value=[]), patch("recheck.review", return_value=("PASS", "")):
+            recheck.ask(self.pr, "org/repo")
+        self.assertIn("approve-cost.yml", run.call_args.args[0][-1])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]),
+                         dict(ref="main", inputs=dict(pr="7", head=HEAD)))
+
+    def test_no_workflow_waits_for_an_event_github_blocks(self):
+        # Public repositories refuse pull_request_target since December 2026.
+        for path in (Path(__file__).parents[1] / ".github" / "workflows").glob("*.yml"):
+            self.assertNotIn("pull_request_target", path.read_text(), path.name)
 
     def test_one_bad_pr_does_not_stop_the_sweep(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -154,9 +181,17 @@ class Recheck(unittest.TestCase):
                 recheck.main()
                 self.assertEqual([(c.args[0], c.kwargs["may_update"]) for c in check.call_args_list],
                                  [(7, True), (8, True), (9, False)])
-                event.write_text(json.dumps(dict(pull_request=dict(number=9))))
+                event.write_text(json.dumps(dict(inputs=dict(pr="9", head=HEAD))))
                 with self.assertRaises(SystemExit):
                     recheck.main()
+                check.side_effect = ["accepted"]
+                event.write_text(json.dumps(dict(inputs=dict(pr="12", head=HEAD))))
+                recheck.main()
+                self.assertEqual(check.call_args.args[0], 12)
+                check.side_effect = ["accepted"] * 3
+                event.write_text(json.dumps(dict(inputs=None, workflow_run=dict(id=1))))
+                recheck.main()
+                self.assertEqual([c.args[0] for c in check.call_args_list[-3:]], [7, 8, 9])
 
 
 if __name__ == "__main__":

@@ -129,6 +129,7 @@ def test_ci_job_artifact_and_freshness(monkeypatch):
     assert not verify(jobs=[])
     assert not verify(jobs=[dict(job, head_sha=BASE)])
     assert not verify(jobs=[job, job])
+    assert not verify(items=[])
     assert not verify(items=[dict(artifact, expired=True)])
     assert not verify(items=[dict(artifact, name=f"docs-tests-{HEAD}-2")])
     assert not verify(items=[dict(artifact, id=31)])
@@ -225,9 +226,32 @@ def test_assemble_bound_docs_results_and_replay_prior_failures(monkeypatch, tmp_
     failed.append(history.fingerprint("tests.a::test_missing"))
     reporter.main()
     assert json.loads((folder / "decision.json").read_bytes())["decision"] == "BLOCKED"
-    monkeypatch.setattr(docs_report, "time", Mock(monotonic=Mock(side_effect=[0, 121])))
+    monkeypatch.setattr(docs_report, "time", Mock(monotonic=Mock(side_effect=[0, 601])))
     with pytest.raises(ValueError, match="CI evidence unavailable"):
         reporter.main()
     monkeypatch.setattr(docs_report, "documentation", lambda *args: False)
     with pytest.raises(ValueError, match="Unproven"):
         reporter.main()
+
+
+def test_late_ci_stays_eligible_until_ci_timeout(monkeypatch, tmp_path):
+    report, tests = proof()
+    monkeypatch.setenv("HEAD_SHA", HEAD)
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setattr(docs_report, "LESSONS", [dict(test="test_a", area="selection")])
+    monkeypatch.setattr(docs_report, "documentation", lambda *args: True)
+    monkeypatch.setattr(docs_report, "git", lambda *args: tests["tree"])
+    clock = Mock(monotonic=Mock(side_effect=[0, 0, 240]))
+    monkeypatch.setattr(docs_report, "time", clock)
+    data = json.dumps(tests).encode()
+    monkeypatch.setattr(
+        docs_report, "_tests", Mock(side_effect=[None, (report["ci"], data)])
+    )
+    try:
+        result, cases = docs_report.assemble(
+            BASE, HEAD, CANDIDATE, 7, *static_pair(), tmp_path, None
+        )
+    except ValueError:
+        result, cases = {}, {}
+    assert cases == tests["cases"] and result["ci"] == report["ci"]
+    clock.sleep.assert_called_once()

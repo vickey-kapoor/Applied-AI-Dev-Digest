@@ -92,11 +92,14 @@ def _tests(report, api):
     ):
         raise ValueError("CI did not pass for this integration")
     artifacts = api(f"/actions/runs/{number}/artifacts?per_page=100")["artifacts"]
-    (artifact,) = [
+    matches = [
         item
         for item in artifacts
         if item["name"] == f"docs-tests-{report['candidate']}-{attempt}"
     ]
+    if not matches:
+        return None  # The job can finish before the artifact appears.
+    (artifact,) = matches
     if artifact["expired"] or artifact["size_in_bytes"] > 2_000_000:
         raise ValueError("Missing or oversized test evidence")
     ci = dict(run=number, attempt=attempt, artifact=int(artifact["id"]))
@@ -211,12 +214,12 @@ def assemble(base, head, candidate, number, a, b, folder, api):
             "G08 evidence": "PASS",
         },
     )
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 600  # Match the CI job budget.
     while time.monotonic() < deadline:
         result = _tests(report, api)
         if result:
             break
-        time.sleep(5)
+        time.sleep(10)
     else:
         raise ValueError("CI evidence unavailable. Run the full checks.")
     report["ci"], data = result

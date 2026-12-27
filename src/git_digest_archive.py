@@ -8,9 +8,14 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from src.digest_archive import (
+    LEDGER,
+    QUIET,
     delivered_events,
     delivered_identities,
     REQUIRED,
+    _append,
+    _dump,
+    _lines,
     append_day,
     bootstrap,
     ledger,
@@ -18,11 +23,14 @@ from src.digest_archive import (
 )
 from src.event_match import event_of, events_match
 from src.git_audit_archive import GitAuditArchive, _BRANCH, _git
+from src.ledger_merge import merge_rows
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from src.prepare_snapshot import PreparationEvidence
+
+LEGACY = "data/digests.json"
 
 
 def _read(repo: str, head: str, path: str) -> bytes:
@@ -62,6 +70,9 @@ def _commit(repo: str, parent: str, changes: dict[str, bytes]) -> str:
 
 class DigestArchive(GitAuditArchive):
     """Only publish to the state ref, with an exact remote-head lease."""
+
+    # The files of the last commit read. Every read still asks for the current head.
+    _last: tuple[str, dict[str, bytes]] | None = None
 
     def _publish(self, repo: str, parent: str, changes: dict[str, bytes]) -> str | None:
         commit = _commit(repo, parent, changes)
@@ -103,7 +114,7 @@ class DigestArchive(GitAuditArchive):
             main = _git(repo, "rev-parse", "FETCH_HEAD").stdout.decode().strip()
             if main != expected_main:
                 raise ValueError("Main moved. Refresh the preview")
-            raw = _read(repo, main, "data/digests.json")
+            raw = _read(repo, main, LEGACY)
             files = bootstrap(raw)
             checksum = sha256(raw).hexdigest()
             report = dict(
@@ -142,8 +153,60 @@ class DigestArchive(GitAuditArchive):
             created = self._publish(repo, "", files)
             return dict(report, status="created", commit=created)
 
+    def refresh(self, *, expected_main: str, expected_state: str | None = None) -> dict:
+        """Add days that the current sender recorded on main after the migration.
+
+        Preview by default. Publishing needs the state commit from the preview.
+        The result is an ordinary child commit, so nothing is rewritten.
+        """
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            _git(repo, "fetch", "--no-tags", self._remote, "refs/heads/main")
+            main = _git(repo, "rev-parse", "FETCH_HEAD").stdout.decode().strip()
+            if main != expected_main:
+                raise ValueError("Main moved. Refresh the preview")
+            source = _read(repo, main, LEGACY)
+            parent, files = self._snapshot(repo)
+            if expected_state not in (None, parent):
+                raise ValueError("digest-state moved. Refresh the preview")
+            rows, days = merge_rows(ledger(files[LEDGER]), ledger(source))
+            changes = {}
+            if days["added"] or days["upgraded"]:
+                changes[LEDGER] = _dump(dict(json.loads(files[LEDGER]), digests=rows))
+                known = {row["date"] for row in _lines(files[QUIET])}
+                quiet = [
+                    row
+                    for row in _lines(bootstrap(source)[QUIET])
+                    if row["date"] in days["added"] and row["date"] not in known
+                ]
+                if quiet:
+                    changes[QUIET] = _append(files[QUIET], quiet)
+            updated = {**files, **changes}
+            if not sent_ids(files) <= sent_ids(updated):
+                raise ValueError("Refresh would forget a delivered item")
+            report = dict(
+                source=main,
+                state=parent,
+                sha256=sha256(updated[LEDGER]).hexdigest(),
+                records=len(rows),
+                sent_ids=len(sent_ids(updated)),
+                added=days["added"],
+                upgraded=days["upgraded"],
+                kept_existing=days["kept_existing"],
+            )
+            if not changes:
+                return dict(report, status="up_to_date")
+            if expected_state is None:
+                return dict(report, status="preview")
+            commit = self._publish(repo, parent, changes)
+            if commit is None:
+                raise RuntimeError("digest-state moved during the refresh")
+            return dict(report, status="refreshed", commit=commit)
+
     def _snapshot(self, repo: str) -> tuple[str, dict[str, bytes]]:
         revision = self._fetch(repo)
+        if self._last is not None and self._last[0] == revision.commit:
+            return revision.commit, dict(self._last[1])
         names = (
             _git(
                 repo,
@@ -164,7 +227,14 @@ class DigestArchive(GitAuditArchive):
             ):
                 raise ValueError("Unexpected candidate archive path")
             files[path] = _read(repo, revision.commit, path)
+        self._last = revision.commit, dict(files)
         return revision.commit, files
+
+    def read_files(self) -> dict[str, bytes]:
+        """Return every archive file from one commit of the current branch head."""
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            return self._snapshot(repo)[1]
 
     def read_sent_ids(self) -> frozenset[str]:
         with TemporaryDirectory() as repo:
@@ -210,11 +280,20 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--remote", required=True)
     parser.add_argument("--main", required=True)
-    parser.add_argument("--create-with-sha256")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--create-with-sha256")
+    action.add_argument("--refresh", action="store_true")
+    parser.add_argument("--state", help="publish the refresh onto this commit")
     args = parser.parse_args()
-    report = DigestArchive(args.remote).migrate(
-        expected_main=args.main, expected_sha256=args.create_with_sha256
-    )
+    if args.state and not args.refresh:
+        parser.error("--state requires --refresh")
+    archive = DigestArchive(args.remote)
+    if args.refresh:
+        report = archive.refresh(expected_main=args.main, expected_state=args.state)
+    else:
+        report = archive.migrate(
+            expected_main=args.main, expected_sha256=args.create_with_sha256
+        )
     print(json.dumps(report))
 
 

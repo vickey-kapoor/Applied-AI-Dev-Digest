@@ -31,7 +31,7 @@ The archive checks the security job on the same run and head, and reads the live
 ## One-time GitHub setup
 
 1. Protect the quality-evidence branch from deletion and force pushes. Verify daily publication as described below before requiring checks on main.
-2. Create a strict main branch ruleset requiring **Python tests** and **verified-quality** from GitHub Actions (15368). Require up-to-date branches. Keep the generated daily data push path available.
+2. Create a strict main branch ruleset requiring **Python tests** and **verified-quality** from GitHub Actions (15368). Require up-to-date branches. Require a PR for generated daily records too.
 3. Enable **Allow auto-merge** and squash merging for native enrollment. GitHub enforces both required checks. There is no direct merge fallback.
 
 ## Native squash eligibility
@@ -76,11 +76,11 @@ This local example measures the head directly. For integration evidence use the 
 
 ## Daily publication
 
-Publication checks run automatically before each data push. Neither CHECK_PUBLICATION nor QUALITY_MODE is needed. Wait for a normal scheduled publication. Never force a delivery for testing. Inspect the step summary and the two commit statuses on the published data SHA.
+Wait for a normal scheduled run. Never force delivery for testing. The sender checks current main before ranking or sending. It stages a single commit changing the two generated JSON files on `digest-stage/<run id>-<commit>` before running the suite on that revision. A concurrent main update requires an unchanged ledger and schedule, a clean rebase and fresh verification.
 
-The guarded publisher only accepts one commit directly on the fetched main tip, limited to the two existing regular JSON files under data/. It checks the schedule state and binds changed digest records to the current run, including quiet days. It runs pytest on a clean snapshot without the GitHub token in the child environment. It stages the tested SHA on a temporary digest-stage branch, records both results with links to the run and pushes that SHA without force. A rebase requires fresh verification. A rejected push may leave a staging branch for recovery. Inspect the durable claim and the staged data before any recovery. Never repeat a send to recover publication.
+The separate publication job reads code only from main. It verifies the run receipt, schedule, prior history, branch and exact merge tree. It opens or reuses a data-only PR. The Actions token can suppress PR events, so the job starts `ci.yml` and `quality.yml` explicitly when needed. The usual independent review, cost policy, strict checks and squash rules govern the merge. A successful publication job means the PR has been submitted for review.
 
-These data-only commits have no PR. They use publication-specific evidence.
+The job requires read access to contents and write access to pull requests and Actions. If the repository disallows PR creation by Actions, use the comparison link in its summary to open the reviewed PR manually. Follow [staged record recovery](../docs/OPERATIONS.md#recovering-a-staged-record) if main moved or checks fail. No direct push or publisher-issued check can replace this process.
 
 ## Calendar fixture verification for PR 142
 

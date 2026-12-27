@@ -89,7 +89,10 @@ summary.
 
 | Condition | Result |
 |---|---|
+| `DIGEST_ACTIVE_SENDER` is set to anything but `legacy` | skip |
 | Already recorded today, including a quiet day | skip |
+| A staged outcome is newer than the accepted schedule, including a prior day | skip with a warning, even with force |
+| Application tests fail on current `main` | fail before ranking or sending |
 | At or after 12:00 local time | check the claim and run if eligible |
 | Hourly poll with the target within 3 hours | wait until the target, then check eligibility |
 | Otherwise | skip |
@@ -98,6 +101,11 @@ The target uses `America/Chicago` and follows daylight saving time. An
 external scheduler can dispatch the workflow around noon. The hourly poll
 provides a fallback. Queue delays and processing time can move delivery
 past the target.
+
+A run moves to the tip of `main` after any hold or queue wait, so it sees what
+earlier runs recorded. The guard alone still cannot settle a tie with a run
+whose record has not been pushed. The send is therefore gated a second time on a claim in KV that
+exactly one run can win — see `src/digest_claim.py`.
 
 The defaults are `DIGEST_TIMEZONE=America/Chicago`, `DAILY_TARGET_HOUR=12`
 and `DAILY_MAX_WAIT_SECONDS=10800`. A manual **Run workflow** dispatch
@@ -120,6 +128,30 @@ before retrying. The workflow checks KV before doing expensive work.
 The workflow records the date in `data/schedule_state.json` and publishes
 it with `data/digests.json` after the pipeline completes. A missing Git
 record alone cannot establish whether Telegram received the message.
+
+An abstention closes the day. An operational failure (source outage, unusable
+ranking, malformed summary) records nothing and stays eligible for the next
+tick. To ask again after an abstention, dispatch with **force**; the delivery
+claim still prevents a second message.
+
+### Choosing the sender
+
+The repository variable `DIGEST_ACTIVE_SENDER` selects one sender. This
+workflow runs when it is unset or `legacy` and never sends for another value.
+`main.py` checks before spending and again right before the claim, but GitHub
+fixes the value for a run that has already started. When switching:
+
+1. Change the variable after today's outcome is recorded.
+2. Cancel queued or waiting *Daily Applied AI Dev Digest* runs. Let running deliveries finish and reconcile any outstanding records.
+3. Only then let the other sender run. Roll back in the same order.
+
+### Recovering a staged record
+
+**Never resend to repair publication.** A completed run stages the two generated files on `digest-stage/<run id>-<commit>` before post-send tests. The publication job opens a data-only PR. Check that both required checks and the independent review refer to the expected revision. A staged record remains pending until the reviewed PR merges.
+
+- If Actions cannot open a PR, use the publication job’s comparison link to open that exact branch against main. Verify the branch SHA and both files first. If only a dispatch failed, retry just the **publish** job. Never rerun the sender.
+- If main advanced or multiple records compete, preserve the stages. Reconcile the actual outcome with the durable claim and the published history in a fresh data-only PR from current main. Keep a delivered or ambiguous record over a skipped or failed one. Preserve other days and any later schedule. A missing Git record alone cannot prove non-delivery.
+- After verifying the reviewed result on main, remove only the corresponding reconciled staging branches. A newer outstanding stage pauses ranking across midnight.
 
 ## Local development
 

@@ -5,6 +5,7 @@ import sys
 
 from dotenv import load_dotenv
 
+from src.active_sender import SenderNotActiveError, require_legacy_sender
 from src.constants import DIGEST_MAX_RESULTS
 from src.digest_claim import (
     ClaimAcquisitionError,
@@ -80,6 +81,13 @@ def _emit_failure_diagnostics(
 def main():
     """Fetch AI lab developments, select at most one verified topic, and send to Telegram."""
     load_dotenv()
+
+    # Exit nonzero: a zero exit would let the workflow mark the day as run.
+    try:
+        require_legacy_sender()
+    except SenderNotActiveError as e:
+        logger.error("Refusing to run: %s", e)
+        sys.exit(1)
 
     openai_key = os.getenv("OPENAI_API_KEY")
     telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -296,9 +304,15 @@ def main():
             # Never permit delivery if acquiring the claim fails or another run owns today's lock.
             try:
                 message = format_digest_message(top_item)
+                require_legacy_sender()
                 claimed, claim = acquire_sending_claim(
                     owner=claim_owner, message=message, expected_day=today_local,
                 )
+            except SenderNotActiveError as e:
+                operational_failure = "sender_not_active"
+                delivery_status = "failed"
+                logger.error("Refusing delivery: %s", e)
+                claimed = False
             except ClaimAcquisitionError as e:
                 operational_failure = f"claim_acquisition_failed:{type(e).__name__}"
                 delivery_status = "failed"

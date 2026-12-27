@@ -65,11 +65,12 @@ concurrency:
 
 permissions:
   contents: write
-  statuses: write
 
 jobs:
   send-news:
-    if: vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy'
+    outputs:
+      staged: ${{ steps.stage.outputs.sha }}
+    if: github.ref == 'refs/heads/main' && (vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy')
     runs-on: ubuntu-latest
     # Generous because the hold step can wait up to DAILY_MAX_WAIT_SECONDS
     # (3h) for the target hour. The steps that can actually run away carry
@@ -79,6 +80,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
 
       # Both of these run on the runner's system Python with no dependencies
       # installed — the guard is stdlib-only, so a tick with nothing due costs
@@ -111,16 +114,16 @@ jobs:
             # Someone ticked "force" on the Run workflow form: an explicit
             # instruction to send regardless of the time or today's state.
             echo "Forced dispatch: sending the daily digest"
-            echo "daily=true" >> "$GITHUB_OUTPUT"
+            daily=true
           else
             daily=$(python3 -m src.schedule_guard check daily) || exit $?
-            if [ "$daily" = "true" ]; then
-              # Today may have an outcome that never reached main.
-              staged=$(python3 -m src.staged_record) || exit $?
-              if [ "$staged" = "true" ]; then daily=false; fi
-            fi
-            echo "daily=$daily" >> "$GITHUB_OUTPUT"
           fi
+          if [ "$daily" = "true" ]; then
+            # A forced retry is unsafe while an earlier record awaits review.
+            staged=$(python3 -m src.staged_record) || exit $?
+            if [ "$staged" = "true" ]; then daily=false; fi
+          fi
+          echo "daily=$daily" >> "$GITHUB_OUTPUT"
 
       - name: Nothing due
         if: steps.guard.outputs.daily != 'true'
@@ -219,9 +222,8 @@ jobs:
         run: python -m src.schedule_guard mark daily
 
       - name: Commit and push data
+        id: stage
         if: steps.guard.outputs.daily == 'true' && steps.claim.outputs.claimed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
@@ -231,26 +233,40 @@ jobs:
           # Include the UTC time: scheduler drift can put two runs on one date,
           # and a date-only message makes them indistinguishable in the log.
           git diff --staged --quiet || git commit -m "Add daily research digest for $(date -u +'%d-%b-%Y %H:%M') UTC"
-          # A run checks out the commit it was created at, so anything pushed
-          # since — another run's digest, a merge — makes this push a
-          # non-fast-forward. Rebasing onto it and retrying turns that from a
-          # red run with a lost commit into a normal push.
-          # publication.py stages the record first, so if this step fails the
-          # record is on a digest-stage branch. Recover it; never resend.
-          staged=()
-          for attempt in 1 2 3 4; do
-            revision=$(git rev-parse HEAD)
-            staged+=("digest-stage/$GITHUB_RUN_ID-$revision")
+          # Preserve the receipt before tests or a concurrent merge can fail.
+          original=$(git rev-parse HEAD)
+          python quality/publication.py
+          git pull --rebase origin main
+          if [ "$(git rev-parse HEAD)" != "$original" ]; then
+            # Never let a rebase overwrite another delivery or a repair.
+            git diff --quiet "$original^" origin/main -- data/
+            git diff --quiet "$original" HEAD -- data/
             python quality/publication.py
-            if git push origin "$revision:refs/heads/$GITHUB_REF_NAME"; then
-              git push origin --delete "${staged[@]}" || echo "::warning::Check staging branch"
-              exit 0
-            fi
-            if [ "$attempt" = 4 ]; then exit 1; fi
-            git pull --rebase origin "$GITHUB_REF_NAME"
-          done
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Annotate on failure
         if: failure()
         run: |
           echo "::error::Applied AI Dev Digest pipeline failed. Check the logs above for details."
+
+  publish:
+    needs: send-news
+    if: github.ref == 'refs/heads/main' && needs.send-news.outputs.staged != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Request reviewed publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_SHA: ${{ needs.send-news.outputs.staged }}
+        run: python3 quality/publication_pr.py

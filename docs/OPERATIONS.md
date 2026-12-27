@@ -91,7 +91,7 @@ summary.
 |---|---|
 | `DIGEST_ACTIVE_SENDER` is set to anything but `legacy` | skip |
 | Already recorded today, including a quiet day | skip |
-| Today's outcome is on a `digest-stage` branch but not on `main` | skip, with a warning |
+| A staged outcome is newer than the accepted schedule, including a prior day | skip with a warning, even with force |
 | Application tests fail on current `main` | fail before ranking or sending |
 | At or after 12:00 local time | check the claim and run if eligible |
 | Hourly poll with the target within 3 hours | wait until the target, then check eligibility |
@@ -142,17 +142,16 @@ workflow runs when it is unset or `legacy` and never sends for another value.
 fixes the value for a run that has already started. When switching:
 
 1. Change the variable after today's outcome is recorded.
-2. Cancel any queued or waiting *Daily Applied AI Dev Digest* run.
+2. Cancel queued or waiting *Daily Applied AI Dev Digest* runs. Let running deliveries finish and reconcile any outstanding records.
 3. Only then let the other sender run. Roll back in the same order.
 
 ### Recovering a staged record
 
-If a run fails after sending, its record is on
-`digest-stage/<run id>-<commit>`. Never resend. Compare the record with the run
-log and with `main`, put it on `main` through a reviewed pull request, then
-delete the branch. Keep a delivered or ambiguous record over a skipped or
-failed one for the same day. Until it is recovered, the item it names can be
-picked again on a later day.
+**Never resend to repair publication.** A completed run stages the two generated files on `digest-stage/<run id>-<commit>` before post-send tests. The publication job opens a data-only PR. Check that both required checks and the independent review refer to the expected revision. A staged record remains pending until the reviewed PR merges.
+
+- If Actions cannot open a PR, use the publication job’s comparison link to open that exact branch against main. Verify the branch SHA and both files first. If only a dispatch failed, retry just the **publish** job. Never rerun the sender.
+- If main advanced or multiple records compete, preserve the stages. Reconcile the actual outcome with the durable claim and the published history in a fresh data-only PR from current main. Keep a delivered or ambiguous record over a skipped or failed one. Preserve other days and any later schedule. A missing Git record alone cannot prove non-delivery.
+- After verifying the reviewed result on main, remove only the corresponding reconciled staging branches. A newer outstanding stage pauses ranking across midnight.
 
 ## Local development
 

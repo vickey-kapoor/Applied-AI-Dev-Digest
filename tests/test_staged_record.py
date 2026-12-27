@@ -81,3 +81,42 @@ def test_stdout_carries_only_the_decision(stage, capsys, staged):
     assert captured.out == ("true\n" if staged else "false\n")
     assert ("::warning::" in captured.err) is staged
     assert ("digest-stage/7-abc" in captured.err) is staged
+
+
+def test_previous_unpublished_day_pauses_until_reconciliation(stage):
+    module = importlib.import_module(MODULE)
+    stage("main", '{"last_daily_date":"2026-12-23"}')
+    _git(".", "pull", "--ff-only", "origin", "main")
+    stage("digest-stage/1-old", '{"last_daily_date":"2026-12-24"}')
+    assert module.staged_for(TODAY) == "digest-stage/1-old"
+    # A separate, reviewed reconciliation covers the pending date. The
+    # original staging branch may still be on the remote after a squash.
+    stage("main", '{"last_daily_date":"2026-12-24","reconciled":true}')
+    _git(".", "fetch", "origin")
+    _git(".", "merge", "--ff-only", "origin/main")
+    assert module.staged_for(TODAY) is None
+    with pytest.raises(ValueError, match="later day"):
+        module.staged_for("2026-12-23")
+
+
+def test_accepted_same_day_stage_allows_retry_only_for_matching_run(stage):
+    module = importlib.import_module(MODULE)
+    stage("digest-stage/12-copy", '{"last_daily_date":"2026-12-25"}')
+    _git(".", "fetch", "origin")
+    _git(".", "merge", "--ff-only", "origin/digest-stage/12-copy")
+    from pathlib import Path
+
+    history = Path("data/digests.json")
+    for run, answer in [("12", None), ("21", "digest-stage/12-copy")]:
+        history.write_text('{"digests":[{"workflow_run_id":"' + run + '"}]}')
+        _git(".", "add", "data/digests.json")
+        _git(".", "commit", "-m", "receipt " + run)
+        assert module.staged_for(TODAY) == answer
+
+
+def test_complete_stage_blocks_bootstrap_across_midnight(stage):
+    stage(
+        "digest-stage/11-old",
+        '{"last_daily_date":"2026-12-24","last_daily_at":"2026-12-24T12:00:00-06:00"}',
+    )
+    assert importlib.import_module(MODULE).staged_for(TODAY) == "digest-stage/11-old"

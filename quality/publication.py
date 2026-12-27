@@ -1,11 +1,13 @@
-"""Verify a generated data commit before a protected main push.
+"""Stage a validated daily record before requesting a reviewed data PR.
 
 `publication.py gate` runs the same application suite on the checked-out
 revision before anything is spent or sent. Without an argument it verifies the
 generated data commit afterwards.
 """
+
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -32,9 +34,14 @@ def run_suite(sha):
         snapshot(Path(tmp), sha)
         # Application tests deliberately exercise failure summaries. Keep those
         # diagnostics and runner command files outside the delivery workflow.
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("GH_", "GITHUB_", "ACTIONS_"))}
-        subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp, env=env, check=True)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("GH_", "GITHUB_", "ACTIONS_"))
+        }
+        subprocess.run(
+            [sys.executable, "-m", "pytest", "-q"], cwd=tmp, env=env, check=True
+        )
 
 
 def gate():
@@ -44,39 +51,77 @@ def gate():
     run_suite(git("rev-parse", "HEAD"))
 
 
+def inspect_record(base, sha, run, *, staging=False):
+    """Verify a single data commit, without ever checking out its contents."""
+    if git("show", "-s", "--format=%P", sha) != base:
+        raise ValueError("Expected one child of the fetched main branch")
+    paths = git("diff", "--name-only", "--no-renames", "-z", base, sha).split("\0")[:-1]
+    if set(paths) != DATA:
+        raise ValueError("Expected exactly the daily ledger and schedule")
+    for revision in (base, sha):
+        for path in DATA:
+            if not git("ls-tree", revision, "--", path).startswith("100644 blob "):
+                raise ValueError("Missing or unsafe data file")
+    digests = json.loads(git("show", sha + ":data/digests.json"))
+    state = json.loads(git("show", sha + ":data/schedule_state.json"))
+    validate(paths, digests, state, run)
+    if staging:
+        return  # Preserve a scoped receipt even if its reconciliation fails.
+    day = state["last_daily_date"]
+    (receipt,) = [r for r in digests["digests"] if r.get("workflow_run_id") == run]
+    when = datetime.fromisoformat(state["last_daily_at"])
+    if (
+        when.tzinfo is None
+        or when.date().isoformat() != day
+        or receipt.get("local_date") != day
+    ):
+        raise ValueError("Receipt and schedule must identify the same local day")
+    previous = json.loads(git("show", base + ":data/schedule_state.json"))
+    if previous.get("last_daily_date", "") > day:
+        raise ValueError("Cannot roll back the schedule")
+    expected = dict(previous, last_daily_date=day, last_daily_at=state["last_daily_at"])
+    if state != expected:
+        raise ValueError("Unrelated schedule edits")
+    # Match the exporter's one-day replacement and bounded retention rule.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from src.constants import DIGEST_CAP_DAYS
+    finally:
+        sys.path.pop(0)
+
+    before = json.loads(git("show", base + ":data/digests.json"))
+    rows = before["digests"]
+    same_day = [r for r in rows if (r.get("local_date") or r.get("date")) == day]
+    if same_day:
+        (old,) = same_day
+        if old.get("telegram_sent") or old.get("delivery_status") in (
+            "delivered",
+            "ambiguous_delivery",
+        ):
+            raise ValueError("Cannot replace a terminal delivery")
+        updated = [receipt if r is old else r for r in rows]
+    else:
+        updated = [receipt, *rows][:DIGEST_CAP_DAYS]
+    if digests != dict(before, digests=updated):
+        raise ValueError("Unrelated ledger edits")
+    return day
+
+
 def main():
     if os.environ["GITHUB_REF"] != "refs/heads/main":
         raise ValueError("Publishing requires main")
     sha = git("rev-parse", "HEAD")
-    base = git("rev-parse", "origin/main")
-    if sha == base:
-        return
-    if git("show", "-s", "--format=%P", sha) != base:
-        raise ValueError("Expected one child of the fetched main branch")
-    paths = git("diff", "--name-only", "--no-renames", "-z", base, sha).split("\0")[:-1]
-    for path in DATA:
-        if not git("ls-tree", sha, "--", path).startswith("100644 blob "):
-            raise ValueError("Missing or unsafe data file")
     run = os.environ["GITHUB_RUN_ID"]
-    validate(paths, json.loads(git("show", sha + ":data/digests.json")),
-             json.loads(git("show", sha + ":data/schedule_state.json")), run)
-    # The message may already be sent, so keep the validated record on the remote
-    # before running anything that can fail. GitHub also needs the object before
-    # it can associate results with its SHA. Main still requires both statuses.
+    inspect_record(git("rev-parse", "origin/main"), sha, run, staging=True)
+    # The message may already be sent. Preserve the validated receipt before
+    # the post-send suite, any rebase, and any attempt to open its PR.
     stage = f"digest-stage/{run}-{sha}"
     subprocess.run(["git", "push", "origin", f"{sha}:refs/heads/{stage}"], check=True)
-    print(f"Record staged on {stage}. If this step fails, recover it from there. "
-          "Never resend.", flush=True)
+    print(
+        f"Record staged on {stage}. Recover it there if checks fail. Never resend.",
+        flush=True,
+    )
     run_suite(sha)
-    repo = os.environ["GITHUB_REPOSITORY"]
-    url = f"https://github.com/{repo}/actions/runs/{run}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}"
-    for context, result in [("Python tests", "Application tests passed on generated data revision"),
-                            ("verified-quality", "Validated daily data scope, receipt and schedule")]:
-        subprocess.run(["gh", "api", f"repos/{repo}/statuses/{sha}", "-f", "state=success",
-                        "-f", "context=" + context, "-f", "description=" + result,
-                        "-f", "target_url=" + url], check=True, stdout=subprocess.DEVNULL)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        print(f"Daily publication verified on {sha} against {base}. Both checks passed.", file=summary)
 
 
 if __name__ == "__main__":

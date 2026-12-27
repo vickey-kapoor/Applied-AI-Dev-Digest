@@ -47,6 +47,7 @@ if sent:
         f.write("x")
 path = pathlib.Path("data/digests.json")
 data = json.loads(path.read_text())
+data["digests"] = [r for r in data["digests"] if r.get("local_date") != now_local().date().isoformat()]
 data["digests"].insert(0, {"local_date": now_local().date().isoformat(),
     "workflow_run_id": os.environ["GITHUB_RUN_ID"], "telegram_sent": sent})
 path.write_text(json.dumps(data, indent=2))
@@ -61,6 +62,64 @@ case "$*" in
   "-m pip "*) exit 0 ;;
   *) exec "{python}" "$@" ;;
 esac
+"""
+
+
+# Stand in for GitHub, not for publication_pr.py. Opening a PR cannot publish it.
+GITHUB = """
+import json, os, pathlib, subprocess, sys
+if any("/statuses/" in arg for arg in sys.argv):
+    sys.exit(0)  # Legacy base publisher only.
+world = pathlib.Path(os.environ["WORLD"])
+repo = os.environ["GITHUB_REPOSITORY"]
+head = os.environ["STAGED_SHA"]
+branch = f"digest-stage/{os.environ['GITHUB_RUN_ID']}-{head}"
+def rev(name):
+    return subprocess.check_output(["git","rev-parse",name],text=True).strip()
+base = rev("HEAD")
+merge = "a" * 40
+pr = dict(number=7, state="open", draft=False, merged=False, mergeable=True,
+          head=dict(sha=head, ref=branch, repo=dict(full_name=repo)),
+          base=dict(sha=base, ref="main", repo=dict(full_name=repo)),
+          merge_commit_sha=merge)
+path = sys.argv[-1].removeprefix("repos/" + repo)
+calls = world / "requests"
+if "--input" in sys.argv:
+    payload = json.load(sys.stdin)
+    if path == "/pulls":
+        assert payload["head"] == branch and payload["base"] == "main"
+        if (world/"forbid-pr").exists():
+            sys.exit(1)
+        name = "pulls"
+    else:
+        name = path.split("/")[-2]
+        assert path == f"/actions/workflows/{name}/dispatches"
+        assert payload.pop("ref") == branch
+        if name == "quality.yml":
+            assert payload.pop("inputs") == dict(pr="7", base=base, candidate=merge)
+        else:
+            assert name == "ci.yml"
+        assert not payload
+    with calls.open("a") as f:
+        print(head, name, file=f)
+    print(json.dumps(pr))
+elif path.startswith("/pulls?"):
+    assert path == f"/pulls?state=all&base=main&head=example:{branch}"
+    print(json.dumps([pr] if calls.exists() and head in calls.read_text() else []))
+elif path == "/pulls/7":
+    print(json.dumps(pr))
+elif path == "/git/commits/" + merge:
+    print(json.dumps(dict(parents=[dict(sha=base),dict(sha=head)],tree=dict(sha=rev(head+"^{tree}")))))
+elif path == "/git/ref/heads/" + branch:
+    print(json.dumps(dict(object=dict(sha=rev("origin/"+branch)))))
+elif path.startswith("/actions/workflows/"):
+    name = path.split("/")[3]
+    assert "head_sha=" + head in path
+    exists = calls.exists() and head+" "+name in calls.read_text()
+    run = dict(head_branch=branch,head_sha=head,event="workflow_dispatch",status="queued",conclusion=None,id=3,run_attempt=1,pull_requests=[pr])
+    print(json.dumps(dict(workflow_runs=[run] if exists else [])))
+else:
+    raise AssertionError(path)
 """
 
 
@@ -107,8 +166,9 @@ class World:
         shims.mkdir()
         for name in ("python", "python3"):
             (shims / name).write_text(SHIM.format(python=sys.executable))
-        for name in ("gh", "pip", "sleep"):
+        for name in ("pip", "sleep"):
             (shims / name).write_text("#!/bin/bash\nexit 0\n")
+        (shims / "gh").write_text(f"#!{sys.executable}\n" + GITHUB)
         for shim in shims.iterdir():
             shim.chmod(0o755)
         (tmp_path / "pipeline.py").write_text(PIPELINE)
@@ -164,6 +224,12 @@ class World:
         for name, step_id, condition, script in _steps():
             if name in ("Validate secrets", "Annotate on failure"):
                 continue
+            if name == "Request reviewed publication":
+                if not values.get("steps.stage.outputs.sha"):
+                    continue
+                env["STAGED_SHA"] = values["steps.stage.outputs.sha"]
+                work = self.checkout(f"publish-{run}")
+                env["PYTHONPATH"] = str(work)
             if not _holds(condition, values):
                 continue
             script = script.replace("${{ inputs.force }}", force)
@@ -188,6 +254,52 @@ class World:
                 values[f"steps.{step_id}.outputs.{key}"] = value
         return None
 
+    def retry_publication(self, run):
+        (branch,) = self.staged()
+        work = self.checkout(f"retry-{run}")
+        return subprocess.run(
+            [sys.executable, "quality/publication_pr.py"],
+            cwd=work,
+            env={
+                "PATH": f"{self.path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "HOME": str(self.path),
+                "WORLD": str(self.path),
+                "GITHUB_REPOSITORY": "example/digest",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_RUN_ID": run,
+                "GITHUB_STEP_SUMMARY": str(self.path / "summary"),
+                "STAGED_SHA": _git(self.origin, "rev-parse", branch),
+            },
+            timeout=30,
+            capture_output=True,
+            text=True,
+        )
+
+    def requests(self):
+        return [
+            row.split()[1] for row in (self.path / "requests").read_text().splitlines()
+        ]
+
+    def accept(self):
+        """A separate reviewer accepts the PR, then removes its superseded stages."""
+        if not (self.path / "requests").exists():
+            assert self.records(), "Legacy base did not publish"
+            return
+        calls = (self.path / "requests").read_text().splitlines()
+        head = calls[-1].split()[0]
+        assert calls[-3:] == [
+            f"{head} {name}" for name in ("pulls", "ci.yml", "quality.yml")
+        ]
+        main = _git(self.origin, "rev-parse", "main")
+        assert _git(self.origin, "rev-parse", head + "^") == main
+        merged = _git(
+            self.origin, "commit-tree", head + "^{tree}", "-p", main, "-m", "Reviewed"
+        )
+        _git(self.origin, "update-ref", "refs/heads/main", merged, main)
+        for branch in self.staged():
+            if self.records(branch) == self.records():
+                _git(self.origin, "update-ref", "-d", "refs/heads/" + branch)
+
     def count(self, name):
         path = self.path / name
         return len(path.read_text()) if path.exists() else 0
@@ -210,6 +322,7 @@ def test_a_healthy_run_sends_once_and_publishes(world):
     """Control: the normal day is unchanged and leaves no staging branch."""
     assert world.run("1", "sent") is None
     assert world.count("messages") == 1
+    world.accept()
     assert world.records() == ["1"]
     assert world.staged() == []
 
@@ -253,6 +366,7 @@ def test_a_queued_run_sees_the_abstention_that_finished_while_it_waited(world):
     """19 Dec: the queued run used its creation commit, sent, then conflicted."""
     queued = world.checkout("2")
     assert world.run("1", "abstained") is None
+    world.accept()
     assert world.run("2", "sent", work=queued) is None
     assert (world.count("ranked"), world.count("messages")) == (1, 0)
     assert world.records() == ["1"]
@@ -261,7 +375,9 @@ def test_a_queued_run_sees_the_abstention_that_finished_while_it_waited(world):
 def test_force_can_still_retry_an_abstention_but_never_a_send(world):
     """Control: a person may ask again; the daily lock still applies."""
     assert world.run("1", "abstained") is None
+    world.accept()
     assert world.run("2", "sent", force="true") is None
+    world.accept()
     assert world.run("3", "sent", force="true") is None
     assert world.count("messages") == 1
 
@@ -273,6 +389,7 @@ def test_a_merge_during_the_send_is_rebased_and_leaves_no_staging_branch(world):
         "git push -q origin main\n"
     )
     assert world.run("1", "sent") is None
+    world.accept()
     assert world.records() == ["1"]
     assert world.staged() == []
 

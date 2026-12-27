@@ -1,9 +1,12 @@
 """Prove narrow formatting exceptions from both Git blobs, never from PR claims."""
 
 import ast
+import json
 import re
 import subprocess
+import sys
 
+_SYSTEM_PYTHON = "/usr/bin/python3"
 _MAX_BYTES = 256 * 1024
 _RUNNER = re.compile(r" +runs-on: +ubuntu-latest(?: +#[ -~]*)? *")
 
@@ -99,7 +102,21 @@ def equivalent(base, head, path, git):
     try:
         before, after = (_source(ref, path, git) for ref in (base, head))
         if path.startswith(".github/workflows/"):
-            return _runner_comments(before, after)
+            try:
+                return _runner_comments(before, after)
+            except ImportError:
+                # The Ubuntu controller may run outside the tools environment.
+                # Pass only data to this trusted file in isolated system Python.
+                return (
+                    subprocess.check_output(
+                        [_SYSTEM_PYTHON, "-I", __file__],
+                        input=json.dumps([before, after]).encode(),
+                        env={},
+                        stderr=subprocess.DEVNULL,
+                        timeout=4,
+                    )
+                    == b"verified\n"
+                )
         return path.endswith(".py") and _syntax(before) == _syntax(after)
     except (
         ImportError,
@@ -111,3 +128,8 @@ def equivalent(base, head, path, git):
         RecursionError,
     ):
         return False
+
+
+if __name__ == "__main__":
+    if _runner_comments(*json.load(sys.stdin)):
+        print("verified")

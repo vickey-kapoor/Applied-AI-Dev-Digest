@@ -134,7 +134,12 @@ def test_runner_text_in_scripts_strings_or_ambiguous_yaml_needs_review(
     assert assess({FLOW: workflow}, {FLOW: note})
 
 
-def test_missing_yaml_parser_retains_cost_review(assess, monkeypatch):
+def test_missing_yaml_parser_retains_cost_review(assess, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "cost_equivalence._SYSTEM_PYTHON",
+        str(tmp_path / "missing-python"),
+        raising=False,
+    )
     monkeypatch.setitem(sys.modules, "yaml", None)
     note = WORKFLOW.replace("ubuntu-latest", "ubuntu-latest # annotation")
     assert assess({FLOW: WORKFLOW}, {FLOW: note})
@@ -145,3 +150,22 @@ def test_cost_equivalence_cannot_exempt_its_own_changes(assess):
     assert assess({helper: "enabled = True\n"}, {helper: "enabled=True\n"}) == [
         f"{helper}: cost controls"
     ]
+
+
+def test_controller_can_verify_plain_runner_without_local_yaml(assess, monkeypatch):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    # Exercise the isolated interpreter without assuming a host-specific path.
+    monkeypatch.setattr(
+        "cost_equivalence._SYSTEM_PYTHON", sys.executable, raising=False
+    )
+    note = WORKFLOW.replace("ubuntu-latest", "ubuntu-latest # annotation")
+    assert assess({FLOW: WORKFLOW}, {FLOW: note}) == []
+    for source in (
+        WORKFLOW.replace("    steps:", "    runs-on: self-hosted\n    steps:"),
+        "run: |\n    runs-on: ubuntu-latest\n",
+        WORKFLOW.replace("on: push", "on: ["),
+    ):
+        note = source.replace("ubuntu-latest", "ubuntu-latest # annotation")
+        assert assess({FLOW: source}, {FLOW: note})
+    paid = WORKFLOW.replace("ubuntu-latest", "ubuntu-latest-16-cores")
+    assert assess({FLOW: WORKFLOW}, {FLOW: paid})

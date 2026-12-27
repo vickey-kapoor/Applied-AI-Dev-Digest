@@ -130,4 +130,6 @@ def test_dispatched_evidence_and_late_reviews_start_the_sweep():
     assert "continue-on-error: true" in quality
     late = (WORKFLOWS / "review-finished.yml").read_text()
     assert "comment.user.login == 'chatgpt-codex-connector[bot]'" in late
+    # The state is JSON, so either spacing is valid.
+    assert '"status":"completed"' in late and '"status": "completed"' in late
     assert "checkout" not in late and "recheck-quality.yml/dispatches" in late

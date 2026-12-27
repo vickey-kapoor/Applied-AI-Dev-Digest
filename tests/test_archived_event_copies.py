@@ -5,9 +5,10 @@ from datetime import date, datetime, timezone
 
 import pytest
 
+from src import digest_archive, event_match
 from src.delivery_audit import DeliveryAuditEvent
-from src.digest_archive import append_day, bootstrap, delivered_events
-from src.event_match import archive_print, read_archive_print, same_event
+from src.digest_archive import append_day, bootstrap
+from src.event_match import same_event
 from src.git_digest_archive import DigestArchive
 from src.prepare_snapshot import PreparationEvidence, prepare_evidence
 from tests.test_digest_archive import BATCH, CANDIDATE, DAY, ENTRY, RAW, URL, WHEN
@@ -38,7 +39,7 @@ def item(text, url=COPY, canonical=None):
 
 
 def batch(text, **changes):
-    row = dict(CANDIDATE, event_fingerprint=archive_print(text))
+    row = dict(CANDIDATE, event_fingerprint=event_match.archive_print(text))
     return {**BATCH, "candidates": [row], **changes}
 
 
@@ -123,18 +124,24 @@ def test_identical_text_without_a_headline_matches(archive):
 
 def test_window_and_rows_without_a_fingerprint_reveal_nothing():
     files = append_day(bootstrap(RAW), **batch(article(SHORT)))
-    assert [event.canonical_id for event in delivered_events(files, str(DAY))] == [
-        "event"
-    ]
-    assert delivered_events(files, str(date(2026, 11, 2))) == ()
-    assert delivered_events(append_day(bootstrap(RAW), **BATCH), SINCE) == ()
+    assert [
+        event.canonical_id for event in digest_archive.delivered_events(files, str(DAY))
+    ] == ["event"]
+    assert digest_archive.delivered_events(files, str(date(2026, 11, 2))) == ()
+    assert (
+        digest_archive.delivered_events(append_day(bootstrap(RAW), **BATCH), SINCE)
+        == ()
+    )
 
 
 def test_fingerprint_is_small_and_holds_no_article_text():
-    record = archive_print(article(LONG))
+    record = event_match.archive_print(article(LONG))
     assert len(record["body"]) == 192 * 8 and record["body_size"] > 1500
     assert "detail" not in str(record)
-    assert archive_print(article(SHORT, " ".join(["x" * 80] * 5)))["title"] == ""
+    assert (
+        event_match.archive_print(article(SHORT, " ".join(["x" * 80] * 5)))["title"]
+        == ""
+    )
 
 
 @pytest.mark.parametrize(
@@ -152,16 +159,16 @@ def test_fingerprint_is_small_and_holds_no_article_text():
     ],
 )
 def test_damaged_fingerprint_stops_archiving_and_reading(change):
-    broken = {**archive_print(article(SHORT)), **change}
+    broken = {**event_match.archive_print(article(SHORT)), **change}
     with pytest.raises(ValueError, match="fingerprint"):
-        read_archive_print(broken)
+        event_match.read_archive_print(broken)
     row = dict(CANDIDATE, event_fingerprint=broken)
     with pytest.raises(ValueError, match="fingerprint"):
         append_day(bootstrap(RAW), **{**BATCH, "candidates": [row]})
 
 
 def test_only_the_delivered_candidate_carries_a_fingerprint():
-    mark = {"event_fingerprint": archive_print(article(SHORT))}
+    mark = {"event_fingerprint": event_match.archive_print(article(SHORT))}
     loser = dict(CANDIDATE, id="e" * 64, **mark)
     skipped = dict(
         ENTRY,

@@ -5,8 +5,10 @@ import json
 import re
 from hashlib import sha256
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from src.digest_archive import (
+    delivered_events,
     delivered_identities,
     REQUIRED,
     append_day,
@@ -14,7 +16,13 @@ from src.digest_archive import (
     ledger,
     sent_ids,
 )
+from src.event_match import event_of, events_match
 from src.git_audit_archive import GitAuditArchive, _BRANCH, _git
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from src.prepare_snapshot import PreparationEvidence
 
 
 def _read(repo: str, head: str, path: str) -> bytes:
@@ -167,6 +175,20 @@ class DigestArchive(GitAuditArchive):
         with TemporaryDirectory() as repo:
             _git(repo, "init", "--bare")
             return delivered_identities(self._snapshot(repo)[1], candidates)
+
+    def read_delivered_copies(
+        self, pool: "Iterable[PreparationEvidence]", since: str
+    ) -> frozenset[str]:
+        """Return pool identities that repeat a delivery from another address."""
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            events = delivered_events(self._snapshot(repo)[1], since)
+        return frozenset(
+            item.canonical_id
+            for item in pool
+            if item.canonical_id is not None
+            and any(events_match(event_of(item), event) for event in events)
+        )
 
     def record_day(self, **kwargs) -> str:
         """Recompute after conflicts, never repeat delivery or replace a winner."""

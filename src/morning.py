@@ -13,7 +13,8 @@ budget_refused. The recover stage can repeat a failed preparation, so it gets th
 same key and amounts and shares the same spending record. No other stage does.
 
 GitHub fixes the switch when a job starts, so changing it never stops a running
-job. To roll back, drain running jobs, settle the archive, and only then change it.
+job. To roll back, pause every sender, drain running jobs, settle the archive, and
+only then select the noon sender.
 
 Change the source roster only between days. A repeated collection slot refuses a
 source set that differs from the one it started with.

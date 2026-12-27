@@ -15,8 +15,6 @@ from tests.morning_support import World
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-        "The rollback command is required"
-    )
     return World(monkeypatch, tmp_path)
 
 

@@ -1,7 +1,7 @@
 name: Morning digest
 
-# The production morning path. Every job waits for DIGEST_ACTIVE_SENDER to be
-# `morning`, so nothing here runs while the noon sender is selected.
+# The production morning path. Every job waits for DIGEST_ACTIVE_SENDER, so
+# nothing here runs while the noon sender is selected.
 #
 # An external scheduler dispatches each stage, because GitHub's own schedule has
 # arrived hours late. The 07:30 delivery and its 07:45 backup are two dispatches
@@ -12,8 +12,9 @@ name: Morning digest
 #   deliver  07:30 and 07:45
 #   archive  after 08:00
 #
-# GitHub fixes the switch when a job starts. To roll back, first drain running
-# jobs, then dispatch `archive` until it succeeds, and only then change the switch.
+# GitHub fixes the switch when a job starts. To roll back, set the switch to
+# `paused`, drain running jobs, dispatch `archive` until it succeeds, and only
+# then select the noon sender. docs/CUTOVER.md has the full steps.
 
 run-name: 'morning ${{ inputs.stage }}'
 
@@ -148,6 +149,36 @@ jobs:
 
   archive:
     if: vars.DIGEST_ACTIVE_SENDER == 'morning' && github.ref == 'refs/heads/main' && inputs.stage == 'archive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: morning-archive
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Run the stage
+        env:
+          DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          python -m src.morning archive
+
+  # A rollback passes through `paused`, where no sender may act, so that the
+  # last morning records can still be finished.
+  archive-paused:
+    if: vars.DIGEST_ACTIVE_SENDER == 'paused' && github.ref == 'refs/heads/main' && inputs.stage == 'archive'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

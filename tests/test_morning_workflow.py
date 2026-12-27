@@ -19,8 +19,8 @@ def test_one_job_for_each_stage_and_no_schedule():
     from src import morning
 
     text, found = jobs()
-    assert list(found) == list(morning.STAGES)
-    assert re.search(r"options: \[(.+)\]", text)[1].split(", ") == list(found)
+    assert list(found) == [*morning.STAGES, "archive-paused"]
+    assert re.search(r"options: \[(.+)\]", text)[1].split(", ") == list(morning.STAGES)
     assert not re.search(
         r"^\s*(schedule|push|pull_request\w*|workflow_run):", text, re.M
     )
@@ -48,6 +48,18 @@ def test_stage_is_gated_and_holds_only_its_own_credentials(stage):
     assert names & budgets == (budgets if stage in morning._PAID_STAGES else set())
     assert "secrets.SHADOW_" not in body and "cancel-in-progress: false" in body
     assert f"python -m src.morning {stage}\n" in body
+
+
+def test_records_can_be_finished_while_every_sender_is_paused():
+    """A rollback stops the senders first and settles the archive afterwards."""
+    found = jobs()[1]
+    assert (
+        found.get("archive-paused", "").rstrip()
+        == found["archive"]
+        .replace("== 'morning'", "== 'paused'")
+        .partition("\n  #")[0]
+        .rstrip()
+    )
 
 
 def test_paid_stages_outlast_their_lease():

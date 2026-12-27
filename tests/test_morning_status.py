@@ -15,8 +15,6 @@ REJECTED = {"ok": False, "error_code": 400, "description": "Bad Request"}
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-        "The operator view is required"
-    )
     return World(monkeypatch, tmp_path)
 
 

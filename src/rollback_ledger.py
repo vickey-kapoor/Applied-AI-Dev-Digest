@@ -5,9 +5,9 @@ copy the morning path's deliveries from digest-state into a new file, and put
 that file on main through a reviewed pull request. This command works on the
 local clone. It uses no network or credential and never edits the ledger itself.
 
-Drain running morning jobs, because a new switch value does not stop them. Finish
-earlier records (`python -m src.morning archive`) before changing the switch: the
-workflow's archive job needs it to be `morning`. Then:
+First set DIGEST_ACTIVE_SENDER to `paused`, so no sender can act. Drain running
+morning jobs, because a new value does not stop them, and finish earlier records
+by dispatching the `archive` stage. Then:
 
     git fetch origin main digest-state:refs/remotes/origin/digest-state
     python -m src.rollback_ledger --ledger data/digests.json

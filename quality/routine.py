@@ -31,6 +31,9 @@ POOL = re.compile(
 )
 # The same limits as environment settings in a workflow that holds a paid key.
 POOL_SETTING = re.compile(r"\b(?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\b[\"']?\s*[:=]")
+# The meter keeps its record in this database. Another one starts again from zero.
+STORE = re.compile(r"KV_REST_API")
+STORE_SET = re.compile(r"""environ\S*KV_REST_API\w*["']\]\s*=(?!=)|(?:putenv|setdefault|update)\(.*KV_REST_API""")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -109,10 +112,11 @@ def costs(diff, files, paid=(), models=()):
         if path in files:
             reasons.add(f"{path}: cost controls")
         elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
-                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text))):
+                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text)
+                                                    or STORE.search(text))):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
-                and (SPEND.search(text) or path in models and SIZE.match(text)
+                and (SPEND.search(text) or STORE_SET.search(text) or path in models and SIZE.match(text)
                      or path.startswith(POOL_FILES) and POOL.match(text)):
             reasons.add(f"{path}: model use")
     return sorted(reasons)

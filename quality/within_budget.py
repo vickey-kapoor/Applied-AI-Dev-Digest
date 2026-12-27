@@ -29,7 +29,7 @@ PAID_CALL = re.compile(
 # text, token ceilings and attempts cannot: the meter prices each request.
 UNPROVABLE = re.compile(
     r"openai|anthropic|API_KEY|BUDGET|budget|ModelBudget|max_retries|call_json|completions|"
-    r"confirm.paid|\bsummarize_release\b|\brank_\w+\(|kv_client|"
+    r"confirm.paid|\bsummarize_release\b|\brank_\w+\(|kv_client|KV_REST|"
     r"\bgpt-|__import__|importlib|getattr|setattr|globals|\bexec\(|\beval\(|sys\.modules",
     re.IGNORECASE,
 )

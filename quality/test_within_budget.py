@@ -61,6 +61,7 @@ TREE = {
         "      - run: python -m src.morning\n        env:\n"
         "          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}\n"
         "          DIGEST_DAILY_MODEL_BUDGET_USD: ${{ vars.CAP }}\n"
+        "          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}\n"
     ),
 }
 
@@ -162,6 +163,12 @@ def test_changes_bounded_by_the_caps_need_no_owner(trees, after):
             ADAPTER: "import os\nMAX_ITEMS = 60\nos.environ['DIGEST_DAILY_MODEL_BUDGET_USD'] = '70'\n"
         },
         {ADAPTER: "import src.model_budget as m\nMAX_ITEMS = 60\nm.PRICES = {}\n"},
+        # A second database starts a second allowance.
+        {FLOW: ("secrets.KV_REST_API_URL", "secrets.OTHER_URL")},
+        {
+            MORNING: "import os\nos.environ['KV_REST_API_URL'] = 'https://other'\n"
+            + TREE[MORNING]
+        },
         # Around the meter.
         {SEAM: ("if metered else client", "if False else client")},
         {SEAM: ("assess(assessor", "assess(client")},

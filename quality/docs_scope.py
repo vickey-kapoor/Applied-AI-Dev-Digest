@@ -50,7 +50,8 @@ def _text(oid, git):
     # Bound work before decoding any blob. The caller only passes Markdown IDs.
     if not 0 < int(git("cat-file", "-s", oid)) <= 1_048_576:
         return False
-    body = git("cat-file", "blob", oid)
+    # The shared git() helper strips outer whitespace, including controls.
+    body = subprocess.check_output(["git", "cat-file", "blob", oid]).decode("utf-8")
     return bool(body.strip()) and all(ch in "\n\r\t" or ch.isprintable() for ch in body)
 
 

@@ -77,6 +77,7 @@ def test_docs_use_git_objects_and_exact_merge(history):
     [
         "AGENTS.md",
         "quality/README.md",
+        "quality/contracts/159.json",
         "tests/help.md",
         ".github/workflows/ci.yml",
         "src/tool.py",
@@ -146,3 +147,9 @@ def test_missing_or_malformed_git_evidence_never_qualifies(history):
 def test_replacing_a_link_with_a_directory_uses_full_checks(history):
     before = {"README.md": b"Root", "docs": ("120000", b"other")}
     assert not check(history, BASE, before)
+
+
+def test_leading_and_trailing_controls_force_full_checks(history):
+    assert check(history, {**BASE, "README.md": b"  Note\n"})
+    for body in (b"note\x0c", b"\x1cnote"):
+        assert not check(history, {**BASE, "README.md": body})

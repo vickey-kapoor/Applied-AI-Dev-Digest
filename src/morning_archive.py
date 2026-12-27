@@ -521,7 +521,8 @@ def settle_previous_days(
     recent = {today - timedelta(days=back) for back in range(1, SETTLE_DAYS + 1)}
     # An open day never expires, so no outage is too long to settle it.
     opened = {day for day in open_days(namespace) if day < today}
-    for day in sorted({*missing_days(namespace, archive), *opened, *recent}):
+    lost = {day for day in missing_days(namespace, archive) if day < today}
+    for day in sorted(lost | opened | recent):
         remember_other_delivery(namespace, day)
         settle = partial(
             settle_day, namespace, day, archive, today=today, now=now, run_id=run_id

@@ -11,6 +11,7 @@ from src.fetchers.blog_adapter import curated_blog_adapters
 
 _SOURCE_STATES = {
     "confirmed",
+    "degraded",
     "fetch_failed",
     "evidence_failed",
     "storage_failed",

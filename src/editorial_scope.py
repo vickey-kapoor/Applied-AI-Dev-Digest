@@ -17,7 +17,7 @@ class Exclusion(str, Enum):
 
 
 EXCLUSIONS = {
-    Exclusion.MODEL: "Generic model announcement without a documented engineering capability, technique or actionable experiment.",
+    Exclusion.MODEL: "Model announcement with neither documented developer access now nor a documented engineering capability, technique or actionable experiment.",
     Exclusion.BUSINESS: "Market trends, funding, valuations, acquisitions or partnerships.",
     Exclusion.CONSUMER: "Consumer AI features without a developer-facing change.",
     Exclusion.MARKETING: "Marketing or promotional claims without a substantive technical contribution.",
@@ -36,8 +36,15 @@ separate documented engineering contribution.
 """
     + "\n".join(f"- {key.value}: {rule}" for key, rule in EXCLUSIONS.items())
     + """
-Otherwise set exclusion to null. A model launch needs primary evidence of a
-specific implementable capability, technique or experiment. A benchmark
+Otherwise set exclusion to null. A model launch qualifies by itself when the
+source documents that developers can use the model right away, through an API
+or as downloadable open weights. Treat that launch as substantive, use
+research-tools if no other domain fits, and score its experiment at least 1,
+because developers can compare it with the model they use now. A waitlist, a
+future date, a consumer app or subscription, or an unspecified claim of
+availability is not developer access. Without that access, a launch needs
+primary evidence of a specific implementable capability, technique or
+experiment. A benchmark
 needs a documented method, test setup or reproducibility artifacts.
 Use null domain for unrelated material. Never treat buzzwords as evidence.
 For a positive evidence score, copy one continuous technical passage of

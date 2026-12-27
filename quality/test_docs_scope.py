@@ -108,7 +108,7 @@ def test_mixed_unsafe_or_consumed_markdown_uses_full_checks(history, path):
         b"NUL\x00byte",
         b"invalid\xff",
         b"escape\x1b",
-        b"x" * 1_048_577,
+        pytest.param(b"x" * 1_048_577, id="over-1-MiB"),
         ("100755", b"#!/bin/sh"),
         ("120000", b"../src/tool.py"),
         ("160000", "a" * 40),

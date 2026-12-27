@@ -1,5 +1,6 @@
 """Exercise the controller's spending decision on real, disposable Git trees."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -153,11 +154,24 @@ def test_cost_equivalence_cannot_exempt_its_own_changes(assess):
 
 
 def test_controller_can_verify_plain_runner_without_local_yaml(assess, monkeypatch):
+    # The test environment may supply yaml through PYTHONPATH, which -I ignores.
+    for interpreter in (sys.executable, "/usr/bin/python3"):
+        try:
+            probe = subprocess.run(
+                [interpreter, "-I", "-c", "import yaml"],
+                env={},
+                capture_output=True,
+                timeout=4,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0:
+            break
+    else:
+        pytest.fail("The positive control needs an isolated interpreter with PyYAML")
+
     monkeypatch.setitem(sys.modules, "yaml", None)
-    # Exercise the isolated interpreter without assuming a host-specific path.
-    monkeypatch.setattr(
-        "cost_equivalence._SYSTEM_PYTHON", sys.executable, raising=False
-    )
+    monkeypatch.setattr("cost_equivalence._SYSTEM_PYTHON", interpreter, raising=False)
     note = WORKFLOW.replace("ubuntu-latest", "ubuntu-latest # annotation")
     assert assess({FLOW: WORKFLOW}, {FLOW: note}) == []
     for source in (

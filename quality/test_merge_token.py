@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 import publication_pr
 import recheck
 
@@ -130,6 +132,8 @@ def test_dispatched_evidence_and_late_reviews_start_the_sweep():
     assert "continue-on-error: true" in quality
     late = (WORKFLOWS / "review-finished.yml").read_text()
     assert "comment.user.login == 'chatgpt-codex-connector[bot]'" in late
+    condition = yaml.safe_load(late)["jobs"]["sweep"]["if"]
+    assert "\n" not in condition
     # The state is JSON, so either spacing is valid.
-    assert '"status":"completed"' in late and '"status": "completed"' in late
+    assert '"status":"completed"' in condition and '"status": "completed"' in condition
     assert "checkout" not in late and "recheck-quality.yml/dispatches" in late

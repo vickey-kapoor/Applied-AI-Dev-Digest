@@ -8,7 +8,11 @@ permissions:
   actions: write
 jobs:
   sweep:
-    if: github.event.issue.pull_request && github.event.issue.state == 'open' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]' && (contains(github.event.comment.body, '"status":"completed"') || contains(github.event.comment.body, '"status": "completed"'))
+    if: >-
+      github.event.issue.pull_request
+      && github.event.issue.state == 'open'
+      && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+      && (contains(github.event.comment.body, '"status":"completed"') || contains(github.event.comment.body, '"status": "completed"'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

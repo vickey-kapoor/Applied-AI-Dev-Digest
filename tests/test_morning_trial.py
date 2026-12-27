@@ -92,6 +92,12 @@ def test_trial_refuses_foreign_invocations_and_a_telegram_credential(world):
     world.fetches.assert_not_called()
 
 
+def test_trial_is_refused_once_its_months_are_over(world):
+    world.at(4, 30, days=60)
+    assert trial(world, "prepare")["status"] == "trial_month_closed"
+    world.fetches.assert_not_called()
+
+
 def test_trial_cannot_obtain_a_sender(world, monkeypatch):
     from src import morning_trial
 

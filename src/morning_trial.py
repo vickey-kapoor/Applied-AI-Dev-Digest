@@ -6,8 +6,9 @@ reach the live delivery claims, and no Telegram or repository write credential. 
 never records a day in the archive.
 
 It is off unless DIGEST_MORNING_TRIAL is `on` and the morning sender is not
-selected. Preparation makes paid model calls under the same two required caps, but
-its spending record is in the rehearsal database, separate from the live one.
+selected. Preparation makes paid model calls under the same daily cap. Its spending
+record is in the rehearsal database, so src/trial_share.py splits the monthly limit
+between trials and the live digest.
 """
 
 import argparse
@@ -24,6 +25,7 @@ from src.morning_prepare import collect, prepare, recover
 from src.morning_runtime import ACTIVE, TRIAL_NAMESPACE, Runtime, today
 from src.preparation_state import read_preparation
 from src.shadow_redis_readiness import SHADOW_IDENTITY_KEY
+from src.trial_share import apply_monthly_share, trial_month
 
 TRIAL_SWITCH = "DIGEST_MORNING_TRIAL"
 IDENTITY = "SHADOW_REDIS_EXPECTED_IDENTITY"
@@ -54,6 +56,9 @@ def run(stage: str, runtime: Runtime, env: Mapping[str, str]) -> dict:
     """Refuse before any storage, network or model access unless switched on."""
     if env.get(TRIAL_SWITCH) != "on" or env.get(SWITCH) == ACTIVE:
         return {"stage": stage, "status": "trial_inactive"}
+    if not trial_month(runtime.now()):
+        # Later months belong to the live digest alone. See src/trial_share.py.
+        return {"stage": stage, "status": "trial_month_closed"}
     if runtime.trusted is not True:
         return {"stage": stage, "status": "untrusted_invocation"}
     unexpected = sorted(runtime.credentials - _NEEDED[stage])
@@ -73,7 +78,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
-        report = run(stage, from_environment(env), env)
+        runtime = from_environment(env)
+        apply_monthly_share(runtime.now(), trial=True)
+        report = run(stage, runtime, env)
     except Exception as error:
         report = {
             "stage": stage,

@@ -8,10 +8,10 @@ the listed months the live digest has the whole limit and trials are refused.
 
 import os
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from src.model_budget import MONTHLY_ENV
+from src.model_budget import _AMOUNT, MONTHLY_ENV
 
 TRIAL_MONTHS = ("2026-12", "2027-01")
 TRIAL_SHARE_USD = Decimal("1.50")
@@ -27,11 +27,9 @@ def apply_monthly_share(now: datetime, *, trial: bool) -> None:
     """Lower this process's monthly cap to its own share. Never raise it."""
     if not trial_month(now):
         return
-    try:
-        cap = min(Decimal(os.environ.get(MONTHLY_ENV, "").strip()), TOGETHER_USD)
-    except InvalidOperation:
+    raw = os.environ.get(MONTHLY_ENV, "").strip()
+    if not _AMOUNT.fullmatch(raw):
         return  # Unset or malformed. The spending meter refuses it.
-    if not cap.is_finite():
-        return
+    cap = min(Decimal(raw), TOGETHER_USD)
     share = min(cap, TRIAL_SHARE_USD)
     os.environ[MONTHLY_ENV] = str(share if trial else cap - share)

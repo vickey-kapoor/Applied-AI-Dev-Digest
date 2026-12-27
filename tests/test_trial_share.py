@@ -26,9 +26,15 @@ def test_both_together_never_exceed_the_limit(monkeypatch, limit):
     assert trial + live == pytest.approx(min(float(limit), 7))
 
 
-@pytest.mark.parametrize("value", ["", "x", "NaN"])
-def test_malformed_limit_is_left_for_the_meter_to_refuse(monkeypatch, value):
-    assert share(monkeypatch, value, trial=True) == value
+@pytest.mark.parametrize("trial", [True, False])
+@pytest.mark.parametrize("value", ["", "x", "NaN", "Infinity", "7e0", "+7", "-1"])
+def test_malformed_limit_is_left_for_the_meter_to_refuse(monkeypatch, value, trial):
+    from src.model_budget import DAILY_ENV, BudgetRefused, configured_caps
+
+    monkeypatch.setenv(DAILY_ENV, "0.70")
+    assert share(monkeypatch, value, trial=trial) == value
+    with pytest.raises(BudgetRefused):
+        configured_caps()
 
 
 def test_later_months_give_the_live_digest_everything(monkeypatch):

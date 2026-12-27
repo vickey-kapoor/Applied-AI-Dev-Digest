@@ -15,7 +15,16 @@ def receipt(report):
         raise ValueError("Invalid revision")
     gates = {k[:3]: v for k, v in report["gates"].items()
              if re.fullmatch("G0[1-8]", k[:3]) and v in {"PASS", "BLOCKED", "FAIL"}}
-    if len(gates) != 8:
+    if report.get("path") == "docs":
+        ci = report.get("ci", {})
+        if (report["gates"].get("G04 evaluation") != "N/A"
+                or "calendar_correction" in report or not isinstance(ci, dict)
+                or set(ci) != {"run", "attempt", "artifact"}
+                or not all(type(value) is int and value > 0 for value in ci.values())):
+            raise ValueError("Invalid documentation evidence")
+        gates["G04"] = "N/A"
+        row.update(path="docs", ci=ci.copy())
+    if len(report["gates"]) != 8 or len(gates) != 8:
         raise ValueError("Incomplete gate set")
     row.update(pr=int(report["pr"]), policy=int(report["policy"]), advisory=True, gates=gates,
                failed=sorted({fingerprint(k) for k in report["failed"]}),

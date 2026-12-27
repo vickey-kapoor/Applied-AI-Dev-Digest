@@ -109,6 +109,9 @@ def same_event(a: "PreparationEvidence", b: "PreparationEvidence") -> bool:
     if not first or not second or _numbers(first) != _numbers(second):
         return False
     openings = [_opening(item.text) for item in (a, b)]
+    # A repeated headline can introduce different versions or prices.
+    if _numbers(openings[0]) != _numbers(openings[1]):
+        return False
     signals = [
         {match.casefold() for match in _FOLLOW_UP.findall(opening)}
         for opening in openings

@@ -89,7 +89,7 @@ def shortlist(evidence: Mapping[str, "PreparationEvidence"], limit: int) -> Shor
         for key, item in evidence.items()
     }
 
-    def order(key: str) -> tuple:
+    def order(key: str) -> tuple[bool, int, float, str]:
         item = evidence[key]
         return (
             len(item.text.split()) < _MIN_WORDS,
@@ -103,8 +103,8 @@ def shortlist(evidence: Mapping[str, "PreparationEvidence"], limit: int) -> Shor
     for key in sorted(evidence, key=order):
         source = _source(evidence[key])
         turns[source] = turns.get(source, 0) + 1
-        thin, *rest = order(key)
-        queue.append((thin, turns[source], *rest))
+        thin, score, recency, revision = order(key)
+        queue.append((thin, turns[source], score, recency, revision))
     queue.sort()
     keys = [entry[-1] for entry in queue]
     return Shortlist(

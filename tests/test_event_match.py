@@ -163,3 +163,14 @@ def test_only_titled_copies_with_shared_detail_match():
     assert len(assessed([lab, copy])[0]) == 1
     assert len(assessed([lab, other])[0]) == 2
     assert len(assessed([lab, stock])[0]) == 2
+
+
+def test_delivery_suppresses_only_the_matching_release_in_the_opening():
+    """A shared headline cannot turn a later version into a delivered copy."""
+    opening = "The latest agent runtime version {} ships with improved tracing."
+    original = source(1, LAB, f"{TITLE}\n{opening.format('2.1')}\n{BODY}")
+    copy = source(2, COPY, f"{TITLE}\n{opening.format('2.1')}\n{BODY} More detail.")
+    update = source(3, COPY + "-new", f"{TITLE}\n{opening.format('2.2')}\n{BODY}")
+
+    seen, _ = assessed([original, copy, update], delivered=[LAB])
+    assert seen == [update.revision]

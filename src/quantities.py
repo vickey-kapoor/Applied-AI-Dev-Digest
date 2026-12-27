@@ -160,11 +160,34 @@ def _count_value(raw: str) -> Decimal | None:
     return Decimal(_WORDS.index(prefix) * 100 + remainder)
 
 
+# "Qwen3.8-27B" and "Gemma-3-12B" name a model. The hyphen before the size is
+# not a range, unlike "3-7B models", where the text before it is only a number.
+_SIZED_MODEL = re.compile(
+    r"(?<![\w.-])(?P<name>[a-z][\w.]*(?:-[\w.]+)*-)(?P<size>\d+(?:\.\d+)?[kmbt])"
+    r"(?P<variant>(?:-\w+(?:\.\w+)*)*)(?!\w)"
+)
+
+
+def _sized_models(text: str):
+    """Yield each sized model name with the value of its size."""
+    for match in _SIZED_MODEL.finditer(text):
+        if match["name"][-2].isdigit():
+            size = match["size"]
+            value = _value(size[:-1], size[-1])
+            if value is not None:
+                yield match, value
+
+
 def _specs(original: str):
     """Yield complete spans, including optional rates and price denominators."""
     text = original.lower()
     pos = 0
+    sized = {match.start("size"): match.end("size") for match, _ in _sized_models(text)}
     while number := _NUMBER.search(text, pos):
+        if number.start("number") in sized:
+            # quantities() binds this size to the complete model name.
+            pos = sized[number.start("number")]
+            continue
         pos = number.end()
         scale, unit, end = _suffix(text, pos)
         denominator = None
@@ -219,6 +242,15 @@ def quantities(clause: str):
     # independently so they cannot consume the context of a total
     # measurement, as in "Memory: 3 pages totaling 12 KB".
     spans = []
+    for match, value in _sized_models(text.lower()):
+        yield Quantity(value, "count", frozenset())
+        # A full name also supports its shorter forms: Qwen4-35B-A3B is a
+        # Qwen4-35B. Every form of a claimed name must appear in the source.
+        name = match["name"] + match["size"]
+        yield Quantity(value, f"model:{name}", frozenset())
+        for part in match["variant"].split("-")[1:]:
+            name += "-" + part
+            yield Quantity(value, f"model:{name}", frozenset())
     for start, end, spec in _specs(text):
         if spec is not None and spec[1].startswith("literal:"):
             value, unit, denominator = spec

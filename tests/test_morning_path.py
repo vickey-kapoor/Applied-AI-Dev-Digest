@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.memory_redis import writes
 from tests.morning_support import World
 
 
@@ -296,3 +297,36 @@ def test_delivery_stages_cannot_obtain_a_paid_client(world, monkeypatch, stage):
     world.run(stage)
     with pytest.raises(RuntimeError):
         received[0].model_client()
+
+
+def test_nothing_is_sent_without_lasting_evidence(world):
+    """A brief that nothing can archive later must not be sent."""
+    world.ready()
+    for key in list(world.redis.values):
+        if key.startswith("archive:evidence:"):
+            del world.redis.values[key]
+    healthy = world.redis.fail
+    world.redis.fail = writes("archive:evidence:")
+    refused = world.run("deliver")
+    assert refused["status"] not in {"delivered", "ambiguous_delivery"}
+    world.post.assert_not_called()
+    assert world.redis.claim(world.day) is None
+    # The same morning can still send once the record can be written.
+    world.redis.fail = healthy
+    assert world.run("deliver")["status"] == "delivered"
+
+
+def test_a_send_that_nothing_archived_survives_any_outage(world, monkeypatch):
+    from src import morning_deliver
+
+    world.ready()
+    with monkeypatch.context() as patch, pytest.raises(SystemExit):
+        patch.setattr(morning_deliver, "settle_today", Mock(side_effect=SystemExit))
+        world.run("deliver")
+    for key in list(world.redis.values):
+        if key in world.redis.expiring:
+            del world.redis.values[key]
+    assert world.at(8, 10, days=20).run("archive")["status"] == "archived"
+    row = json.loads(world.archived())["digests"][0]
+    assert (row["date"], row["delivery_status"]) == ("2026-12-15", "delivered")
+    assert world.post.call_count == 1

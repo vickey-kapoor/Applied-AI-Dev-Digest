@@ -13,6 +13,7 @@ from src.fenced_delivery import deliver_with_intent
 from src.missed_day import read_missed
 from src.morning_archive import (
     day_is_closed,
+    keep_day_evidence,
     read_selection_history,
 )
 from src.morning_runtime import (
@@ -47,12 +48,14 @@ def _history(
         # Both ledgers were read before the claim. The fence reader has just
         # confirmed that this attempt still owns the day.
         return DeliveryHistory.CLEAR
-    return (
-        DeliveryHistory.TERMINAL
-        if day_is_closed(day, runtime.archive, runtime.legacy_ledger)
-        or _repeats_a_delivery(runtime, day)
-        else DeliveryHistory.CLEAR
-    )
+    if day_is_closed(
+        day, runtime.archive, runtime.legacy_ledger
+    ) or _repeats_a_delivery(runtime, day):
+        return DeliveryHistory.TERMINAL
+    # Nothing may be sent that a later run could not archive. A failure here
+    # stops the attempt before the claim.
+    keep_day_evidence(NAMESPACE, day)
+    return DeliveryHistory.CLEAR
 
 
 def _closed_status(day: date) -> str:

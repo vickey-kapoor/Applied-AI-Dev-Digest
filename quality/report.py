@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 
 import correction
-from reviews import decision
+from reviews import DEPENDABOT, decision, threads_clear, version_update
 from compare import compare
 from measure import digest
 from plan import LESSONS, POLICY
@@ -82,7 +82,13 @@ def review(number, head, base, *, codex=False):
     if any(row["state"] == "CHANGES_REQUESTED" for row in effective.values()):
         return "BLOCKED", "changes requested"
     if codex:
-        return decision(pr, effective, comments)
+        result = decision(pr, effective, comments)
+        # Codex does not review Dependabot. Exact version updates need none.
+        if (result[1] == "Waiting for Codex review" and pr["user"].get("id") == DEPENDABOT
+                and version_update(pr, base, api(f"/pulls/{number}/commits?per_page=100"))
+                and threads_clear(number, False)):
+            return "PASS", pr["html_url"]
+        return result
     current = [r for r in reviews if r["commit_id"] == head and
                r["user"]["login"] == "chatgpt-codex-connector[bot]"]
     for item in effective.values():
@@ -120,6 +126,11 @@ def headline(gates):
         yield name, ("FAIL" if "FAIL" in results else "PASS" if set(results) == {"PASS"} else "BLOCKED")
 
 
+def blocking(r):
+    return {name: state for name, state in r["gates"].items()
+            if state != ("N/A" if name == "G04 evaluation" and r.get("path") == "docs" else "PASS")}
+
+
 def review_help(r):
     if r["gates"].get("G07 review") == "PASS":
         return []
@@ -128,7 +139,7 @@ def review_help(r):
     run = f"https://github.com/{r['repo']}/actions/runs/{r['run']}"
     if job:
         run += f"/job/{job}"
-    if any(v != "PASS" for k, v in r["gates"].items() if not k.startswith("G07")):
+    if any(not k.startswith("G07") for k in blocking(r)):
         return ["", "Address the failing checks below and run all checks on the updated branch."]
     if r["review"] == "stale revision":
         return ["", f"Update [PR #{r['pr']}]({link}) from main and run all checks on the new revision."]
@@ -141,7 +152,7 @@ def review_help(r):
 
 
 def render(r):
-    lines = r["changed_lines"]
+    lines = r.get("changed_lines", {})
     count = f"{lines.get('hit', 0)}/{lines.get('total', 0)}"
     rows = ["# Quality evidence · report only", "",
             f"**{r['decision']}** · required on this head: **Python tests** and **verified-quality**.",
@@ -149,13 +160,26 @@ def render(r):
             "", f"Base `{r['base']}`  ",
             f"Head `{r['head']}`  ", f"Tested `{r['candidate']}`", "",
             "| Gate | Result |", "|---|---|"]
-    rows += [f"| {name} | {state} |" for name, state in headline(r["gates"])]
-    blocked = [f"{name} ({state})" for name, state in r["gates"].items() if state != "PASS"]
+    docs = r.get("path") == "docs"
+    summary = r["gates"].items() if docs else headline(r["gates"])
+    rows += [f"| {name} | {state} |" for name, state in summary]
+    blocked = [f"{name} ({state})" for name, state in blocking(r).items()]
     if blocked:
         rows += ["", "**Blocking gates** · " + ", ".join(blocked)]
+    if r.get("lesson_issue"):
+        rows += ["", "Regression evidence · " + r["lesson_issue"]]
     rows += review_help(r)
+    if docs:
+        ci = f"https://github.com/{r['repo']}/actions/runs/{r['ci']['run']}/attempts/{r['ci']['attempt']}"
+        rows += ["", f"Independent review · {r['review']}",
+                 f"Documentation only · [Python tests]({ci}) passed {r['counts'][0]['passed']} cases once, "
+                 "including governance and historical regressions.",
+                 "Both static checks agreed. No executable or evaluation inputs changed. "
+                 "Coverage and offline evaluations were not run.",
+                 "", "See tests.json for individual outcomes and decision.json for replay evidence."]
+        return "\n".join(rows) + "\n"
     rows += ["", f"Independent review · {r['review']}",
-             f"Owner review required · {r['scope']['owner_review']}",
+             "Owner approval for cost · " + (", ".join(r["scope"].get("cost") or []) or "not needed"),
              f"Existing harness files changed · {len(r['changed_harness'])}",
              f"New static findings · {sum(map(len, r['new_static'].values()))}",
              "", "## Test comparison", "",
@@ -198,8 +222,16 @@ def main():
     inputs = [folder / f"{side}.json" for side in ("base", "candidate")]
     a, b = [json.loads(p.read_text()) for p in inputs]
     number = int(env.get("PR_NUMBER") or 0)
-    r = compare(base, head, candidate, a, b)
-    pin = correction.pair(base, candidate, number, head, a, b)
+    if any(side.get("path") == "docs" for side in (a, b)):
+        from docs_report import assemble
+
+        r, tested = assemble(base, head, candidate, number, a, b, folder, api)
+        inputs.append(folder / "tests.json")
+        pin = None
+    else:
+        r = compare(base, head, candidate, a, b)
+        tested = b["cases"]
+        pin = correction.pair(base, candidate, number, head, a, b)
     if pin:
         frozen = r
         expected = {"G03 tests": "FAIL"} if pin == correction.BOTH else {}
@@ -210,6 +242,7 @@ def main():
             raise ValueError("Unrelated frozen gate failure")
         a, b = a["calendar_replay"], b["calendar_replay"]
         r = compare(base, head, candidate, a, b)
+        tested = b["cases"]
         r.update(calendar_correction=pin, frozen_counts=frozen["counts"],
                  frozen_gates=frozen["gates"], frozen_failed=frozen["failed"])
     repo = env["GITHUB_REPOSITORY"]
@@ -233,11 +266,11 @@ def main():
             r["report_job"] = int(job["id"])
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError):
             pass  # An unavailable deep link falls back to the run.
-    r["history"] = feedback(previous(), b["cases"], number, POLICY["max_fix_rounds"], head, r["gates"])
+    r["history"] = feedback(previous(), tested, number, POLICY["max_fix_rounds"], head, r["gates"])
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"
     r["decision"] = ("FAIL" if "FAIL" in r["gates"].values() else
-                     "BLOCKED" if set(r["gates"].values()) != {"PASS"}
+                     "BLOCKED" if blocking(r)
                      else "PASS")
     (folder / "decision.json").write_text(json.dumps(r, indent=2, allow_nan=False))
     (folder / "report.md").write_text(render(r))

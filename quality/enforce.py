@@ -6,10 +6,15 @@ import correction
 from measure import git
 from plan import POLICY
 from report import api, review
-from routine import LEDGER, additions, routine
+from reviews import lineage
+from routine import spending
 
 CONTEXT = "verified-quality"
 REQUIRED = {CONTEXT, "Python tests"}
+# A branch update made by the recheck starts its checks through a dispatch.
+EVENTS = ("pull_request", "workflow_dispatch")
+APPROVAL = "approve-cost.yml"
+ENVIRONMENT = "cost-approval"
 
 
 def require(ok, reason):
@@ -18,13 +23,27 @@ def require(ok, reason):
 
 
 def validate(report, record, run, *, protected=False):
-    require(run["conclusion"] == "success" and run["event"] == "pull_request",
+    require(run["conclusion"] == "success" and run["event"] in EVENTS,
             "Unsuccessful or non-PR run")
-    require(record["policy"] == POLICY["version"] and report["decision"] == "PASS"
-            and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
+    expected = {f"G0{i}": "PASS" for i in range(1, 9)}
+    docs = record.get("path") == "docs"
+    if docs:
+        expected["G04"] = "N/A"
+    require(record.get("path") == report.get("path")
+            and record["policy"] == POLICY["version"] and report["decision"] == "PASS"
+            and record["gates"] == expected
             and not record["failed"] and report["scope"]["owner_review"] is protected
-            and report["history"]["status"] == "PASS" and not report["history"]["escalate"]
-            and (protected or report["changed_harness"] in ([], [LEDGER])), "Missing or unsuccessful evidence")
+            and report["history"]["status"] == "PASS" and not report["history"]["escalate"],
+            "Missing or unsuccessful evidence")
+    if docs:
+        require(run["event"] == "pull_request" and not protected and report["contract"] is None
+                and record["ci"] == report["ci"] and not record["fixed"]
+                and not record["coverage"] and not record["metrics"]
+                and len(record["counts"]) == 1 and record["counts"][0]["passed"] > 0
+                and not any(record["counts"][0].get(k) for k in ("failure", "error", "skipped"))
+                and {"base.json", "candidate.json", "tests.json"} <= record["digests"].keys(),
+                "Incomplete documentation evidence")
+        return
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
@@ -42,11 +61,15 @@ def current(record, repo):
     # A report-only rerun can reuse a successful security job from a prior attempt.
     jobs = api(f"/actions/runs/{record['run']}/jobs?filter=latest&per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]), "Incomplete job history")
-    security, = [job for job in jobs["jobs"] if job["name"] == "security"]
-    require(security["run_id"] == record["run"] and security["head_sha"] == record["head"]
-            and 1 <= security["run_attempt"] <= record["attempt"]
-            and security["status"] == "completed" and security["conclusion"] == "success",
-            "Security check missing, stale or unsuccessful")
+    required = ["security"]
+    if record.get("path") == "docs":
+        required.extend(["measure (base)", "measure (candidate)"])
+    for name in required:
+        job, = [row for row in jobs["jobs"] if row["name"] == name]
+        require(job["run_id"] == record["run"] and job["head_sha"] == record["head"]
+                and 1 <= job["run_attempt"] <= record["attempt"]
+                and job["status"] == "completed" and job["conclusion"] == "success",
+                f"{name} missing, stale or unsuccessful")
     require(review(record["pr"], record["head"], record["base"], codex=True)[0] == "PASS",
             "No current independent approval")
     return pr
@@ -60,6 +83,12 @@ def inspect_tree(record, contract):
     require([p["sha"] for p in commit["parents"]] == [base, head]
             and commit["tree"]["sha"] == record["tree"] == git("rev-parse", head + "^{tree}"),
             "Integration tree mismatch")
+    if record.get("path") == "docs":
+        from docs_scope import docs_paths
+
+        # The synthetic merge is not in a default-branch checkout. Its parents
+        # and tree were checked above using GitHub's own Git object.
+        require(contract is None and docs_paths(base, head, git), "Not a documentation-only change")
     paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
                                      base, head]).decode().split("\0")[:-1]
     if record.get("pr") == correction.PR or "calendar_correction" in record:
@@ -67,21 +96,17 @@ def inspect_tree(record, contract):
         require(record.get("pr") == correction.PR and pin
                 and pin == record.get("calendar_correction"), "Calendar evidence mismatch")
         return True  # Protected, always requires independent review and manual merge.
-    changed = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
-                  base, head, "--", "tests", "quality", "evals", "pytest.ini")
-    added = additions(paths, base, head, record["pr"], git)
-    if not routine(paths, contract, changed.splitlines(), added=added, protected=POLICY["protected"],
-                   fixed=set(record["fixed"])):
-        return True
-    for path in paths:
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D", base, head).splitlines()
+    protected = bool(spending(base, head, POLICY["cost"], git))
+    for path in set(paths) - set(deleted):
         require(git("ls-tree", head, "--", path).startswith("100644 blob "), "Unsafe file type")
     if contract is None:
-        return False
+        return protected
     form = contract["path"]
     require(not git("ls-tree", base, "--", form)
             and json.loads(git("show", head + ":" + form)) == {k: v for k, v in contract.items() if k != "path"},
             "Contract mismatch")
-    return False
+    return protected
 
 
 def strict(rules):
@@ -111,8 +136,24 @@ def enroll(pr, head):
             "GitHub did not accept auto-merge")
 
 
+def approval_runs(number, heads):
+    """Requests on main for these exact heads. The run title carries the PR and head."""
+    titles = {f"Cost approval for PR #{number} at {head}" for head in heads}
+    runs = []
+    for page in range(1, 11):  # GitHub returns at most 1000 filtered runs.
+        found = api(f"/actions/workflows/{APPROVAL}/runs?event=workflow_dispatch&branch=main&per_page=100&page={page}")
+        runs += found["workflow_runs"]
+        if len(runs) >= found["total_count"] or not found["workflow_runs"]:
+            break
+    # A missing run could hold a rejection, so an older approval must not decide.
+    require(len(runs) >= found["total_count"], "Incomplete approval history")
+    return [run for run in runs
+            if run["display_title"] in titles and run["head_branch"] == "main"
+            and run["event"] == "workflow_dispatch" and run["path"] == ".github/workflows/" + APPROVAL]
+
+
 def owner_approved(pr, record):
-    """Only a head-bound owner action can opt sensitive work into squash."""
+    """Only an owner action bound to these changes can approve a cost."""
     owner = pr.get("base", {}).get("repo", {}).get("owner", {})
     if owner.get("type") != "User" or not owner.get("id"):
         return False
@@ -120,7 +161,14 @@ def owner_approved(pr, record):
     def human(actor):
         return (actor or {}).get("type") == "User" and actor.get("id") == owner["id"]
 
-    number, head = record["pr"], record["head"]
+    number = record["pr"]
+    # Merging main leaves the approved changes as they were.
+    heads = lineage(record["head"])
+    for run in approval_runs(number, heads):  # Newest first.
+        decisions = [row for row in api(f"/actions/runs/{run['id']}/approvals")
+                     if any(e["name"] == ENVIRONMENT for e in row["environments"]) and human(row["user"])]
+        if decisions:
+            return all(row["state"] == "approved" for row in decisions)
     if pr["user"]["id"] != owner["id"]:
         reviews = api(f"/pulls/{number}/reviews?per_page=100")
         if len(reviews) >= 100:
@@ -130,12 +178,13 @@ def owner_approved(pr, record):
                     "APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
                 if review_item["state"] == "CHANGES_REQUESTED":
                     return False
-                if (review_item["state"] == "APPROVED" and review_item["commit_id"] == head
+                if (review_item["state"] == "APPROVED" and review_item["commit_id"] in heads
                         and not review_item.get("performed_via_github_app")):
                     return True
                 break  # A stale review cannot decide the new head. Check the label.
-    label = "squash-" + head
-    if label not in {item["name"] for item in pr["labels"]}:
+    present = {item["name"] for item in pr["labels"]}
+    label = next(("squash-" + head for head in heads if "squash-" + head in present), None)
+    if label is None:
         return False
     events = api(f"/issues/{number}/events?per_page=100")
     if len(events) >= 100:
@@ -172,14 +221,19 @@ def enforce(report, record, run, repo, mode):
         pr = current(record, repo)
         squash_only(pr)
         require(not protected or owner_approved(pr, record),
-                "Protected status requires current owner authorization")
+                "A cost change requires current owner authorization")
         eligible = mode == "merge" and record["pr"] != correction.PR
         require(eligible or not protected or not pr.get("auto_merge"), "Manual merge only")
         latest = api(f"/actions/runs/{record['run']}")
         require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",
                 "Superseded run")
-        if eligible:
+        if record.get("path") == "docs":
+            from docs_report import verify_ci
+
+            require(verify_ci(report, api), "Missing or superseded Python tests")
+        if eligible or record.get("path") == "docs":
             require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
+        if eligible:
             ready = current(record, repo)
             squash_only(ready)
             require(not protected or owner_approved(ready, record), "Owner authorization changed")

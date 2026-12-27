@@ -4,14 +4,10 @@ import json
 import os
 import re
 
-from history import fingerprint
+from lesson_proof import lesson_issue, selected
 from measure import git, digest
-from routine import additions, routine
+from routine import additions, corpora_retained, patch, spending, tests_retained
 from plan import LESSONS, POLICY, ROOT, plan
-
-
-def selected(cases, name):
-    return {k: v for k, v in cases.items() if k.split("::")[-1].split("[")[0] == name}
 
 
 def replay(before, after, name, *, governance=False):
@@ -100,7 +96,8 @@ def compare(base, head, candidate, a, b):
     paths = git("diff", "--no-renames", "--name-only", base, candidate).splitlines()
     scope = plan(paths)
     contract = contract_for(base, candidate)
-    added = additions(paths, base, candidate, int(os.environ.get("PR_NUMBER") or 0), git)
+    number = int(os.environ.get("PR_NUMBER") or 0)
+    added = additions(paths, base, candidate, number, git)
     lessons = {row["id"]: replay(a["cases"], b["cases"], row["test"],
                                   governance=row["area"] == "governance") for row in [*LESSONS, *added]}
     mapped = {name: replay(a["cases"], b["cases"], name, governance=contract["kind"] == "governance")
@@ -115,9 +112,14 @@ def compare(base, head, candidate, a, b):
               for k in ("lint", "types", "format")}
     touched = git("diff", "--no-renames", "--name-only", "--diff-filter=MDT",
                   base, candidate, "--", "tests", "quality", "evals", "pytest.ini").splitlines()
+    deleted = git("diff", "--no-renames", "--name-only", "--diff-filter=D",
+                  base, candidate).splitlines()
     fixed = [k for k, v in a["cases"].items() if v == "failure" and b["cases"].get(k) == "passed"]
-    scope["owner_review"] = not routine(paths, contract, touched, added=added,
-                                        protected=POLICY["protected"], fixed={fingerprint(k) for k in fixed})
+    scope["cost"] = spending(base, candidate, POLICY["cost"], git)
+    scope["owner_review"] = bool(scope["cost"])
+    issue = lesson_issue(paths, touched, added, a, b) if number else None
+    retained = tests_retained(patch(base, candidate, git), deleted) and corpora_retained(
+        base, candidate, git) and issue is None
     same = (all(a[k] == b[k] for k in ("python", "packages", "inputs", "base", "candidate"))
             and a["base"] == a["revision"] == base and b["candidate"] == b["revision"] == candidate
             and a["cases"].keys() <= b["cases"].keys()
@@ -129,7 +131,7 @@ def compare(base, head, candidate, a, b):
         "G02 static": verdict(not any(static.values())),
         "G03 tests": verdict(b["pytest_exit"] == b["policy_exit"] == 0 and set(b["cases"].values()) == {"passed"}),
         "G04 evaluation": verdict(b["eval_exit"] == 0 and all(r[2] == "PASS" for r in results.values())),
-        "G05 regression": verdict(set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
+        "G05 regression": verdict(retained and set(lessons.values()) <= green and changed["status"] in {"N/A", "PASS"}
                                   and b["coverage"] - a["coverage"] >= POLICY["coverage_delta_minimum"]),
         "G06 security": "BLOCKED", "G07 review": "BLOCKED",
         "G08 evidence": "PASS" if same else "BLOCKED",
@@ -139,7 +141,7 @@ def compare(base, head, candidate, a, b):
                                                    if p.suffix in (".py", ".json")},
             "tree": git("rev-parse", candidate + "^{tree}"), "scope": scope,
             "contract": contract, "acceptance": mapped, "lessons": lessons, "gates": gates,
-            "changed_harness": touched, "metrics": results, "new_static": static,
+            "lesson_issue": issue, "changed_harness": touched, "metrics": results, "new_static": static,
             "coverage": [a["coverage"], b["coverage"]], "changed_lines": changed,
             "counts": [dict(Counter(o["cases"].values())) for o in (a, b)],
             "red_to_green": fixed,

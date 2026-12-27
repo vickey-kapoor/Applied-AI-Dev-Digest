@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  # Started by the recheck after it updates a branch.
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -14,6 +16,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BASE: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  CANDIDATE: ${{ github.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  DOCS_ELIGIBLE: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
+
 jobs:
   python:
     name: Python tests
@@ -24,6 +33,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: ${{ env.DOCS_ELIGIBLE == 'true' && '0' || '1' }}
           persist-credentials: false
 
       - name: Set up Python
@@ -33,6 +43,16 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      - name: Check documentation scope using the base policy
+        id: scope
+        if: env.DOCS_ELIGIBLE == 'true'
+        run: |
+          if git cat-file -e "$BASE:quality/docs_report.py" 2>/dev/null; then
+            mkdir "$RUNNER_TEMP/policy"
+            git archive "$BASE" quality | tar -x -C "$RUNNER_TEMP/policy"
+            python "$RUNNER_TEMP/policy/quality/docs_report.py" scope >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -40,4 +60,16 @@ jobs:
 
       # The suite mocks every network and OpenAI call, so no secrets are needed.
       - name: Run tests
+        if: steps.scope.outputs.docs != 'true'
         run: pytest
+      - name: Test documentation integration including governance and historical cases
+        if: steps.scope.outputs.docs == 'true'
+        run: |
+          python -m pip install -r "$RUNNER_TEMP/policy/quality/tools.txt"
+          python "$RUNNER_TEMP/policy/quality/docs_report.py" "$RUNNER_TEMP/tests.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.scope.outputs.docs == 'true'
+        with:
+          name: docs-tests-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tests.json
+          if-no-files-found: error

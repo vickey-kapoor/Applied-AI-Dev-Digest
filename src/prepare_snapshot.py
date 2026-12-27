@@ -9,6 +9,9 @@ from src.collection_store import read_revision
 from src.daily_snapshot import read_snapshot
 from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
+from src.editorial_shortlist import NOT_ASSESSED, shortlist
+from src.event_match import is_secondary, same_event
+from src.model_budget import BudgetRefused
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
 
@@ -73,6 +76,17 @@ def decode_evidence(
 def _undelivered(
     evidence: dict[str, PreparationEvidence], delivered: Collection[str]
 ) -> dict[str, PreparationEvidence]:
+    return _resolve_events(evidence, delivered)[0]
+
+
+def _resolve_events(
+    evidence: dict[str, PreparationEvidence], delivered: Collection[str]
+) -> tuple[dict[str, PreparationEvidence], dict[str, dict[str, str]]]:
+    """Keep one source per undelivered event and explain every other revision.
+
+    A delivered event also blocks its copies at other URLs, but only while the
+    delivered revision is still in this frozen pool. The history holds IDs only.
+    """
     if (
         not isinstance(delivered, Collection)
         or isinstance(delivered, (str, bytes, dict))
@@ -85,20 +99,37 @@ def _undelivered(
     ):
         raise ValueError("Invalid delivered event history")
     delivered_ids = set(delivered)
-    representatives: dict[str, PreparationEvidence] = {}
-    # All revisions come from the primary-source collection path. Prefer
-    # untruncated evidence, then fuller text and a stable revision tie-break.
-    for source in sorted(
+    if any(source.canonical_id is None for source in evidence.values()):
+        raise ValueError("A canonical event identity is required when using history")
+    # Prefer the publisher over hosts that republish, then untruncated evidence,
+    # fuller text and a stable revision tie-break.
+    ordered = sorted(
         evidence.values(),
-        key=lambda item: (item.truncated, -len(item.text), item.revision),
-    ):
-        if source.canonical_id is None:
-            raise ValueError(
-                "A canonical event identity is required when using history"
-            )
-        if source.canonical_id not in delivered_ids:
-            representatives.setdefault(source.canonical_id, source)
-    return {source.revision: source for source in representatives.values()}
+        key=lambda item: (
+            is_secondary(item),
+            item.truncated,
+            -len(item.text),
+            item.revision,
+        ),
+    )
+    sent = [source for source in ordered if source.canonical_id in delivered_ids]
+    kept: list[PreparationEvidence] = []
+    explained: dict[str, dict[str, str]] = {}
+    for source in ordered:
+        for label, others in (
+            ("previously-delivered", sent),
+            ("duplicate-event", kept),
+        ):
+            match = next((other for other in others if same_event(source, other)), None)
+            if match is not None:
+                explained[source.revision] = {
+                    "reason": label,
+                    "matched": match.revision,
+                }
+                break
+        else:
+            kept.append(source)
+    return {source.revision: source for source in kept}, explained
 
 
 def prepare_snapshot(
@@ -110,6 +141,7 @@ def prepare_snapshot(
     draft: Callable[[PreparationEvidence], object],
     v2: bool = False,
     read_delivered_identities: Callable[[str], Collection[str]] | None = None,
+    assessment_limit: int | None = None,
 ) -> PreparationResult:
     """Assess the frozen pool and verify no more than two ranked drafts.
 
@@ -117,7 +149,8 @@ def prepare_snapshot(
     raise an exception on failed calls or malformed responses. The collection
     owner supplies completeness from source health for this frozen snapshot.
     With an archive reader, assess one representative per undelivered event and
-    fail when history or a canonical identity is unavailable.
+    fail when history or a canonical identity is unavailable. An assessment
+    limit bounds paid work and records every candidate left unassessed.
     """
     try:
         snapshot = read_snapshot(namespace, day)
@@ -142,6 +175,7 @@ def prepare_snapshot(
         draft=draft,
         v2=v2,
         read_delivered_identities=read_delivered_identities,
+        assessment_limit=assessment_limit,
     )
 
 
@@ -155,6 +189,7 @@ def prepare_evidence(
     draft: Callable[[PreparationEvidence], object],
     v2: bool,
     read_delivered_identities: Callable[[str], Collection[str]] | None,
+    assessment_limit: int | None = None,
 ) -> PreparationResult:
     """Apply the same policy to validated evidence without accessing storage."""
     reasons: dict[str, str] = {}
@@ -168,19 +203,21 @@ def prepare_evidence(
             status, "empty_collection", snapshot_id, editorial=editorial
         )
 
+    if assessment_limit is not None and editorial is None:
+        # Without a decision log the omissions would be silent.
+        return PreparationResult("failed", "assessment_failed", snapshot_id)
     if v2 and read_delivered_identities is None:
         return PreparationResult("failed", "event_history_unavailable", snapshot_id)
     if read_delivered_identities is not None:
         try:
-            original = evidence
             history = read_delivered_identities(namespace)
-            evidence = _undelivered(original, history)
-            for key in original.keys() - evidence.keys():
-                reasons[key] = (
-                    "previously-delivered"
-                    if original[key].canonical_id in history
-                    else "duplicate-event"
-                )
+            evidence, explained = _resolve_events(evidence, history)
+            reasons.update({key: row["reason"] for key, row in explained.items()})
+            if editorial is not None and explained:
+                # Lets a reviewer check every merge against the kept source.
+                editorial["event_matches"] = {
+                    key: row["matched"] for key, row in explained.items()
+                }
         except Exception:
             return PreparationResult("failed", "event_history_unavailable", snapshot_id)
         if not evidence:
@@ -190,6 +227,16 @@ def prepare_evidence(
             )
 
     try:
+        if editorial is not None and assessment_limit is not None:
+            chosen = shortlist(evidence, assessment_limit)
+            reasons.update(dict.fromkeys(chosen.omitted, NOT_ASSESSED))
+            editorial["shortlist"] = {
+                "limit": assessment_limit,
+                "available": len(evidence),
+                "assessed": len(chosen.selected),
+                "omitted": chosen.omitted,
+            }
+            evidence = chosen.selected
         assessments = assess(tuple(evidence.values()))
         for assessment in assessments:
             if (
@@ -200,6 +247,8 @@ def prepare_evidence(
         ranked = rank_assessed_candidates(
             evidence.keys(), assessments, collection_complete=collection_complete
         )
+    except BudgetRefused:
+        return PreparationResult("failed", "budget_refused", snapshot_id)
     except Exception:
         return PreparationResult("failed", "assessment_failed", snapshot_id)
 
@@ -213,6 +262,10 @@ def prepare_evidence(
         source = evidence[revision]
         try:
             proposed = draft(source)
+        except BudgetRefused:
+            return PreparationResult(
+                "failed", "budget_refused", snapshot_id, tuple(attempts)
+            )
         except Exception:
             if v2:
                 return PreparationResult(
@@ -249,6 +302,7 @@ def prepare_evidence(
                 brief={
                     name: proposed[key].strip() for key, name in BRIEF_NAMES.items()
                 },
+                word_count=brief.word_count,
                 grounding_report={
                     "deterministic_checks_passed": True,
                     "verification_scope": "deterministic_artifacts_only",

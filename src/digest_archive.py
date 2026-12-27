@@ -48,7 +48,14 @@ def ledger(raw: bytes) -> list[dict]:
         date.fromisoformat(row["date"])
         date.fromisoformat(_entry_local_date(row))
         status = row.get("delivery_status")
-        if status not in (None, "delivered", "skipped", "failed", "ambiguous_delivery"):
+        if status not in (
+            None,
+            "delivered",
+            "skipped",
+            "missed",
+            "failed",
+            "ambiguous_delivery",
+        ):
             raise ValueError("Unknown delivery outcome")
         if status and (status == "delivered") != row["telegram_sent"]:
             raise ValueError("Conflicting delivery outcome")
@@ -210,6 +217,24 @@ def _candidates(day: str, candidates: list[dict]) -> list[dict]:
     return sorted(candidates, key=lambda row: row["id"])
 
 
+def _coverage(detail: object) -> dict[str, dict[str, str]]:
+    """Accept the source coverage of a quiet day. Older records have none."""
+    if detail is None:
+        return {}
+    coverage = (
+        detail.get("coverage")
+        if isinstance(detail, dict) and set(detail) == {"coverage"}
+        else None
+    )
+    if (
+        not isinstance(coverage, dict)
+        or not coverage
+        or not all(_text(k) and _text(v) for k, v in coverage.items())
+    ):
+        raise ValueError("Invalid source coverage")
+    return {"coverage": coverage}
+
+
 def validate_day(
     audit_history: bytes,
     *,
@@ -237,6 +262,7 @@ def validate_day(
         "top_paper_id",
         "papers_fetched",
         "abstention_reason",
+        "missed_reason",
         "canonical_event_id",
         "trigger_source",
     }:
@@ -254,7 +280,7 @@ def validate_day(
     ):
         raise ValueError("Missing run metadata")
     status = entry.get("delivery_status")
-    if status not in ("delivered", "ambiguous_delivery", "skipped"):
+    if status not in ("delivered", "ambiguous_delivery", "skipped", "missed"):
         raise ValueError("Expected a terminal digest outcome")
     if any(event.day != local_day for event in events):
         raise ValueError("Mixed audit dates")
@@ -278,9 +304,11 @@ def validate_day(
         if row["event_type"]
         in {"delivered", "ambiguous_delivery", "reconciled_delivered"}
     ]
-    if status == "skipped":
+    if (status == "missed") != ("missed_reason" in entry):
+        raise ValueError("Only a missed day has a missed reason")
+    if status in ("skipped", "missed"):
         if terminal or entry.get("top_paper_id") or entry.get("canonical_event_id"):
-            raise ValueError("Quiet day conflicts with delivery evidence")
+            raise ValueError("Undelivered day conflicts with delivery evidence")
     elif (
         len(terminal) != 1
         or terminal[0]["event_type"] != status
@@ -296,7 +324,7 @@ def validate_day(
     records = _candidates(day, candidates)
     prints = [row["id"] for row in records if PRINT in row]
     if prints and (
-        status == "skipped"
+        status in ("skipped", "missed")
         or len(prints) > 1
         or (detail and prints != [detail.get("evidence_revision")])
     ):
@@ -306,7 +334,7 @@ def validate_day(
     if status == "delivered":
         if (
             not detail
-            or set(detail)
+            or set(detail) - {"policy_version"}
             != {
                 "brief",
                 "focus_area",
@@ -317,6 +345,7 @@ def validate_day(
             or set(detail["brief"]) != {*DRAFT_FIELDS, "primary_source"}
             or not all(_text(v) for v in detail["brief"].values())
             or detail["grounding_passed"] is not True
+            or ("policy_version" in detail and not _text(detail["policy_version"]))
             or not _text(detail["provenance"])
             or not _text(entry.get("canonical_event_id"))
             or not re.fullmatch("[0-9a-f]{64}", detail["evidence_revision"])
@@ -340,15 +369,25 @@ def validate_day(
             dict(detail, date=day, canonical_event_id=entry["canonical_event_id"])
         ]
     elif status == "skipped":
-        if detail is not None or events or not _text(entry.get("abstention_reason")):
+        if events or not _text(entry.get("abstention_reason")):
             raise ValueError("Invalid quiet day")
         result = [
             dict(
                 date=day,
                 abstention_reason=entry["abstention_reason"],
                 papers_fetched=entry["papers_fetched"],
+                **_coverage(detail),
             )
         ]
+    elif status == "missed":
+        # An operational miss is not an abstention, so only the ledger has it.
+        if (
+            detail is not None
+            or not _text(entry["missed_reason"])
+            or entry.get("abstention_reason")
+        ):
+            raise ValueError("Invalid missed day")
+        result = []
     else:
         if detail is not None:
             raise ValueError("Uncertain delivery cannot publish a brief")

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from src.archive_recovery import open_days
 from src.collect_digest import collection_run_id
 from src.collection_runner import SourceAdapter, read_run
 from src.collection_schedule import expected_collection_slots
@@ -102,9 +103,14 @@ def close_missed(runtime: Runtime, day: date) -> dict | None:
 def _operated(day: date) -> bool:
     """Ignore days before this path collected evidence for that morning."""
     start, end = instant(day, time(0)), instant(day, PREPARE_AT)
-    return read_preparation(NAMESPACE, day) is not None or any(
-        read_run(NAMESPACE, collection_run_id(slot)) is not None
-        for slot in expected_collection_slots(start, end, COLLECTION_TIMES)
+    return (
+        read_preparation(NAMESPACE, day) is not None
+        or any(
+            read_run(NAMESPACE, collection_run_id(slot)) is not None
+            for slot in expected_collection_slots(start, end, COLLECTION_TIMES)
+        )
+        # The records above expire. An open day was prepared or attempted.
+        or day in open_days(NAMESPACE)
     )
 
 

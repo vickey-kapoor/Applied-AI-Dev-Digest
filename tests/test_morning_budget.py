@@ -94,9 +94,11 @@ def test_production_roster_and_budget_requirement(monkeypatch):
         return SimpleNamespace(status="failed", reason="budget_refused")
 
     monkeypatch.setattr(morning_prepare, "run_editorial_preparation", capture)
+    monkeypatch.setattr(morning_prepare, "remember_open_day", lambda *_: None)
     runtime = replace(runtime, model_client=lambda: None)
     now = datetime(2026, 12, 15, 11, tzinfo=timezone.utc)
     morning_prepare._run_preparation(
         runtime, now, {"source": None}, timedelta(minutes=1)
     )
     assert received["require_budget"] is True
+    assert received["request_timeout"] == morning_prepare.MODEL_TIMEOUT_SECONDS

@@ -135,3 +135,46 @@ def test_slow_model_calls_do_not_outlast_the_lease(world, stage):
 
     world.model.chat.completions.create.side_effect = slow
     assert world.run(stage)["status"] in {"ready", "completed"}
+
+
+@pytest.mark.parametrize("minutes, calls", [(9.5, 1), (8, 2)])
+def test_nothing_is_paid_for_when_the_lease_is_about_to_end(world, minutes, calls):
+    """A reply after 07:30 cannot be used, but it would still be billed."""
+    from datetime import timedelta
+
+    from src.model_budget import ModelBudget
+
+    world.at(4, 30).run("collect")
+    world.at(7, 20)
+    create = world.model.chat.completions.create
+    answer = create.side_effect
+
+    def slow(**request):
+        reply = answer(**request)
+        world.now += (
+            timedelta(minutes=minutes) if create.call_count == 1 else timedelta()
+        )
+        return reply
+
+    create.side_effect = slow
+    report = world.run("recover")
+    assert create.call_count == calls
+    assert report["status"] == ("completed" if calls == 2 else "retry_failed")
+    # A shorter limit follows once less than one full timeout is left.
+    limits = [call.kwargs["timeout"] for call in create.call_args_list]
+    assert limits == [180, 120][:calls]
+    # The refused request was never reserved against the budget.
+    stages = ModelBudget(world.utc).usage()["stages"]
+    assert sum(stage["calls"] for stage in stages.values()) == calls
+
+
+def test_a_brief_nobody_sent_is_closed_after_any_outage(world):
+    """The records that show the morning ran are gone by then."""
+    world.ready()
+    for key in list(world.redis.values):
+        if key in world.redis.expiring:
+            del world.redis.values[key]
+    world.at(5, 1, days=20).run("prepare")
+    row = json.loads(world.archived())["digests"][0]
+    assert (row["date"], row["delivery_status"]) == ("2026-12-15", "missed")
+    assert row["papers_fetched"] == 1

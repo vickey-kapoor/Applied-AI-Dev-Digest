@@ -897,5 +897,16 @@
     "observation": "Without PyYAML in the controller interpreter a comment on an unchanged standard runner still requested owner approval.",
     "invariant": "Extend 159-runner-comment. Pin the parser in the tools environment and use the same parser in isolated system Python if necessary. Keep the owner gate when neither interpreter can verify the workflow.",
     "test": "test_controller_can_verify_plain_runner_without_local_yaml"
+  },
+  {
+    "id": "159-markdown-controls",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G01",
+    "failed": "f47d81c1723bd0dc236632de8f7bc47a4a666c56",
+    "corrected": "5b8e810ce8c8a2cdd581c5887d33a9bb77d2d179",
+    "observation": "The Git text helper removed a trailing form feed before the documentation check could reject it.",
+    "invariant": "Inspect exact UTF-8 bytes of each bounded Markdown blob. Nonprintable controls other than tabs and line breaks require the full checks.",
+    "test": "test_leading_and_trailing_controls_force_full_checks"
   }
 ]

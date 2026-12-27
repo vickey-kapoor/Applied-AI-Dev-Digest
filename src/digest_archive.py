@@ -5,6 +5,7 @@ import re
 from hashlib import sha256
 from datetime import date, datetime
 
+from src.constants import ANTHROPIC_RELEASE_NOTES_URL, OPENAI_CHANGELOG_URL
 from src.delivery_audit import (
     DeliveryAuditEvent,
     reconcile_delivery_audit,
@@ -100,16 +101,48 @@ def sent_ids(files: dict[str, bytes]) -> frozenset[str]:
     return frozenset(row["top_paper_id"] for row in delivered)
 
 
+def legacy_item_ids(canonical: str, source_url: str) -> frozenset[str]:
+    """Return ledger IDs the legacy sender could have stored for this evidence."""
+    prefix = {
+        OPENAI_CHANGELOG_URL: "openai-changelog:",
+        ANTHROPIC_RELEASE_NOTES_URL: "anthropic-release-notes:",
+    }.get(source_url)
+    if prefix and canonical.startswith(prefix):
+        # Many entries share this page, so its URL identifies none of them.
+        return frozenset({_paper_id_for_item({"identity": canonical})})
+    urls = {canonical, source_url}
+    paper = re.fullmatch(
+        r"https://arxiv\.org/abs/([0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?)", source_url
+    )
+    if paper and canonical == source_url:
+        # The legacy sender linked the Hugging Face page, not the arXiv evidence.
+        urls.add(f"https://huggingface.co/papers/{paper[1]}")
+    return frozenset(_paper_id_for_item({"url": url}) for url in urls)
+
+
 def delivered_identities(
     files: dict[str, bytes], candidates: dict[str, dict]
 ) -> frozenset[str]:
-    """Map canonical ids to their legacy items before calling prepare_snapshot."""
-    sent = sent_ids(files)
-    identities = {
-        key for key, item in candidates.items() if _paper_id_for_item(item) in sent
+    """Map canonical ids to their legacy items before calling prepare_snapshot.
+
+    An uncertain delivery may have arrived, so its event is excluded as well.
+    """
+    rows = [
+        row
+        for row in ledger(files[LEDGER])
+        if row["telegram_sent"] or row.get("delivery_status") == "ambiguous_delivery"
+    ]
+    sent = sent_ids(files) | {
+        row["top_paper_id"] for row in rows if _text(row.get("top_paper_id"))
     }
-    for row in ledger(files[LEDGER]):
-        if row["telegram_sent"] and "canonical_event_id" in row:
+    identities = {
+        key
+        for key, item in candidates.items()
+        if sent
+        & {_paper_id_for_item(item), *legacy_item_ids(key, item.get("url") or "")}
+    }
+    for row in rows:
+        if "canonical_event_id" in row:
             identities.add(row["canonical_event_id"])
     return frozenset(identities)
 

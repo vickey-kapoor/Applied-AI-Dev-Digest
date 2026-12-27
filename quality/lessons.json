@@ -886,5 +886,16 @@
     "observation": "A trailing comment on ubuntu-latest caused the default runner to be treated as a paid runner.",
     "invariant": "Ignore only a comment on the same parsed standard job runner. Keep review for changed runners, scripts, protected files and ambiguous inputs.",
     "test": "test_runner_annotation_is_not_a_runner_change"
+  },
+  {
+    "id": "159-controller-yaml",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "825a02040470b2d22aba73b8b37b7cdf4b22e95d",
+    "corrected": "661ccdc80c81c41b35ecd9db9366a4d0c8df0ad9",
+    "observation": "Without PyYAML in the controller interpreter a comment on an unchanged standard runner still requested owner approval.",
+    "invariant": "Extend 159-runner-comment. Pin the parser in the tools environment and use the same parser in isolated system Python if necessary. Keep the owner gate when neither interpreter can verify the workflow.",
+    "test": "test_controller_can_verify_plain_runner_without_local_yaml"
   }
 ]

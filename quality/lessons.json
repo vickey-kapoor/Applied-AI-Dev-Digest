@@ -787,5 +787,16 @@
     "observation": "The snapshot admitted degraded evidence that the live review skipped, so preparation could look up a missing assessment.",
     "invariant": "Every reader of a collection manifest uses one intake rule for status, revisions and observation times.",
     "test": "test_live_review_reads_the_same_articles_as_the_snapshot"
+  },
+  {
+    "id": "154-release-numbers",
+    "pr": 154,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "c1a3588a1f34337bd61284d989ea75b4c1c94961",
+    "corrected": "4066424bf3231217471e7a32468822fbc0fb2bdb",
+    "observation": "A delivered 2.1 release suppressed version 2.2 when the two pages used the same heading and put the version in the opening paragraph.",
+    "invariant": "Extend 154-event-copies and 154-opening-paragraph. Suppress a cross-post of the delivered release while retaining a release with different numbers in its opening lines.",
+    "test": "test_delivery_suppresses_only_the_matching_release_in_the_opening"
   }
 ]

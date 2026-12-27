@@ -145,6 +145,17 @@ def _strict_score(value: object) -> float | None:
     return fval
 
 
+def _verdict_object(content: str) -> dict | None:
+    """Return the first JSON value in the reply when it is an object."""
+    for candidate in _json_candidates(content):
+        try:
+            value = json.loads(candidate, object_pairs_hook=unique_fields)
+        except (ValueError, TypeError):
+            continue
+        return value if isinstance(value, dict) else None
+    return None
+
+
 def _parse_verdict(
     content: str, count: int
 ) -> tuple[list[int], dict[int, str], list[tuple[int, str]]] | None:
@@ -168,16 +179,8 @@ def _parse_verdict(
     if not isinstance(content, str) or not content.strip():
         return None
 
-    parsed = None
-    for candidate in _json_candidates(content):
-        try:
-            obj = json.loads(candidate, object_pairs_hook=unique_fields)
-        except (ValueError, TypeError):
-            continue
-        parsed = obj
-        break
-
-    if not isinstance(parsed, dict):
+    parsed = _verdict_object(content)
+    if parsed is None:
         return None
 
     if set(parsed) - {"keep", "reject", "reason", "score", "abstain"}:
@@ -448,10 +451,16 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
             _LAST_RANKING_OUTCOME = ("selected", f"kept={len(kept)}")
         else:
             _LAST_RANKING_OUTCOME = ("abstained", "model_rejected_all_candidates")
-        return [
+        ranked = [
             {**items[i], "headline_note": notes[i]} if i in notes else items[i]
             for i in kept
         ]
+        # The verdict explains only its first choice. Keep that with the item,
+        # so the digest record can say why it was picked.
+        reason = " ".join((_verdict_object(content) or {}).get("reason", "").split())
+        if ranked and reason:
+            ranked[0] = {**ranked[0], "pick_reason": reason}
+        return ranked
     except Exception as e:
         logger.error("Failed to rank items with AI (%s) — failing closed", type(e).__name__)
         _LAST_RANKING_OUTCOME = ("operational_error", f"exception:{type(e).__name__}")

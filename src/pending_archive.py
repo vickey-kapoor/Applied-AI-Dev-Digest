@@ -96,10 +96,21 @@ def enqueue_archive_event(namespace: str, event: DeliveryAuditEvent) -> None:
 
 
 def pending_archive_events(namespace: str, day: date) -> list[DeliveryAuditEvent]:
+    return _events(namespace, day, include_confirmed=False)
+
+
+def recorded_archive_events(namespace: str, day: date) -> list[DeliveryAuditEvent]:
+    """Return every queued event of the day, whether or not Git confirmed it."""
+    return _events(namespace, day, include_confirmed=True)
+
+
+def _events(
+    namespace: str, day: date, *, include_confirmed: bool
+) -> list[DeliveryAuditEvent]:
     entries = _load(kv_get_raw(_key(namespace, day)), day)
     events = []
     for entry in entries.values():
-        if entry["commit"] is None:
+        if include_confirmed or entry["commit"] is None:
             record = entry["event"]
             events.append(
                 DeliveryAuditEvent(

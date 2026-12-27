@@ -70,6 +70,8 @@ jobs:
   send-news:
     outputs:
       staged: ${{ steps.stage.outputs.sha }}
+      day: ${{ steps.day.outputs.day }}
+      send: ${{ steps.send.outcome }}
     if: github.ref == 'refs/heads/main' && (vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy')
     runs-on: ubuntu-latest
     # Generous because the hold step can wait up to DAILY_MAX_WAIT_SECONDS
@@ -82,6 +84,10 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Note the local day
+        id: day
+        run: echo "day=$(TZ=America/Chicago date +%F)" >> "$GITHUB_OUTPUT"
 
       # Both of these run on the runner's system Python with no dependencies
       # installed — the guard is stdlib-only, so a tick with nothing due costs
@@ -249,6 +255,42 @@ jobs:
         if: failure()
         run: |
           echo "::error::Applied AI Dev Digest pipeline failed. Check the logs above for details."
+
+  # Runs only after a failure. It approves one retry a day when there is proof
+  # that nothing was sent, which retry-digest.yml then starts. Otherwise it
+  # tells the owner in the digest's chat. See src/digest_recovery.py. A run
+  # someone cancelled is left alone. Uses the runner's system Python.
+  recover:
+    needs: [send-news, publish]
+    if: ${{ !cancelled() && (needs.send-news.result == 'failure' || needs.publish.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: assess
+        run: python3 -m src.digest_recovery assess
+        env:
+          RUN_DAY: ${{ needs.send-news.outputs.day }}
+          SEND_OUTCOME: ${{ needs.send-news.outputs.send }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+      - if: steps.assess.outputs.retry == 'true'
+        run: echo approved > digest-retry.txt
+      - if: steps.assess.outputs.retry == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: digest-retry
+          path: digest-retry.txt
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: send-news

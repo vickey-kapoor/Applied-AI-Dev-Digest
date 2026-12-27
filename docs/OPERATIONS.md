@@ -134,6 +134,22 @@ ranking, malformed summary) records nothing and stays eligible for the next
 tick. To ask again after an abstention, dispatch with **force**; the delivery
 claim still prevents a second message.
 
+### Automatic retry and alerts
+
+When a daily run fails, its `recover` job reads the delivery claim and does one of three things:
+
+| Evidence | Result |
+|---|---|
+| Today is due, there is no claim, no staged record and no earlier retry today | Approve one retry. `retry-digest.yml` starts an ordinary run five minutes later, never a forced one. |
+| Anything else that failed on or after the target hour | Send one alert to the digest's Telegram chat, at most once a day for each kind of failure |
+| The target hour is still ahead, or main already records today | Nothing |
+
+A missing claim proves non-delivery because `main.py` takes the claim before it contacts Telegram and deletes it only after a proven rejection. An unreadable store proves nothing, so it is never retried. A retry can repeat the paid ranking and summary once that day.
+
+The job that holds the live secrets cannot start workflows, and `retry-digest.yml` holds no secret. The [recovery module](../src/digest_recovery.py) has the exact rules. It cannot report a run that never started or was cancelled, or a retry that GitHub failed to start. The daily check covers those.
+
+If the retry fails too, look for the cause before changing anything. Revert the last code change through a normal PR only when the failing step passes without it. Never revert a data commit. The next hourly run then sends the digest.
+
 ### Choosing the sender
 
 The repository variable `DIGEST_ACTIVE_SENDER` selects one sender. This

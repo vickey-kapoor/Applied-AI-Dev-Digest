@@ -12,6 +12,7 @@ from src.delivery_audit import (
     _unique_keys,
 )
 from src.editorial_selection import Domain
+from src.event_match import Event, read_archive_print
 from src.grounding import canonicalize_url
 from src.json_exporter import _entry_local_date, _paper_id_for_item
 from src.prepared_brief import DRAFT_FIELDS, render_brief
@@ -22,6 +23,8 @@ HISTORY = "digest_history.jsonl"
 QUIET = "abstentions.jsonl"
 AUDIT = "delivery_audit.jsonl"
 REQUIRED = (LEDGER, HISTORY, QUIET, AUDIT)
+# Only the delivered candidate carries it, so later copies can be recognized.
+PRINT = "event_fingerprint"
 
 
 def _dump(value: object) -> bytes:
@@ -147,6 +150,27 @@ def delivered_identities(
     return frozenset(identities)
 
 
+def delivered_events(files: dict[str, bytes], since: str) -> tuple[Event, ...]:
+    """Return what is needed to spot copies of deliveries since a local day.
+
+    Uncertain deliveries count, because they may have arrived. Rows archived
+    without a fingerprint are left out. Their own identity still blocks them.
+    """
+    sent = {
+        _entry_local_date(row): row["canonical_event_id"]
+        for row in ledger(files[LEDGER])
+        if _text(row.get("canonical_event_id"))
+        and (row["telegram_sent"] or row.get("delivery_status") == "ambiguous_delivery")
+    }
+    return tuple(
+        Event(sent[row["date"]], row["canonical_url"], read_archive_print(row[PRINT]))
+        for path in sorted(files)
+        if path.startswith("candidates_archive/")
+        for row in _lines(files[path])
+        if PRINT in row and row["date"] in sent and row["date"] >= since
+    )
+
+
 def _append(raw: bytes, records: list[dict]) -> bytes:
     prefix = b"\n" if raw and not raw.endswith(b"\n") else b""
     return raw + prefix + b"".join(map(_dump, records))
@@ -167,7 +191,7 @@ def _candidates(day: str, candidates: list[dict]) -> list[dict]:
     seen = set()
     for row in candidates:
         if (
-            set(row) != fields
+            set(row) - {PRINT} != fields
             or row["date"] != day
             or not _text(row["id"])
             or row["id"] in seen
@@ -180,6 +204,8 @@ def _candidates(day: str, candidates: list[dict]) -> list[dict]:
         ):
             raise ValueError("Invalid or duplicate candidate metadata")
         check_url_shape(row["canonical_url"])
+        if PRINT in row:
+            read_archive_print(row[PRINT])
         seen.add(row["id"])
     return sorted(candidates, key=lambda row: row["id"])
 
@@ -268,6 +294,13 @@ def validate_day(
     ):
         raise ValueError("Missing or conflicting terminal audit")
     records = _candidates(day, candidates)
+    prints = [row["id"] for row in records if PRINT in row]
+    if prints and (
+        status == "skipped"
+        or len(prints) > 1
+        or (detail and prints != [detail.get("evidence_revision")])
+    ):
+        raise ValueError("Only the delivered candidate can carry a fingerprint")
     month = f"candidates_archive/{day[:7]}.jsonl"
     outcome = HISTORY if status == "delivered" else QUIET
     if status == "delivered":

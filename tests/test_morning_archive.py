@@ -1,5 +1,6 @@
 """Archive settlement against a temporary Git remote and in-memory Redis."""
 
+import importlib
 import importlib.util
 import json
 import subprocess
@@ -47,11 +48,9 @@ LEDGER = json.dumps(
 
 @pytest.fixture
 def setup(monkeypatch, tmp_path):
-    assert importlib.util.find_spec("src.morning_archive"), (
-        "Archive settlement is required"
-    )
-    from src import morning_archive
-
+    # A revision without the module must fail each test in its own body.
+    found = importlib.util.find_spec("src.morning_archive")
+    morning_archive = importlib.import_module("src.morning_archive") if found else None
     redis = FakeRedis()
     monkeypatch.setattr(kv_client, "_kv_request", redis.request)
     monkeypatch.setattr(digest_claim, "kv_configured", lambda: True)

@@ -17,7 +17,7 @@ class FakeRedis:
         return {"result": self._run(command)}
 
     def _run(self, command):
-        from src import delivery_intent, kv_client, missed_day, pending_archive
+        from src import delivery_intent, kv_client, pending_archive
 
         op, *args = command
         if op == "GET":
@@ -30,7 +30,8 @@ class FakeRedis:
             self.values[key] = value
             return "OK"
         assert op == "EVAL"
-        if args[0] == missed_day._CLOSE:
+        # Only closing a missed day takes two keys.
+        if args[1] == "2":
             _, _, claim, key, expected, record, _ = args
             if (self.values.get(claim) or "") != expected or key in self.values:
                 return 0

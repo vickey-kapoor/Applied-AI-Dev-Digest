@@ -1042,6 +1042,17 @@
     "test": "test_backup_sends_after_a_definite_rejection"
   },
   {
+    "id": "168-sized-model-name",
+    "pr": 168,
+    "area": "grounding",
+    "requirement": "G2",
+    "failed": "aa3998ef72927f99c52f0f3c6ab3504ef6ae7f33",
+    "corrected": "5a8abffee046291040f2cbc9519ea933d764ad89",
+    "observation": "The hyphen before the size in Qwen3.8-27B or LFM3-1.7B was read as a range, so a sentence copied from the article was rejected as ambiguous.",
+    "invariant": "Bind a size inside a model name to the complete name. Reject other names, and keep numeric ranges ambiguous.",
+    "test": "test_a_sentence_supports_its_own_sized_model_name"
+  },
+  {
     "id": "166-bot-pushed-checks",
     "pr": 166,
     "area": "governance",

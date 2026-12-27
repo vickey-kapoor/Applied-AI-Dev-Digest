@@ -19,7 +19,7 @@ from enforce import APPROVAL, CONTEXT, EVENTS, approval_runs, current, enforce, 
 from measure import git
 from plan import POLICY
 from report import api, review
-from reviews import lineage
+from reviews import lineage, merged_tree
 from routine import spending
 
 REVIEW = "G07 review"
@@ -106,7 +106,19 @@ def ask(pr, repo):
     return WAITING
 
 
-def update(pr, repo, main):
+def join(head, main):
+    """A local merge of main for a branch whose only conflict is the lesson ledger."""
+    try:
+        tree = merged_tree(head, main)
+        return tree and git(
+            "-c", "user.name=github-actions[bot]",
+            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "commit-tree", tree, "-p", head, "-p", main, "-m", "Merge main and keep both sides' lessons")
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
+def update(pr, repo, main, merge=None):
     """Merge main into one ready but stale branch, then start its checks."""
     number, old = pr["number"], pr["head"]["sha"]
     try:
@@ -116,8 +128,13 @@ def update(pr, repo, main):
         return "history unavailable"
     if cost and not owner_approved(pr, dict(pr=number, head=old)):
         return ask(pr, repo)
-    _, owned = as_owner(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
-                         "-f", "expected_head_sha=" + old])
+    command = ["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
+               "-f", "expected_head_sha=" + old]
+    if merge:
+        # Never forced, so a commit that arrived meanwhile is kept.
+        command = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                   "push", f"https://github.com/{repo}.git", f"{merge}:refs/heads/{pr['head']['ref']}"]
+    _, owned = as_owner(command)
     if owned:
         return "updated"  # The push started the checks. A dispatch would repeat them.
     return "updated" if start(number, repo, main, old) else "branch updated, checks not started"
@@ -158,10 +175,15 @@ def recheck(number, repo, main, may_update=True):
         return found
     report, record, run = found
     if stale:
-        if pr["mergeable"] is not True:
+        if pr["mergeable"] is None:
             # GitHub computes this after main moves. The next sweep sees the answer.
-            return "conflicts with main" if pr["mergeable"] is False else UNKNOWN
-        return update(pr, repo, main) if may_update else TURN
+            return UNKNOWN
+        if pr["mergeable"]:
+            return update(pr, repo, main) if may_update else TURN
+        merge = join(pr["head"]["sha"], main)
+        if not merge:
+            return "conflicts with main"
+        return update(pr, repo, main, merge) if may_update else TURN
     try:
         # Decide before writing, so waiting PRs do not collect failed statuses.
         live = current(record, repo)

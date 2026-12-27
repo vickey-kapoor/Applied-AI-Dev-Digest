@@ -51,7 +51,13 @@ To approve a cost, the owner presses **Approve and deploy** on the "Approve a co
 
 Two older ways still work: the owner applies the label `squash-<full 40-character head SHA>`, or approves another author's PR. The controller checks the owner's GitHub account and latest label event. Bot-applied labels, self-authored approvals, comments and the auto-merge switch cannot approve a cost. The approval, like a Codex review, carries over clean merges of main. Any other new commit needs a new one.
 
-**Recheck waiting pull requests** runs after each archived receipt and on a 15-minute schedule, which is also when a label is noticed. GitHub can delay scheduled runs by hours. To start it at once, run the workflow by hand. GitHub blocks `pull_request_target` in public repositories, so no workflow here uses it. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
+**Recheck waiting pull requests** runs after each archived receipt, when a dispatched evidence run ends, when Codex finishes a review, and on a 15-minute schedule, which is also when a label is noticed. GitHub can delay scheduled runs by hours. To start it at once, run the workflow by hand. GitHub blocks `pull_request_target` in public repositories, so no workflow here uses it. It accepts labels and reviews that arrived late, using the archived evidence of the current head. When main has moved, it merges main into one ready branch at a time and starts its checks. It never accepts a failed gate. The archived receipt keeps the original gate results.
+
+### Token for branch updates
+
+GitHub holds the checks on anything the Actions token pushes or opens until a person approves them. The recheck therefore updates branches with `MERGE_TOKEN`, the owner's fine-grained token for this repository with read and write access to contents and pull requests. It lives in the `merge-automation` environment, which must allow only the main branch. The daily publication job may hold the same secret and no other.
+
+The token acts as the owner, so any code that can read it could also approve a cost. Only jobs that run main may use that environment. If the token is missing, expired or refused, the write falls back to the Actions token with a warning in the log. The PR may then wait for **Approve workflows to run**.
 
 ## Local reproduction
 

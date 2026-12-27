@@ -375,6 +375,7 @@ def main():
             delivery_status=delivery_status,
             abstention_reason=skip_reason or None,
             failure_reason=operational_failure or (type(send_error).__name__ if send_error else None),
+            top_item=top_item,
         )
         if archived is False:
             raise OSError("Archive write not acknowledged")

@@ -15,7 +15,6 @@ from src.morning_archive import (
 )
 from src.morning_runtime import (
     DELIVER_AT,
-    NAMESPACE,
     PREPARE_AT,
     RECOVER_AT,
     Runtime,
@@ -44,7 +43,7 @@ RECOVER_LEASE = timedelta(minutes=25)
 def collect(runtime: Runtime) -> dict:
     """Run the most recent scheduled slot. A repeat only fills missing sources."""
     slot = slots(runtime.now())[-1]
-    report = collect_digest(NAMESPACE, slot, adapters=runtime.sources())
+    report = collect_digest(runtime.namespace, slot, adapters=runtime.sources())
     return {
         "status": report["status"],
         "slot": report["scheduled_at"],
@@ -60,7 +59,7 @@ def _run_preparation(
 ) -> dict:
     day = today(cutoff)
     result = run_editorial_preparation(
-        NAMESPACE,
+        runtime.namespace,
         cutoff,
         client=runtime.model_client(),
         collection_slots=slots(cutoff),
@@ -81,7 +80,7 @@ def prepare(runtime: Runtime) -> dict:
     day = today(now)
     if not instant(day, PREPARE_AT) <= now < instant(day, RECOVER_AT):
         return {"status": "outside_window"}
-    current = read_preparation(NAMESPACE, day)
+    current = read_preparation(runtime.namespace, day)
     if current is not None and current["status"] in {"ready", "skipped"}:
         return {"status": "existing", "preparation": current["status"]}
     if not settle_previous(runtime):
@@ -122,7 +121,7 @@ def recover(runtime: Runtime) -> dict:
         )["status"] in {"ready", "skipped"}
 
     report = run_recovery(
-        NAMESPACE,
+        runtime.namespace,
         window_start=instant(day, RECOVER_AT),
         cutoff=instant(day, DELIVER_AT),
         lease_for=RECOVER_LEASE,
@@ -151,14 +150,14 @@ def recover(runtime: Runtime) -> dict:
         "no_longer_eligible",
     }:
         # A spent retry budget and a finished brief both leave nothing to run.
-        prepared = read_state(NAMESPACE, day)
+        prepared = read_state(runtime.namespace, day)
         status = (
             "no_action"
             if prepared.preparation in {Preparation.READY, Preparation.RUNNING}
             else "not_recovered"
         )
     result = {"status": status, "action": report.action}
-    current = read_preparation(NAMESPACE, day)
+    current = read_preparation(runtime.namespace, day)
     if current is not None and current["status"] == "failed":
         result["reason"] = current["reason"]
     return result

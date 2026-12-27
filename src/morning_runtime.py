@@ -27,6 +27,8 @@ from src.prepared_delivery import (
 )
 
 NAMESPACE = "digest-production-v1"
+# A trial morning prepares a brief that nobody receives. src/morning_trial.py runs it.
+TRIAL_NAMESPACE = "digest-trial-v1"
 ACTIVE = "morning"
 
 COLLECTION_TIMES = (*(time(hour) for hour in range(0, 24, 4)), time(4, 30))
@@ -50,6 +52,12 @@ class Runtime:
     model_client: Callable[[], OpenAI]
     transport: Callable[[], Transport]
     credentials: frozenset[str] = frozenset()
+    namespace: str = NAMESPACE
+
+    @property
+    def keeps_records(self) -> bool:
+        """Only the production path may write the archive or close a day."""
+        return self.namespace == NAMESPACE
 
     def active(self) -> bool:
         """Any missing, unreadable or different value means this path is off.
@@ -83,14 +91,16 @@ def slots(cutoff: datetime) -> tuple[datetime, ...]:
 
 def close_missed(runtime: Runtime, day: date) -> dict | None:
     """Record a day that ended without a send, unless a ledger proves otherwise."""
+    if not runtime.keeps_records:
+        return None
 
     def closed_elsewhere() -> bool:
-        return day.isoformat() in read_other_deliveries(NAMESPACE) or day_is_closed(
-            day, runtime.archive, runtime.legacy_ledger
-        )
+        return day.isoformat() in read_other_deliveries(
+            runtime.namespace
+        ) or day_is_closed(day, runtime.archive, runtime.legacy_ledger)
 
     return close_if_missed(
-        NAMESPACE,
+        runtime.namespace,
         day,
         runtime.now(),
         preparation_closed=instant(day, DELIVER_AT),
@@ -99,27 +109,29 @@ def close_missed(runtime: Runtime, day: date) -> dict | None:
     )
 
 
-def _operated(day: date) -> bool:
+def _operated(runtime: Runtime, day: date) -> bool:
     """Ignore days before this path collected evidence for that morning."""
     start, end = instant(day, time(0)), instant(day, PREPARE_AT)
-    return read_preparation(NAMESPACE, day) is not None or any(
-        read_run(NAMESPACE, collection_run_id(slot)) is not None
+    return read_preparation(runtime.namespace, day) is not None or any(
+        read_run(runtime.namespace, collection_run_id(slot)) is not None
         for slot in expected_collection_slots(start, end, COLLECTION_TIMES)
     )
 
 
 def _close_previous(runtime: Runtime, day: date) -> bool:
     """Record a day that no delivery run ever closed. True means newly closed."""
-    if read_missed(NAMESPACE, day) is not None or not _operated(day):
+    if read_missed(runtime.namespace, day) is not None or not _operated(runtime, day):
         return False
     return close_missed(runtime, day) is not None
 
 
 def settle_previous(runtime: Runtime) -> bool:
+    if not runtime.keeps_records:
+        return True
     now = runtime.now()
     try:
         settle_previous_days(
-            NAMESPACE,
+            runtime.namespace,
             runtime.archive,
             today=today(now),
             now=now,
@@ -132,11 +144,13 @@ def settle_previous(runtime: Runtime) -> bool:
 
 
 def settle_today(runtime: Runtime, day: date) -> bool:
+    if not runtime.keeps_records:
+        return True
     now = runtime.now()
     try:
         return (
             settle_day(
-                NAMESPACE,
+                runtime.namespace,
                 day,
                 runtime.archive,
                 today=today(now),
@@ -150,7 +164,7 @@ def settle_today(runtime: Runtime, day: date) -> bool:
 
 
 def missed_report(runtime: Runtime, day: date) -> dict:
-    missed = read_missed(NAMESPACE, day)
+    missed = read_missed(runtime.namespace, day)
     if missed is None:
         raise RuntimeError("Missed delivery record disappeared")
     return {

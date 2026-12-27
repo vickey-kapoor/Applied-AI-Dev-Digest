@@ -46,6 +46,18 @@ Record a link or commit beside each item. An unchecked item stops the cutover.
 
 - [ ] The owner has approved go-live in writing, naming the commit, the first delivery date, the source list and the monthly spending limit.
 
+## Trial mornings
+
+A trial prepares the brief the 07:30 digest would have sent, while the noon sender keeps working. `morning-trial.yml` uses the rehearsal database, holds no Telegram credential and has read-only repository access. It cannot send, claim a day or write the archive.
+
+- It makes paid model calls, so the owner approves the trial first. It needs the same two spending variables. Its spending record is in the rehearsal database and does not count toward the live month, so add its cost by hand when judging the monthly limit.
+- Set the repository variable `DIGEST_MORNING_TRIAL` to `on`. Dispatch `collect` at the times above from the evening before, `prepare` at 05:00 and `recover` at 06:30. `prepare` refuses to run outside 05:00 to 06:30.
+- The *Run the stage* log shows the report, its cost and the brief. The repository is public, so the log is public too.
+- `not_the_rehearsal_store` means that the database lacks the marker described in [SHADOW_RUNBOOK.md](SHADOW_RUNBOOK.md) or that the secret differs.
+- Delete the variable when the trial ends. Selecting the morning sender also stops it.
+
+A trial does not know about its own earlier briefs, because nobody received them. The same story can win on two trial days if the noon digest never sent it.
+
 ## 2. Cutover
 
 Start after today's noon digest has finished and its record is on `main`. The first morning date is tomorrow.

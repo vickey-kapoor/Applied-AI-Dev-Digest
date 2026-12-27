@@ -118,12 +118,20 @@ def _paper_id_for_item(item: dict) -> str:
 
 
 def get_sent_top_paper_ids() -> set[str]:
-    """Return all top_paper_ids that have been sent in past digests."""
+    """Return all top_paper_ids that were sent, or may have been.
+
+    An uncertain send may have reached the reader. Offering the story again on
+    a later day would be a resend, so it counts as used.
+    """
     data = load_json("digests.json")
     return {
         d["top_paper_id"]
         for d in data.get("digests", [])
-        if d.get("top_paper_id") and d.get("telegram_sent", False)
+        if d.get("top_paper_id")
+        and (
+            d.get("telegram_sent", False)
+            or d.get("delivery_status") == "ambiguous_delivery"
+        )
     }
 
 

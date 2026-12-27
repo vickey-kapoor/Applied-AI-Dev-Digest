@@ -106,6 +106,9 @@ def decide(day: str, send_outcome: str) -> str:
     `day` is the local date on which the run started. `send_outcome` is how the
     workflow's send step ended, and is empty when the step was never reached.
     """
+    if load_state().get("last_daily_date", "") >= day:
+        # Main already holds the day's outcome, so nothing is left to recover.
+        return NOTHING
     state = claim_state(day)
     if state == UNREADABLE:
         return "unknown"
@@ -119,7 +122,7 @@ def decide(day: str, send_outcome: str) -> str:
     now = now_local()
     if day == now.date().isoformat():
         if not is_due("daily", now, load_state()):
-            # The digest is still ahead today, or another run closed the day.
+            # The digest is still ahead today.
             return NOTHING
         if state == ABSENT and _take_retry(day):
             return RETRY

@@ -161,6 +161,16 @@ def test_a_failure_before_noon_or_after_a_recorded_day_stays_silent(world):
     assert world.assess()
 
 
+@pytest.mark.parametrize("status", ["delivered", "sending", None])
+@pytest.mark.parametrize("recorded", [DAY, "2026-12-29"])
+def test_a_later_failure_on_a_published_day_stays_silent(world, status, recorded):
+    if status:
+        world.claim(status)
+    world.state = {"last_daily_date": recorded}
+    assert not world.assess(send="")
+    assert world.alerts == []
+
+
 def test_a_failure_that_crossed_midnight_is_reported_but_not_retried(world):
     world.now = datetime(2026, 12, 29, 0, 20, tzinfo=DIGEST_TIMEZONE)
     assert not world.assess()

@@ -49,7 +49,7 @@ _PAPER = re.compile(
     r"([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?)"
 )
 # Publishers declare press reports with this schema.org type.
-_NEWS_REPORT = re.compile(r'"@type"\s*:\s*"\w*NewsArticle"')
+_NEWS_REPORT = re.compile(r'"@type"\s*:\s*(?:\[[^\]]*)?"\w*NewsArticle"')
 _META = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
 _META_DATE = re.compile(
     r"""(?:property|name|itemprop)\s*=\s*["']?(?:article:published_time|"""
@@ -143,8 +143,6 @@ def _primary_page(url: str) -> SourceItem:
     """Open a link with the guarded reader and describe the page it reaches."""
     if paper := _PAPER.match(url):
         url = f"https://arxiv.org/abs/{paper[1]}"
-    if _is_discussion(url):
-        raise _Unusable("discussion page")
     body = bytearray()
     with _get(url) as response:
         if response.status_code != 200:
@@ -168,21 +166,26 @@ def _primary_page(url: str) -> SourceItem:
     )
 
 
-def _attempt(url: str) -> SourceItem | tuple[str, bool]:
-    """The page, or why it was skipped and whether its server never answered."""
+def _attempt(url: str) -> SourceItem | tuple[str, bool | None]:
+    """The page, or why it was skipped and whether its server answered.
+
+    None means that the link was refused without asking any server.
+    """
     try:
         check_url_shape(url)
     except UnsafeUrlError:
-        return "unsafe address", False
+        return "unsafe address", None
+    if _is_discussion(url):
+        return "discussion page", None
     try:
         return _primary_page(url)
     except _Unusable as exc:
-        return str(exc), False
+        return str(exc), True
     except (OSError, LookupError, UnsafeUrlError) as exc:
         # The guard reports a failed lookup as unsafe, so it counts here too.
         if str(exc).startswith("HTTP "):
-            return f"unreadable: {exc}", False
-        return f"unreadable: {type(exc).__name__}", True
+            return f"unreadable: {exc}", True
+        return f"unreadable: {type(exc).__name__}", False
 
 
 def discover(start: datetime) -> tuple[list[SourceItem], list[Skipped]]:
@@ -200,13 +203,16 @@ def discover(start: datetime) -> tuple[list[SourceItem], list[Skipped]]:
         outcomes = dict(zip(links, pool.map(_attempt, links), strict=True))
 
     items: dict[str, SourceItem] = {}
-    silent = 0
+    silent = reached = 0
     for url, outcome in outcomes.items():
         if isinstance(outcome, tuple):
-            reason, unanswered = outcome
-            silent += unanswered
+            reason, answered = outcome
+            silent += answered is False
+            reached += answered is True
             skipped.append(Skipped(url, reason))
-        elif outcome.published_at < start:
+            continue
+        reached += 1
+        if outcome.published_at < start:
             skipped.append(Skipped(url, "published before the window"))
         elif outcome.published_at.timestamp() > links[url] + 24 * 60 * 60:
             skipped.append(Skipped(url, "dated after it was shared"))
@@ -214,8 +220,7 @@ def discover(start: datetime) -> tuple[list[SourceItem], list[Skipped]]:
             skipped.append(Skipped(url, "same page as another story"))
         else:
             items[outcome.url] = outcome
-    tried = sum(not _is_discussion(url) for url in links)
-    if silent > 1 and silent == tried:
+    if silent > 1 and not reached:
         # No server answered at all. That is an outage, not a quiet window.
         raise ValueError("No Hacker News link could be opened")
     return list(items.values()), skipped

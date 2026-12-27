@@ -177,6 +177,10 @@ def test_paper_links_share_the_paper_source_address(web):
             "news report, not a primary source",
         ),
         (
+            html(extra='<script>{"@type": ["Article", "NewsArticle"]}</script>'),
+            "news report, not a primary source",
+        ),
+        (
             html(
                 None, '<time datetime="2026-12-22"></time><time datetime="2020-01-01">'
             ),
@@ -217,6 +221,18 @@ def test_outage_never_supports_a_quiet_day(web, outage):
         web["stories"] = []
     else:
         web["pages"] = {}
+    report, manifest = collect("Hacker News")
+    assert report["status"] == "incomplete"
+    assert quiet_day(manifest) == "failed"
+
+
+def test_links_refused_without_a_request_do_not_hide_an_outage(web):
+    stories(web, a=html(), b=html())
+    web["pages"] = {}
+    web["stories"] += [
+        ("Claude internals", "http://localhost/admin"),
+        ("Claude thread", "https://x.com/a/status/1"),
+    ]
     report, manifest = collect("Hacker News")
     assert report["status"] == "incomplete"
     assert quiet_day(manifest) == "failed"
@@ -304,12 +320,20 @@ def test_anthropic_listing_supplies_recent_posts(web):
     assert read_revision(NS, revision)["source_url"] == POST
 
 
-def test_incomplete_anthropic_listing_is_a_failure(web):
-    unread = '{"publishedOn":"2026-12-22", broken'
-    web["listing"] = listing(("launch", "2026-12-21")) + unread
-    report, manifest = collect("Anthropic")
-    assert report["status"] == "incomplete"
-    assert manifest["observations"]["Anthropic"]["status"] == "fetch_failed"
+@pytest.mark.parametrize(
+    ("unread", "status"),
+    [
+        ("2026-12-22", "fetch_failed"),
+        ("2026-12-20", "fetch_failed"),
+        ("2026-12-19", "confirmed"),
+    ],
+)
+def test_unread_anthropic_post_inside_the_window_is_a_failure(web, unread, status):
+    broken = f'{{"publishedOn":"{unread}", broken'
+    web["listing"] = listing(("launch", "2026-12-21")) + broken
+    web["pages"] = {POST: html()}
+    _, manifest = collect("Anthropic")
+    assert manifest["observations"]["Anthropic"]["status"] == status
 
 
 def test_same_post_from_three_sources_counts_once(web):

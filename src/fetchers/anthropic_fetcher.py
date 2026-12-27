@@ -215,14 +215,15 @@ def _fetch_listing(
 
 
 def parse_listing(
-    document: str, source: str, prefix: str, max_items: int
+    document: str, source: str, prefix: str, max_items: int, since: str = ""
 ) -> tuple[list[dict], bool]:
     """Read the posts on one listing page.
 
     Returns its newest items and whether the listing was read completely. It
     was not when it held no posts, or when the page shows a date newer than
     every returned item that belongs to nothing we could read. Age alone is
-    never a reason: Anthropic may simply not have posted.
+    never a reason: Anthropic may simply not have posted. With `since`, a day
+    as YYYY-MM-DD, an unread date from that day on also makes it incomplete.
     """
     dated = [obj for text in _decoded_payloads(document) for obj in _dated_in(text)]
     posts = [obj for obj in dated if obj.get("slug")]
@@ -247,7 +248,7 @@ def parse_listing(
 
     read = {str(obj["publishedOn"])[:10] for obj in dated}
     latest = newest[0]["published"][:10] if newest else ""
-    missed = {day for day in _ANY_DATE.findall(document) if day > latest} - read
+    missed = {day for day in _ANY_DATE.findall(document) if day > latest or since and day >= since} - read
     if missed:
         logger.warning("The %s listing has unread posts up to %s", source, max(missed))
     return newest[:max_items], bool(newest) and not missed

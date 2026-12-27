@@ -52,7 +52,12 @@ def merge_rows(existing: list[dict], incoming: Iterable[dict]) -> tuple[list, di
         ):
             raise ValueError(f"Two different items may have been sent on {day}")
         if _rank(row) > _rank(prior):
-            rows[rows.index(prior)] = row
+            # Rows from main lack the event identity that finds later copies.
+            identity = prior.get("canonical_event_id")
+            keep = identity and prior.get("top_paper_id") == row.get("top_paper_id")
+            rows[rows.index(prior)] = (
+                {"canonical_event_id": identity, **row} if keep else row
+            )
             report["upgraded"].append(day)
         else:
             report["kept_existing"].append(day)

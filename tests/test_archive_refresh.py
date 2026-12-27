@@ -171,6 +171,44 @@ def test_refresh_keeps_records_written_by_the_morning_path(remote):
     assert remote.state("delivery_audit.jsonl") == audit
 
 
+def test_confirming_an_uncertain_day_keeps_what_finds_its_copies(remote):
+    from src.delivery_audit import DeliveryAuditEvent
+    from src.event_match import archive_print
+    from src.prepare_snapshot import PreparationEvidence
+
+    at = datetime(2026, 12, 27, 13, 30, tzinfo=timezone.utc)
+    text = "Resumable checkpoints\n" + "Each finished step is saved for later. " * 20
+    candidate = {
+        "id": "c" * 64,
+        "date": "2026-12-27",
+        "source": "example.org",
+        "title": "event",
+        "canonical_url": "https://example.org/a",
+        "focus_area_match": True,
+        "ranker_decision": "selected",
+        "rejection_reason": "",
+        "provenance": "direct",
+        "event_fingerprint": archive_print(text),
+    }
+    remote.archive.record_day(
+        entry={**row(27, "ambiguous_delivery"), "canonical_event_id": "event"},
+        candidates=[candidate],
+        events=(
+            DeliveryAuditEvent(
+                at.date(), "a" * 32, "ambiguous_delivery", at, "b" * 64, "event"
+            ),
+        ),
+    )
+    remote.add(row(27))
+    assert remote.refresh()["upgraded"] == ["2026-12-27"]
+    assert ledger(remote.state())[0] == {**row(27), "canonical_event_id": "event"}
+
+    url = "https://copy.example.net/a"
+    copy = PreparationEvidence("d" * 64, url, at, text, url)
+    assert remote.archive.read_delivered_copies([copy], "2026-12-01") == {url}
+    assert remote.refresh()["status"] == "up_to_date"
+
+
 def test_moved_branches_are_refused(remote):
     preview = remote.archive.refresh(expected_main=remote.main)
     old_main = remote.main

@@ -3,7 +3,7 @@
 import re
 
 from history import fingerprint
-from routine import LEDGER, lessons_proven
+from routine import LEDGER, TEST, lessons_proven
 
 
 def selected(cases, name):
@@ -47,7 +47,10 @@ def lesson_issue(paths, touched, added, before, after):
             return label + "The test source is missing or changed between revisions."
         (path,) = files
         if (
-            path not in paths
+            not isinstance(path, str)
+            or not TEST.fullmatch(path)
+            or path in touched
+            or path not in paths
             or path not in before["inputs"]
             or before["inputs"][path] != after["inputs"].get(path)
         ):

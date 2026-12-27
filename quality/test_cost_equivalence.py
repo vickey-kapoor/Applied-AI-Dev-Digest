@@ -138,3 +138,10 @@ def test_missing_yaml_parser_retains_cost_review(assess, monkeypatch):
     monkeypatch.setitem(sys.modules, "yaml", None)
     note = WORKFLOW.replace("ubuntu-latest", "ubuntu-latest # annotation")
     assert assess({FLOW: WORKFLOW}, {FLOW: note})
+
+
+def test_cost_equivalence_cannot_exempt_its_own_changes(assess):
+    helper = "quality/cost_equivalence.py"
+    assert assess({helper: "enabled = True\n"}, {helper: "enabled=True\n"}) == [
+        f"{helper}: cost controls"
+    ]

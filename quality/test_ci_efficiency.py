@@ -1,4 +1,4 @@
-"""The draft transition should buy one pair of measurements, not two."""
+"""Only ready changes need the paired measurements and archive recheck."""
 
 from pathlib import Path
 import re

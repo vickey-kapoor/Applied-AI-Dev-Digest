@@ -209,3 +209,12 @@ def test_measurement_captures_only_assertion_ids_and_origin(message, valid):
     }
     with pytest.raises(ValueError, match="Duplicate testcase"):
         measure.cases(io.StringIO(f"<suite>{xml}{xml}</suite>"), evidence={})
+
+
+def test_a_dotted_filename_cannot_borrow_a_sibling_modules_proof():
+    path, sibling = "tests/unit.test_story.py", "tests/unit/test_story.py"
+    before, after = pair("tests.unit.test_story::test_story", path=path)
+    for side in (before, after):
+        side["inputs"][sibling] = side["inputs"][path]
+    result = report(before, after, paths=[path, sibling])
+    assert result["gates"]["G05 regression"] == "FAIL"

@@ -25,6 +25,9 @@ from routine import spending
 REVIEW = "G07 review"
 NONE = "no evidence for this head"
 WAITING = "waiting for the owner's cost approval"
+TURN = "waiting for its turn"
+UNKNOWN = "mergeability not known yet"
+SWEEP = "recheck-quality.yml"
 
 
 def settled(head):
@@ -76,6 +79,24 @@ def dispatch(repo, name, body):
                    input=json.dumps(body).encode(), check=True, capture_output=True, timeout=30)
 
 
+def as_owner(command, **options):
+    """Run one write with the owner's token, so GitHub starts the PR's checks.
+
+    Checks on anything the Actions token pushes or opens wait for a person to
+    approve them. Without a working token the write still happens the old way.
+    Returns the result and whether the owner's token made it.
+    """
+    options = dict(check=True, capture_output=True, timeout=30, **options)
+    token = os.environ.get("MERGE_TOKEN")
+    if token:
+        try:
+            return subprocess.run(command, env={**os.environ, "GH_TOKEN": token}, **options), True
+        except subprocess.CalledProcessError as error:
+            reason = " ".join((error.stderr or b"").decode(errors="replace").split())[-200:]
+            print(f"::warning::MERGE_TOKEN was refused, so this PR may need a manual approval. {reason}")
+    return subprocess.run(command, **options), False
+
+
 def ask(pr, repo):
     """Ask the owner once for these changes, when nothing else is missing."""
     number, head = pr["number"], pr["head"]["sha"]
@@ -95,8 +116,10 @@ def update(pr, repo, main):
         return "history unavailable"
     if cost and not owner_approved(pr, dict(pr=number, head=old)):
         return ask(pr, repo)
-    subprocess.run(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
-                    "-f", "expected_head_sha=" + old], check=True, capture_output=True, timeout=30)
+    _, owned = as_owner(["gh", "api", "--method", "PUT", f"repos/{repo}/pulls/{number}/update-branch",
+                         "-f", "expected_head_sha=" + old])
+    if owned:
+        return "updated"  # The push started the checks. A dispatch would repeat them.
     return "updated" if start(number, repo, main, old) else "branch updated, checks not started"
 
 
@@ -137,8 +160,8 @@ def recheck(number, repo, main, may_update=True):
     if stale:
         if pr["mergeable"] is not True:
             # GitHub computes this after main moves. The next sweep sees the answer.
-            return "conflicts with main" if pr["mergeable"] is False else "mergeability not known yet"
-        return update(pr, repo, main) if may_update else "waiting for its turn"
+            return "conflicts with main" if pr["mergeable"] is False else UNKNOWN
+        return update(pr, repo, main) if may_update else TURN
     try:
         # Decide before writing, so waiting PRs do not collect failed statuses.
         live = current(record, repo)
@@ -151,12 +174,23 @@ def recheck(number, repo, main, may_update=True):
     return "accepted"
 
 
+def finished(run):
+    """The run that asked for this sweep is still closing when the sweep starts."""
+    for _ in range(12):
+        if api(f"/actions/runs/{run}")["status"] == "completed":
+            return
+        time.sleep(5)
+
+
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     tip = git("rev-parse", "HEAD")
     # An approval names one PR. Its failure must be visible.
-    one = (event.get("inputs") or {}).get("pr")
+    inputs = event.get("inputs") or {}
+    one = inputs.get("pr")
+    if inputs.get("run"):
+        finished(int(inputs["run"]))
     if one:
         numbers = [int(one)]
     else:
@@ -164,7 +198,10 @@ def main():
     failed = busy = False
     for number in numbers:
         try:
-            result = recheck(number, repo, tip, may_update=not busy)
+            result = recheck(number, repo, tip, may_update=not busy and not one)
+            if one and result in (TURN, UNKNOWN):
+                # Only the sweep holds the owner's token for branch updates.
+                dispatch(repo, SWEEP, dict(ref="main"))
             # Updating several branches at once wastes runs: the first merge
             # makes the others stale again.
             busy = busy or result in ("accepted", "updated", "checks are running")

@@ -1051,5 +1051,16 @@
     "observation": "The hyphen before the size in Qwen3.8-27B or LFM3-1.7B was read as a range, so a sentence copied from the article was rejected as ambiguous.",
     "invariant": "Bind a size inside a model name to the complete name. Reject other names, and keep numeric ranges ambiguous.",
     "test": "test_a_sentence_supports_its_own_sized_model_name"
+  },
+  {
+    "id": "166-bot-pushed-checks",
+    "pr": 166,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "3ce4c3b066cf93db58df9b1a1c7d8731e939db15",
+    "corrected": "c1d82dcf7011f58580cb6d7bc5bb18480f3e7cdf",
+    "observation": "Branch updates made with the Actions token left PR 152 waiting for 9 hours and PR 162 blocked with green checks. GitHub held their pull_request runs for approval and sent no completion event for the dispatched runs.",
+    "invariant": "Update branches with the owner's token and fall back to the Actions token with a warning. Start the recheck explicitly when a dispatched evidence run ends.",
+    "test": "test_owner_updates_start_checks_without_a_dispatch"
   }
 ]

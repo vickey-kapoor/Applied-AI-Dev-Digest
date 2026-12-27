@@ -128,3 +128,21 @@ jobs:
           path: proof/
           if-no-files-found: error
           retention-days: 90
+  sweep:
+    # GitHub sends no completion event for runs the Actions token started, so
+    # the archive never sees them. Ask for the sweep that accepts their evidence.
+    needs: report
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the recheck
+        # A failure here must not turn good evidence red.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/recheck-quality.yml/dispatches" \
+            -f ref=main -f "inputs[run]=$GITHUB_RUN_ID"

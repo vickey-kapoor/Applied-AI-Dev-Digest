@@ -908,5 +908,16 @@
     "observation": "The Git text helper removed a trailing form feed before the documentation check could reject it.",
     "invariant": "Inspect exact UTF-8 bytes of each bounded Markdown blob. Nonprintable controls other than tabs and line breaks require the full checks.",
     "test": "test_leading_and_trailing_controls_force_full_checks"
+  },
+  {
+    "id": "159-late-ci",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "96ba3faeace774eeecd14990e4b0e822b11e1a5e",
+    "corrected": "1b9604fc2742f5f92db1e92f917cce1a9b514782",
+    "observation": "A documentation report timed out after two minutes, before a valid Python test result arrived within the ten-minute job budget.",
+    "invariant": "Wait for the exact CI run and artifact within the job budget. Never accept a missing or superseded result.",
+    "test": "test_late_ci_stays_eligible_until_ci_timeout"
   }
 ]

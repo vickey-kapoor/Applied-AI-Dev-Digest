@@ -66,6 +66,8 @@ _PUBLISHERS = {
 
 def _source(item: "PreparationEvidence") -> str:
     """Name the approved publisher. Links found by discovery share one turn."""
+    if item.discovered_via is not None:
+        return "discovery"
     host = _host(item.source_url)
     return host if host in _PUBLISHERS else "discovery"
 

@@ -12,6 +12,7 @@ import requests
 from src.article_fetcher import _get
 from src.collection_runner import SourceAdapter
 from src.constants import (
+    ANTHROPIC_LISTINGS,
     ANTHROPIC_RELEASE_NOTES_SOURCE,
     ANTHROPIC_RELEASE_NOTES_URL,
     GITHUB_REPOS,
@@ -20,6 +21,7 @@ from src.constants import (
 )
 from src.fetchers import anthropic_release_notes_fetcher as anthropic
 from src.fetchers import openai_changelog_fetcher as openai
+from src.fetchers.anthropic_fetcher import parse_listing
 from src.fetchers.blog_adapter import curated_blog_adapters
 from src.fetchers.github_fetcher import GITHUB_API_BASE, PRERELEASE_TAG
 from src.fetchers.huggingface_fetcher import HF_DAILY_PAPERS_URL
@@ -32,8 +34,16 @@ _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 12_000_000
 _MAX_RELEASE_LISTING_BYTES = 256_000_000
+_PRODUCTION_RELEASES_TOKEN_ENV = "DIGEST_GITHUB_RELEASES_TOKEN"
 _RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
+
+
+def _releases_token() -> str:
+    """Prefer the production name. The shadow workflows still use the old one."""
+    return os.environ.get(_PRODUCTION_RELEASES_TOKEN_ENV) or os.environ.get(
+        _RELEASES_TOKEN_ENV, ""
+    )
 
 
 def _read(url: str, accept: str) -> str:
@@ -114,11 +124,9 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     """
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
-    token = os.environ.get(_RELEASES_TOKEN_ENV, "")
+    token = _releases_token()
     if not token:
-        raise ValueError(
-            "GitHub release listing incomplete: shadow workflow token missing"
-        )
+        raise ValueError("GitHub release listing incomplete: workflow token missing")
     if token and ("\r" in token or "\n" in token):
         raise ValueError("Invalid GitHub API credential")
     headers = {
@@ -310,4 +318,34 @@ def expanded_adapters() -> dict[str, SourceAdapter]:
     )
     for repo in GITHUB_REPOS:
         sources[f"GitHub:{repo}"] = partial(_releases, repo)
+    return sources
+
+
+def _anthropic_posts(
+    url: str, source: str, prefix: str, start: datetime, cursor: str | None
+) -> SourcePage:
+    """Read one Anthropic listing, or fail when it was not read completely."""
+    posts, complete = parse_listing(
+        _read(url, "text/html"), source, prefix, _MAX_ITEMS + 1
+    )
+    if not complete:
+        raise ValueError("Incomplete Anthropic listing")
+    items: list[SourceItem] = []
+    for post in posts:
+        stamp = datetime.fromisoformat(post["published"])
+        if stamp.tzinfo is None:
+            # A bare date is read as UTC midnight, like the changelogs.
+            stamp = stamp.replace(tzinfo=UTC)
+        items.append(SourceItem(post["url"], stamp))
+    return _page(start, cursor, items)
+
+
+def morning_adapters() -> dict[str, SourceAdapter]:
+    """The morning roster: the expanded registry plus three approved sources."""
+    from src.fetchers.hackernews_adapter import read_linked_pages
+
+    sources = expanded_adapters()
+    for url, (source, prefix) in ANTHROPIC_LISTINGS.items():
+        sources[source] = partial(_anthropic_posts, url, source, prefix)
+    sources["Hacker News"] = read_linked_pages
     return sources

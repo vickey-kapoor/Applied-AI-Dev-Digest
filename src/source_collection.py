@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from src.article_fetcher import fetch_article_with_provenance
-from src.collection_store import Candidate, read_checkpoint, save_collection
+from src.collection_store import (
+    Candidate,
+    read_checkpoint,
+    save_collection,
+    save_revisions,
+)
 from src.grounding import canonicalize_url
 from src.url_guard import UnsafeUrlError, check_url_shape
 
@@ -41,7 +46,12 @@ class CollectionResult:
     source: str
     observed_at: datetime
     status: Literal[
-        "confirmed", "fetch_failed", "evidence_failed", "storage_failed", "superseded"
+        "confirmed",
+        "degraded",
+        "fetch_failed",
+        "evidence_failed",
+        "storage_failed",
+        "superseded",
     ]
     revision_ids: tuple[str, ...] = ()
     attempted: int = 0
@@ -55,6 +65,10 @@ def collect_source(
     fetch_page: Callable[[str | None], SourcePage],
 ) -> CollectionResult:
     """Fetch one source and advance its checkpoint only after complete evidence.
+
+    An unreadable article degrades the source: readable articles are stored,
+    but the checkpoint stays put so the next sweep tries the missing one again.
+    An unsafe or undated entry discredits the listing and stores nothing.
 
     The caller supplies an adapter from the approved source registry. The
     collector fetches primary article text directly and never uses feed
@@ -71,7 +85,7 @@ def collect_source(
         return CollectionResult(source, observed_at, "fetch_failed")
 
     candidates = []
-    failed = 0
+    failed = unreadable = 0
     for item in page.items:
         url = item.url.strip()
         try:
@@ -101,6 +115,7 @@ def collect_source(
             evidence, method = fetch_article_with_provenance(url, allow_reader=False)
         if not evidence.strip() or method != "direct":
             failed += 1
+            unreadable += 1
             continue
         candidates.append(
             Candidate(
@@ -113,6 +128,11 @@ def collect_source(
         )
 
     attempted = len(page.items)
+    if failed and failed == unreadable and candidates:
+        saved = save_revisions(namespace, candidates)
+        return CollectionResult(
+            source, observed_at, "degraded", tuple(saved), attempted, failed
+        )
     if failed:
         return CollectionResult(
             source, observed_at, "evidence_failed", attempted=attempted, failed=failed

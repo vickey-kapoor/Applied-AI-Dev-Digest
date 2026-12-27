@@ -24,7 +24,7 @@ from src.archive_recovery import (
     restore_confirmed,
 )
 from src.archive_replay import replay_delivery_audit
-from src.collection_store import read_revision
+from src.collection_store import _hash, read_revision
 from src.daily_snapshot import read_snapshot
 from src.delivery_audit import DeliveryAuditEvent, EventType, _read_record
 from src.delivery_intent import (
@@ -47,11 +47,12 @@ from src.editorial_scope import BRIEF_NAMES
 from src.event_match import _headline, archive_print
 from src.git_digest_archive import DigestArchive
 from src.json_exporter import _entry_local_date, _paper_id_for_item
-from src.kv_client import kv_get_raw
+from src.kv_client import kv_compare_and_set, kv_get_raw, kv_set_if_absent
 from src.missed_day import read_missed
 from src.openai_call import unique_fields
 from src.other_sender import read_other_deliveries, remember_other_delivery
 from src.pending_archive import (
+    CONFIRMED_TTL_SECONDS,
     enqueue_archive_event,
     pending_archive_events,
     recorded_archive_events,
@@ -163,14 +164,114 @@ def _candidates(namespace: str, day: date, prepared: dict) -> list[dict]:
     return rows
 
 
+def _describe_day(namespace: str, day: date, prepared: dict) -> dict:
+    """Gather what the archive needs from records that expire within days."""
+    record = {
+        "day": day.isoformat(),
+        "status": prepared["status"],
+        "candidates": _candidates(namespace, day, prepared),
+    }
+    if prepared["status"] == "skipped":
+        snapshot = read_snapshot(namespace, day)
+        if snapshot is None:
+            raise ValueError("Quiet day lost its source coverage")
+        return {
+            **record,
+            "run_at": prepared["finished_at"],
+            "reason": prepared["reason"],
+            "detail": {"coverage": snapshot["inputs"]["coverage"]},
+        }
+    revision, editorial = prepared["evidence_revision"], prepared["editorial"]
+    source = read_revision(namespace, revision)
+    # Lets later mornings recognize this story at another address.
+    for row in record["candidates"]:
+        if row["id"] == revision:
+            row[PRINT] = archive_print(str(source["evidence"]))
+    return {
+        **record,
+        "payload_sha256": prepared.get("payload_sha256"),
+        "canonical_id": source["canonical_id"],
+        "item_id": _ledger_id(str(source["canonical_id"]), str(source["source_url"])),
+        "detail": {
+            "brief": {
+                short: editorial["brief"][name] for short, name in BRIEF_NAMES.items()
+            },
+            "focus_area": editorial["focus_area"],
+            "policy_version": editorial["policy_version"],
+            "provenance": (
+                f"{source['extraction_method']}; "
+                f"verifier {prepared['verifier_version']}"
+            ),
+            "grounding_passed": editorial["grounding_report"][
+                "deterministic_checks_passed"
+            ],
+            "evidence_revision": revision,
+        },
+    }
+
+
+def _evidence_key(namespace: str, day: date) -> str:
+    return f"archive:evidence:{_hash(namespace)}:{day.isoformat()}"
+
+
+def _kept(namespace: str, day: date) -> dict | None:
+    raw = kv_get_raw(_evidence_key(namespace, day))
+    if raw is None:
+        return None
+    record = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(record, dict) or record.get("day") != day.isoformat():
+        raise ValueError("Invalid kept archive evidence")
+    return record
+
+
+def keep_day_evidence(namespace: str, day: date) -> None:
+    """Keep a finished day archivable for as long as it stays open.
+
+    Call before a brief can be sent. The snapshot, its sources and the brief all
+    expire within two weeks, but an outage can last longer.
+    """
+    prepared = read_preparation(namespace, day)
+    if prepared is None or prepared["status"] not in {"ready", "skipped"}:
+        return
+    remember_open_day(namespace, day)
+    if _kept(namespace, day) is None:
+        kv_set_if_absent(
+            _evidence_key(namespace, day), _describe_day(namespace, day, prepared)
+        )
+
+
+def _release_evidence(namespace: str, day: date) -> None:
+    """Let the evidence of a settled day expire."""
+    key = _evidence_key(namespace, day)
+    raw = kv_get_raw(key)
+    if raw is not None and not kv_compare_and_set(
+        key, raw, json.loads(raw), CONFIRMED_TTL_SECONDS
+    ):
+        raise RuntimeError("Kept archive evidence changed")
+
+
+def _day_evidence(namespace: str, day: date) -> dict | None:
+    kept = _kept(namespace, day)
+    if kept is not None:
+        return kept
+    prepared = read_preparation(namespace, day)
+    if prepared is None or prepared["status"] not in {"ready", "skipped"}:
+        return None
+    return _describe_day(namespace, day, prepared)
+
+
+def _was_quiet(namespace: str, day: date) -> bool:
+    outcome = _kept(namespace, day) or read_preparation(namespace, day)
+    return outcome is not None and outcome["status"] == "skipped"
+
+
 def _stage_missed(namespace: str, day: date, run_id: str, missed: dict) -> None:
     try:
-        prepared = read_preparation(namespace, day)
-        candidates = (
-            _candidates(namespace, day, prepared)
-            if prepared is not None and prepared["status"] == "ready"
-            else []
-        )
+        evidence = _day_evidence(namespace, day) or {"candidates": []}
+        candidates = [
+            {name: value for name, value in row.items() if name != PRINT}
+            for row in evidence["candidates"]
+        ]
     except (KeyError, TypeError, ValueError):
         # The brief was never sent. A damaged or expired record of it must not
         # stop the day from being closed, or it would block every later morning.
@@ -198,10 +299,10 @@ def _stage_day(
     namespace: str,
     day: date,
     run_id: str,
-    prepared: dict,
+    evidence: dict,
     events: tuple[DeliveryAuditEvent, ...],
 ) -> None:
-    candidates = _candidates(namespace, day, prepared)
+    candidates, detail = evidence["candidates"], evidence["detail"]
     entry = {
         "date": day.isoformat(),
         "local_date": day.isoformat(),
@@ -210,17 +311,12 @@ def _stage_day(
         "top_paper_id": "",
         "telegram_sent": False,
     }
-    detail = None
     if not events:
         entry.update(
-            run_at=prepared["finished_at"],
+            run_at=evidence["run_at"],
             delivery_status="skipped",
-            abstention_reason=prepared["reason"],
+            abstention_reason=evidence["reason"],
         )
-        snapshot = read_snapshot(namespace, day)
-        if snapshot is None:
-            raise ValueError("Quiet day lost its source coverage")
-        detail = {"coverage": snapshot["inputs"]["coverage"]}
     else:
         # Earlier attempts on this day can only be proven non-deliveries.
         (terminal,) = [
@@ -228,44 +324,22 @@ def _stage_day(
             for event in events
             if event.event_type not in {"claimed", "proven_non_delivery"}
         ]
-        source = read_revision(namespace, prepared["evidence_revision"])
         if (
-            prepared.get("payload_sha256") != terminal.payload_sha256
-            or source["canonical_id"] != terminal.canonical_event_id
+            evidence["payload_sha256"] != terminal.payload_sha256
+            or evidence["canonical_id"] != terminal.canonical_event_id
         ):
             raise ValueError("Delivery evidence does not match the prepared brief")
         delivered = terminal.event_type == "delivered"
-        item_id = _ledger_id(str(source["canonical_id"]), str(source["source_url"]))
-        remember_delivery(namespace, day, item_id)
-        # Lets later mornings recognize this story at another address.
-        for row in candidates:
-            if row["id"] == prepared["evidence_revision"]:
-                row[PRINT] = archive_print(str(source["evidence"]))
+        remember_delivery(namespace, day, evidence["item_id"])
         entry.update(
             run_at=terminal._record()["occurred_at"],
             delivery_status=terminal.event_type,
             telegram_sent=delivered,
             canonical_event_id=terminal.canonical_event_id,
-            top_paper_id=item_id,
+            top_paper_id=evidence["item_id"],
         )
-        if delivered:
-            editorial = prepared["editorial"]
-            detail = {
-                "brief": {
-                    short: editorial["brief"][name]
-                    for short, name in BRIEF_NAMES.items()
-                },
-                "focus_area": editorial["focus_area"],
-                "policy_version": editorial["policy_version"],
-                "provenance": (
-                    f"{source['extraction_method']}; "
-                    f"verifier {prepared['verifier_version']}"
-                ),
-                "grounding_passed": editorial["grounding_report"][
-                    "deterministic_checks_passed"
-                ],
-                "evidence_revision": prepared["evidence_revision"],
-            }
+        if not delivered:
+            detail = None
     remember_open_day(namespace, day)
     archive_batch.enqueue_day(
         namespace, day, entry=entry, candidates=candidates, detail=detail, events=events
@@ -393,11 +467,12 @@ def _settle_outcome(
             raise ValueError("Delivery events exist without their intent")
         if not staged:
             missed = read_missed(namespace, day)
-            prepared = read_preparation(namespace, day)
             if missed is not None:
                 _stage_missed(namespace, day, run_id, missed)
-            elif prepared is not None and prepared["status"] == "skipped":
-                _stage_day(namespace, day, run_id, prepared, ())
+            elif _was_quiet(namespace, day):
+                evidence = _day_evidence(namespace, day)
+                assert evidence is not None  # A quiet day is always described.
+                _stage_day(namespace, day, run_id, evidence, ())
             else:
                 return Settlement.NOTHING
         archive_batch.replay_day(namespace, day, archive)
@@ -412,10 +487,10 @@ def _settle_outcome(
             enqueue_archive_event(namespace, inferred)
             pending = pending_archive_events(namespace, day)
         if _outcomes(intent, pending) != ["proven_non_delivery"]:
-            prepared = read_preparation(namespace, day)
-            if prepared is None or prepared["status"] != "ready":
+            evidence = _day_evidence(namespace, day)
+            if evidence is None or evidence["status"] != "ready":
                 raise ValueError("Delivered day lost its prepared brief")
-            _stage_day(namespace, day, run_id, prepared, tuple(pending))
+            _stage_day(namespace, day, run_id, evidence, tuple(pending))
     archive_batch.replay_day(namespace, day, archive)
     replay_delivery_audit(namespace, day, archive.read_history, archive.write_history)
     if proof is None:
@@ -443,26 +518,21 @@ def settle_previous_days(
     missed, which adds one more record to archive.
     """
     restore_confirmed(namespace, archive, today)
-    oldest = today - timedelta(days=SETTLE_DAYS)
-    staged = [day for day in open_days(namespace) if day < today]
-    for day in sorted({*missing_days(namespace, archive), *staged}):
-        if day < oldest:
-            # A staged day never expires, unlike the records that would stage it.
-            archive_batch.replay_day(namespace, day, archive)
-            replay_delivery_audit(
-                namespace, day, archive.read_history, archive.write_history
-            )
-    for back in range(SETTLE_DAYS, 0, -1):
-        day = today - timedelta(days=back)
+    recent = {today - timedelta(days=back) for back in range(1, SETTLE_DAYS + 1)}
+    # An open day never expires, so no outage is too long to settle it.
+    opened = {day for day in open_days(namespace) if day < today}
+    for day in sorted({*missing_days(namespace, archive), *opened, *recent}):
         remember_other_delivery(namespace, day)
         settle = partial(
             settle_day, namespace, day, archive, today=today, now=now, run_id=run_id
         )
         settle()
-        if close_missed(day):
+        if day in opened | recent and close_missed(day):
             settle()
-    # Every one of these was replayed above, or the loop would have raised.
-    forget_open_days(namespace, staged)
+    # Every one of these was settled above, or the loop would have raised.
+    for day in opened:
+        _release_evidence(namespace, day)
+    forget_open_days(namespace, sorted(opened))
     require_known_deliveries(namespace, archive, today)
 
 

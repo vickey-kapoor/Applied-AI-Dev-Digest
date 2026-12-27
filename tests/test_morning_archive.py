@@ -146,6 +146,13 @@ def settle(module, archive, *, day=DAY, later=timedelta(0)):
     ).value
 
 
+def forget_expired(redis):
+    """Drop every record with a lifetime, as a long outage does."""
+    for key in list(redis.values):
+        if key in redis.expiring:
+            del redis.values[key]
+
+
 def test_delivered_day_is_published_once_and_clears_pending_work(setup):
     module, _, archive, remote, _ = setup
     intent = attempt(prepare(), "claimed", "delivered")
@@ -345,10 +352,7 @@ def test_a_staged_delivery_is_published_after_any_outage(setup, days):
         patch.setattr(archive, "record_day", unavailable)
         settle(module, archive)
     if days > module.SETTLE_DAYS:
-        # Everything that could stage the day again is gone by then.
-        for key in list(redis.values):
-            if key.startswith(("delivery:intent:", "preparation:")):
-                del redis.values[key]
+        forget_expired(redis)
     now = NOW + timedelta(days=days)
     module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
     row = json.loads(archived(remote, "digests.json"))["digests"][0]
@@ -486,9 +490,7 @@ def test_a_staged_day_without_a_send_is_published_after_any_outage(setup, kind):
     with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError):
         patch.setattr(archive, "record_day", unavailable)
         settle(module, archive, later=timedelta(hours=1))
-    for key in list(redis.values):
-        if key.startswith(("digest:missed:", "preparation:")):
-            del redis.values[key]
+    forget_expired(redis)
     now = NOW + timedelta(days=20)
     for _ in range(2):
         module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
@@ -498,6 +500,52 @@ def test_a_staged_day_without_a_send_is_published_after_any_outage(setup, kind):
     from src.archive_recovery import open_days
 
     assert open_days(NS) == []
+
+
+@pytest.mark.parametrize("events", [("claimed", "delivered"), ("claimed",), ()])
+def test_a_sent_brief_is_archived_after_any_outage(setup, events):
+    """The run can stop after the send, before anything is staged."""
+    from src.archive_recovery import open_days
+
+    module, redis, archive, remote, _ = setup
+    brief = prepare()
+    module.keep_day_evidence(NS, DAY)
+    module.keep_day_evidence(NS, DAY)
+    attempt(brief, *events)
+    forget_expired(redis)
+    now = NOW + timedelta(days=20)
+    for _ in range(2):
+        module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
+    row = json.loads(archived(remote, "digests.json"))["digests"][0]
+    sent = "delivered" in events
+    assert (row["date"], row["telegram_sent"]) == (str(DAY), sent)
+    assert row["delivery_status"] == ("delivered" if sent else "ambiguous_delivery")
+    assert bool(archived(remote, "digest_history.jsonl")) is sent
+    # The day is settled, so its evidence may expire now.
+    assert open_days(NS) == [] and module._evidence_key(NS, DAY) in redis.expiring
+
+
+def test_kept_evidence_for_another_day_is_refused(setup):
+    module, redis, *_ = setup
+    prepare()
+    redis.values[module._evidence_key(NS, DAY)] = json.dumps({"day": "2026-12-14"})
+    with pytest.raises(ValueError, match="kept archive evidence"):
+        module.keep_day_evidence(NS, DAY)
+
+
+def test_evidence_that_changes_while_it_is_released_keeps_the_day_open(
+    setup, monkeypatch
+):
+    from src.archive_recovery import open_days
+
+    module, _, archive, *_ = setup
+    attempt(prepare(), "claimed", "delivered")
+    module.keep_day_evidence(NS, DAY)
+    monkeypatch.setattr(module, "kv_compare_and_set", lambda *_: False)
+    now = NOW + timedelta(days=1)
+    with pytest.raises(RuntimeError, match="evidence changed"):
+        module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
+    assert open_days(NS) == [DAY]
 
 
 def test_records_that_never_expire_can_be_extended_every_day(setup):

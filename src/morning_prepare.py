@@ -6,13 +6,12 @@ Nothing here can send. Only the preparation inside prepare and recover pays.
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
+from src.archive_recovery import remember_open_day
 from src.collect_digest import collect_digest
 from src.collection_runner import SourceAdapter
 from src.digest_claim import can_send_today
 from src.editorial_v2 import run_editorial_preparation
-from src.morning_archive import (
-    read_selection_history,
-)
+from src.morning_archive import keep_day_evidence, read_selection_history
 from src.morning_runtime import (
     DELIVER_AT,
     PREPARE_AT,
@@ -58,6 +57,8 @@ def _run_preparation(
     lease_for: timedelta,
 ) -> dict:
     day = today(cutoff)
+    if runtime.keeps_records:
+        remember_open_day(runtime.namespace, day)
     result = run_editorial_preparation(
         runtime.namespace,
         cutoff,
@@ -70,7 +71,10 @@ def _run_preparation(
         ),
         lease_for=lease_for,
         require_budget=True,
+        request_timeout=MODEL_TIMEOUT_SECONDS,
     )
+    if runtime.keeps_records and result.status in {"ready", "skipped"}:
+        keep_day_evidence(runtime.namespace, day)
     return {"status": result.status, "reason": result.reason}
 
 

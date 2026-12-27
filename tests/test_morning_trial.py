@@ -51,6 +51,8 @@ def test_trial_prepares_a_reviewable_brief_while_noon_is_selected(world):
     assert recovered["status"] == "no_action"
     assert recovered["brief"] == report["brief"]
     untouched(world)
+    # Only the production path keeps records that never expire.
+    assert not [key for key in world.redis.values if key.startswith("archive:")]
 
 
 def test_failed_trial_is_retried_and_never_closes_the_day(world):

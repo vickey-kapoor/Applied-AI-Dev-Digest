@@ -26,6 +26,10 @@ logger = get_logger(__name__)
 # Data directory path
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 
+# Fields that describe the pick, and the most of each worth keeping.
+_PICK_FIELDS = ("top_title", "top_url", "pick_reason")
+_MAX_PICK_CHARS = 1000
+
 # Allowed filenames for JSON data files
 _SAFE_FILENAME = re.compile(r"^[a-zA-Z0-9_\-]+\.json$")
 
@@ -168,6 +172,26 @@ def has_delivered_or_ambiguous_on_date(date_iso: str) -> bool:
     return False
 
 
+def _pick_details(item: dict | None) -> dict[str, str]:
+    """What a person needs to review a pick later: its title, link and reason.
+
+    The ranker explains only its first choice. A later candidate is recorded
+    with the line the ranker wrote about that candidate instead.
+    """
+    if not item:
+        return {}
+    details = {
+        "top_title": item.get("title"),
+        "top_url": item.get("url"),
+        "pick_reason": item.get("pick_reason") or item.get("headline_note"),
+    }
+    return {
+        key: " ".join(value.split())[:_MAX_PICK_CHARS]
+        for key, value in details.items()
+        if isinstance(value, str) and value.strip()
+    }
+
+
 def export_digest(
     top_paper_id: str,
     papers_fetched: int,
@@ -176,6 +200,7 @@ def export_digest(
     delivery_status: str | None = None,
     abstention_reason: str | None = None,
     failure_reason: str | None = None,
+    top_item: dict | None = None,
 ):
     """
     Export digest entry to digests.json keyed by consistent America/Chicago local date.
@@ -183,6 +208,8 @@ def export_digest(
     Preserves UTC ``run_at`` for exact audit chronology while using ``DIGEST_TIMEZONE``
     for ``date`` and ``local_date`` so scheduler, Redis claims, ledger, and same-day
     duplicate checks agree across UTC midnight crossings and DST transitions.
+
+    ``top_item`` adds the pick's title, link and reason, for later review.
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -212,6 +239,10 @@ def export_digest(
             digest["papers_fetched"] = papers_fetched
             digest["telegram_sent"] = telegram_sent
             digest["run_at"] = run_at
+            # A second run may choose differently. Never describe the old pick.
+            for field in _PICK_FIELDS:
+                digest.pop(field, None)
+            digest.update(_pick_details(top_item))
             if delivery_status is not None:
                 digest["delivery_status"] = delivery_status
             if abstention_reason is not None:
@@ -240,6 +271,7 @@ def export_digest(
         "papers_fetched": papers_fetched,
         "telegram_sent": telegram_sent,
         "workflow_run_id": workflow_run_id or "",
+        **_pick_details(top_item),
     }
     if delivery_status is not None:
         digest["delivery_status"] = delivery_status

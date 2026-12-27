@@ -18,6 +18,7 @@ from src.digest_claim import (
     acquire_sending_claim,
     mark_ambiguous_today,
     mark_delivered_today,
+    mark_pre_delivery_failed,
     release_pre_delivery_claim,
     validate_attempt,
 )
@@ -83,12 +84,15 @@ def deliver_prepared(
     transport: Transport,
     queue_archive: Callable[[AttemptOutcome], bool],
     reserve_attempt: Callable[[PreparedDelivery, str], bool] | None = None,
+    no_other_attempt: Callable[[str], bool] | None = None,
 ) -> DeliveryResult | DeliveryStop | DeliveryRefusal:
     """Run one attempt without formatting, fetching, or choosing another brief.
 
     The caller authenticates the invocation, supplies the approved window and
     provides a history check covering today and unresolved older attempts. The transport may retry only
     proven pre-connect failures and must run the supplied guard each time.
+    An optional check decides, after a failed reservation, whether a different
+    attempt may already have sent today. Without it the claim stays locked.
     """
     if trusted_invocation is not True:
         return DeliveryStop.UNTRUSTED
@@ -118,7 +122,9 @@ def deliver_prepared(
         return prepared
     try:
         acquired, claim = acquire_sending_claim(
-            message=prepared.payload, expected_day=prepared.day.isoformat()
+            message=prepared.payload,
+            expected_day=prepared.day.isoformat(),
+            **({} if no_other_attempt is None else {"retry_unsent": True}),
         )
     except Exception:
         return DeliveryStop.CLAIM_UNAVAILABLE
@@ -149,9 +155,20 @@ def deliver_prepared(
     if reserve_attempt is not None and not _confirmed(
         lambda: reserve_attempt(prepared, attempt_id)
     ):
+        # This attempt never called the transport. An earlier one may have, if its
+        # claim was lost, and then the day must stay closed.
+        if no_other_attempt is None:
+            return DeliveryStop.INTENT_UNCONFIRMED
+        if _confirmed(lambda: no_other_attempt(attempt_id)):
+            _confirmed(lambda: mark_pre_delivery_failed("intent_unconfirmed", claim))
+        else:
+            _confirmed(lambda: mark_ambiguous_today("competing_attempt", claim))
         return DeliveryStop.INTENT_UNCONFIRMED
     try:
-        before_attempt()
+        try:
+            before_attempt()
+        except Exception as exc:
+            raise PreDeliveryError("The transport was never called") from exc
         accepted = transport(
             prepared.payload, claim=claim, before_attempt=before_attempt
         )

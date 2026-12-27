@@ -122,6 +122,8 @@ def patch(base, head, git):
 
 def spending(base, head, files, git):
     """Read the change from git. Never trust the report for this decision."""
+    from cost_equivalence import equivalent
+
     diff = patch(base, head, git)
     paid, models = set(), set()
     for ref in (base, head):
@@ -130,7 +132,13 @@ def spending(base, head, files, git):
                 paid.add(path)
         found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
         models.update(line.removeprefix(ref + ":") for line in found.splitlines())
-    return costs(diff, files, paid, models)
+    reasons = costs(diff, files, paid, models)
+    return [
+        reason
+        for reason in reasons
+        if (path := reason.rpartition(": ")[0]) in files
+        or not equivalent(base, head, path, git)
+    ]
 
 
 def lessons_proven(paths, touched, added, fixed):

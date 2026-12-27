@@ -1,20 +1,34 @@
 """A failed run is retried only with proof that nothing was sent."""
 
+import importlib.util
 import io
 import json
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.error import URLError
 
 import pytest
 
-from src import digest_claim, digest_recovery, owner_alert
+from src import digest_claim
 from src.schedule_guard import DIGEST_TIMEZONE
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 DAY = "2026-12-28"
 CLAIM = f"digest:claim:{DAY}"
+digest_recovery: Any = None
+owner_alert: Any = None
+
+
+@pytest.fixture(autouse=True)
+def modules(monkeypatch):
+    """Load the new modules here, so the frozen base fails a test, not collection."""
+    for name in ("digest_recovery", "owner_alert"):
+        assert importlib.util.find_spec(f"src.{name}"), f"src/{name}.py is missing"
+        module = importlib.import_module(f"src.{name}")
+        monkeypatch.setattr(sys.modules[__name__], name, module)
 
 
 @pytest.fixture

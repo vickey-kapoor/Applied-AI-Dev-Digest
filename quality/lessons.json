@@ -919,5 +919,27 @@
     "observation": "A documentation report timed out after two minutes, before a valid Python test result arrived within the ten-minute job budget.",
     "invariant": "Wait for the exact CI run and artifact within the job budget. Never accept a missing or superseded result.",
     "test": "test_late_ci_stays_eligible_until_ci_timeout"
+  },
+  {
+    "id": "159-bounded-blob-id",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "79cc8ca81de636219f98d6273968a6394deba056",
+    "corrected": "d39f0e340d4c85e6222056693c63b3b205096b37",
+    "observation": "With legacy pytest IDs the oversized Markdown parameter produced a 1,048,658-character test name and Git failed to start.",
+    "invariant": "Extend 159-markdown-controls. Keep the complete oversized fixture and give it a short explicit ID so subprocess environments and archived results stay bounded.",
+    "test": "test_non_text_and_non_regular_files_use_full_checks"
+  },
+  {
+    "id": "159-isolated-parser-test",
+    "pr": 159,
+    "area": "governance",
+    "requirement": "G03",
+    "failed": "79cc8ca81de636219f98d6273968a6394deba056",
+    "corrected": "d39f0e340d4c85e6222056693c63b3b205096b37",
+    "observation": "The positive YAML fallback test selected a virtual environment interpreter that could import the parser only outside isolated mode.",
+    "invariant": "Extend 159-controller-yaml. Confirm the isolated interpreter can import PyYAML before hiding the in-process parser. Retain the unavailable-parser negative control.",
+    "test": "test_controller_can_verify_plain_runner_without_local_yaml"
   }
 ]

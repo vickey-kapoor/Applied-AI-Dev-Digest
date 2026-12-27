@@ -126,9 +126,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
         raise ValueError("Missing lookback timezone")
     token = _releases_token()
     if not token:
-        raise ValueError(
-            "GitHub release listing incomplete: workflow token missing"
-        )
+        raise ValueError("GitHub release listing incomplete: workflow token missing")
     if token and ("\r" in token or "\n" in token):
         raise ValueError("Invalid GitHub API credential")
     headers = {

@@ -29,6 +29,7 @@ NOW = datetime(2026, 12, 15, 13, 30, tzinfo=timezone.utc)
 DAY = NOW.date()
 URL = "https://example.org/paper"
 OLD_URL = "https://example.org/already-sent"
+STORY = "Resumable checkpoints\n" + "Each finished step is saved for later. " * 20
 LEDGER = json.dumps(
     {
         "digests": [
@@ -75,7 +76,11 @@ def archived(remote, name):
     return git(remote, "show", f"digest-state:{name}")
 
 
-def prepare(day_start=NOW, *, ready=True, items=(("event", URL),)):
+def unavailable(*_, **__):
+    raise OSError("Archive unavailable")
+
+
+def prepare(day_start=NOW, *, ready=True, items=(("event", URL),), text="Resumable"):
     at = day_start - timedelta(hours=2)
     revisions = save_collection(
         NS,
@@ -83,7 +88,7 @@ def prepare(day_start=NOW, *, ready=True, items=(("event", URL),)):
         None,
         at,
         None,
-        [Candidate(key, url, at, "direct", "Resumable") for key, url in items],
+        [Candidate(key, url, at, "direct", text) for key, url in items],
     )
     freeze_snapshot(NS, at, dict.fromkeys(revisions, at), {"s": "confirmed"}, "v2")
     lease = acquire_preparation(NS, at.date(), at, timedelta(minutes=15))
@@ -101,7 +106,7 @@ def prepare(day_start=NOW, *, ready=True, items=(("event", URL),)):
         draft,
         verified_primary_source=items[0][1],
         evidence_revision=revisions[0],
-        evidence_text="Resumable",
+        evidence_text=text,
     )
     from src.editorial_scope import BRIEF_NAMES
 
@@ -314,6 +319,42 @@ def test_selection_history_reads_both_ledgers_and_fails_closed(setup, tmp_path):
         history(source=DigestArchive(tmp_path / "missing.git"))
     with pytest.raises(OSError):
         history(ledger=tmp_path / "missing.json")
+
+
+def test_a_copy_of_an_archived_story_is_excluded_at_another_address(setup):
+    module, _, archive, remote, legacy = setup
+    attempt(prepare(text=STORY), "claimed", "delivered")
+    settle(module, archive)
+    (candidate,) = map(
+        json.loads, archived(remote, "candidates_archive/2026-12.jsonl").splitlines()
+    )
+    assert "event_fingerprint" in candidate
+
+    copy = "https://blogs.example.net/copied-story"
+    tomorrow = NOW + timedelta(days=1)
+    prepare(tomorrow, items=[("copy", copy)], text=STORY)
+    history = module.read_selection_history(NS, tomorrow.date(), archive, legacy)
+    assert "copy" in history
+
+
+@pytest.mark.parametrize("days", [1, 20])
+def test_a_staged_delivery_is_published_after_any_outage(setup, days):
+    """A staged day never expires, so no outage may be too long to repair."""
+    module, redis, archive, remote, _ = setup
+    attempt(prepare(), "claimed", "delivered")
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(archive, "record_day", unavailable)
+        settle(module, archive)
+    if days > module.SETTLE_DAYS:
+        # Everything that could stage the day again is gone by then.
+        for key in list(redis.values):
+            if key.startswith(("delivery:intent:", "preparation:")):
+                del redis.values[key]
+    now = NOW + timedelta(days=days)
+    module.settle_previous_days(NS, archive, today=now.date(), now=now, run_id="2")
+    row = json.loads(archived(remote, "digests.json"))["digests"][0]
+    assert row["date"] == str(DAY) and row["telegram_sent"] is True
+    assert not pending_archive_events(NS, DAY)
 
 
 def test_either_ledger_closes_the_day(setup):

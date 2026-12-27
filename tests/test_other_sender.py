@@ -94,3 +94,25 @@ def test_unrecorded_send_without_a_known_story_stops_selection(world, fields):
 def test_delivered_claim_with_a_ledger_row_changes_nothing(world):
     legacy_claim(world.at(12), top_paper_id="another-story")
     assert prepare(world, 1)["status"] == "ready"
+
+
+def test_a_day_the_ledger_shows_as_sent_is_never_marked_missed(world):
+    """The current sender delivered, but its claim is gone and nothing was prepared."""
+    from src.missed_day import read_missed
+    from src.morning import NAMESPACE
+
+    world.at(4, 30).run("collect")
+    ledger = json.loads(world.legacy.read_text())
+    ledger["digests"].insert(
+        0,
+        {
+            "date": str(world.day),
+            "run_at": f"{world.day}T12:30:00+00:00",
+            "telegram_sent": True,
+            "delivery_status": "delivered",
+            "top_paper_id": "another-story",
+        },
+    )
+    world.legacy.write_text(json.dumps(ledger))
+    world.at(8, 5).run("recover")
+    assert read_missed(NAMESPACE, world.start.date()) is None

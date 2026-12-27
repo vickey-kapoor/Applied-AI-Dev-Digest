@@ -34,19 +34,28 @@ class DeliveryRefusal(str, Enum):
     UNSUPPORTED_VERIFIER = "unsupported_verifier"
     INVALID_PAYLOAD = "invalid_payload"
     INVALID_EVIDENCE = "invalid_evidence"
+    INVALID_RECORD = "invalid_record"
     STORAGE_UNAVAILABLE = "storage_unavailable"
 
 
 def preflight_prepared_delivery(
-    namespace: str, now: datetime, *, verifier_version: str
+    namespace: str,
+    now: datetime,
+    *,
+    verifier_version: str,
+    verify_record: Callable[[dict, dict], bool] | None = None,
 ) -> PreparedDelivery | DeliveryRefusal:
-    """Load and verify today's ready payload and frozen evidence before claim acquisition."""
+    """Load and verify today's ready payload and frozen evidence before claim acquisition.
+
+    An optional check receives the exact record and evidence that will be used.
+    """
     return _evaluate(
         _local_day(now),
         verifier_version,
         load_preparation=lambda day: read_preparation(namespace, day),
         load_snapshot=lambda day: read_snapshot(namespace, day),
         load_revision=lambda revision: read_revision(namespace, revision),
+        verify_record=verify_record,
     )
 
 
@@ -101,6 +110,7 @@ def _evaluate(
     load_preparation: Callable[[date], dict | None],
     load_snapshot: Callable[[date], dict | None],
     load_revision: Callable[[str], dict[str, str | bool]],
+    verify_record: Callable[[dict, dict], bool] | None = None,
 ) -> PreparedDelivery | DeliveryRefusal:
     if not verifier_version.strip():
         raise ValueError("A trusted verifier version is required")
@@ -155,4 +165,6 @@ def _evaluate(
     except (OSError, RuntimeError):
         return DeliveryRefusal.STORAGE_UNAVAILABLE
 
+    if verify_record is not None and verify_record(prepared, evidence) is not True:
+        return DeliveryRefusal.INVALID_RECORD
     return PreparedDelivery(day, payload, prepared["payload_sha256"], primary, revision)

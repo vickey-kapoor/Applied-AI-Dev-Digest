@@ -1,4 +1,5 @@
 """Run only on the default branch. Create a new JSON receipt without extracting files."""
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,22 @@ from pathlib import Path
 from correction import check_bundle
 from history import receipt
 from report import api
+
+
+def check_docs_bundle(report, bundle):
+    """Bind both static comparisons and the independent CI test record."""
+    from docs_report import validate_inputs
+
+    payloads = []
+    for name in ("base.json", "candidate.json", "tests.json"):
+        info, = [item for item in bundle.infolist() if item.filename == name]
+        if info.file_size > 5_000_000:
+            raise ValueError("Oversize documentation measurement")
+        raw = bundle.read(info)
+        if hashlib.sha256(raw).hexdigest() != report["inputs"].get(name):
+            raise ValueError("Documentation input digest mismatch")
+        payloads.append(json.loads(raw))
+    validate_inputs(report, *payloads)
 
 
 def load(run, repo):
@@ -32,6 +49,10 @@ def load(run, repo):
             raise ValueError("Oversize decision")
         report = json.loads(bundle.read(info))
         check_bundle(report, bundle)
+        if report.get("path") == "docs":
+            if run["event"] != "pull_request":
+                raise ValueError("Documentation evidence requires a pull request")
+            check_docs_bundle(report, bundle)
     record = receipt(report)
     if (report["repo"] != repo or report["head"] != run["head_sha"]
             or str(report["run"]) != str(number) or int(report["attempt"]) != attempt

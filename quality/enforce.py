@@ -25,11 +25,25 @@ def require(ok, reason):
 def validate(report, record, run, *, protected=False):
     require(run["conclusion"] == "success" and run["event"] in EVENTS,
             "Unsuccessful or non-PR run")
-    require(record["policy"] == POLICY["version"] and report["decision"] == "PASS"
-            and record["gates"] == {f"G0{i}": "PASS" for i in range(1, 9)}
+    expected = {f"G0{i}": "PASS" for i in range(1, 9)}
+    docs = record.get("path") == "docs"
+    if docs:
+        expected["G04"] = "N/A"
+    require(record.get("path") == report.get("path")
+            and record["policy"] == POLICY["version"] and report["decision"] == "PASS"
+            and record["gates"] == expected
             and not record["failed"] and report["scope"]["owner_review"] is protected
             and report["history"]["status"] == "PASS" and not report["history"]["escalate"],
             "Missing or unsuccessful evidence")
+    if docs:
+        require(run["event"] == "pull_request" and not protected and report["contract"] is None
+                and record["ci"] == report["ci"] and not record["fixed"]
+                and not record["coverage"] and not record["metrics"]
+                and len(record["counts"]) == 1 and record["counts"][0]["passed"] > 0
+                and not any(record["counts"][0].get(k) for k in ("failure", "error", "skipped"))
+                and {"base.json", "candidate.json", "tests.json"} <= record["digests"].keys(),
+                "Incomplete documentation evidence")
+        return
     require(len(record["counts"]) == 2 and record["counts"][1]["passed"] > 0
             and len(record["coverage"]) == 2 and record["metrics"]
             and {"base.json", "candidate.json"} <= record["digests"].keys(),
@@ -47,11 +61,15 @@ def current(record, repo):
     # A report-only rerun can reuse a successful security job from a prior attempt.
     jobs = api(f"/actions/runs/{record['run']}/jobs?filter=latest&per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]), "Incomplete job history")
-    security, = [job for job in jobs["jobs"] if job["name"] == "security"]
-    require(security["run_id"] == record["run"] and security["head_sha"] == record["head"]
-            and 1 <= security["run_attempt"] <= record["attempt"]
-            and security["status"] == "completed" and security["conclusion"] == "success",
-            "Security check missing, stale or unsuccessful")
+    required = ["security"]
+    if record.get("path") == "docs":
+        required.extend(["measure (base)", "measure (candidate)"])
+    for name in required:
+        job, = [row for row in jobs["jobs"] if row["name"] == name]
+        require(job["run_id"] == record["run"] and job["head_sha"] == record["head"]
+                and 1 <= job["run_attempt"] <= record["attempt"]
+                and job["status"] == "completed" and job["conclusion"] == "success",
+                f"{name} missing, stale or unsuccessful")
     require(review(record["pr"], record["head"], record["base"], codex=True)[0] == "PASS",
             "No current independent approval")
     return pr
@@ -65,6 +83,12 @@ def inspect_tree(record, contract):
     require([p["sha"] for p in commit["parents"]] == [base, head]
             and commit["tree"]["sha"] == record["tree"] == git("rev-parse", head + "^{tree}"),
             "Integration tree mismatch")
+    if record.get("path") == "docs":
+        from docs_scope import docs_paths
+
+        # The synthetic merge is not in a default-branch checkout. Its parents
+        # and tree were checked above using GitHub's own Git object.
+        require(contract is None and docs_paths(base, head, git), "Not a documentation-only change")
     paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
                                      base, head]).decode().split("\0")[:-1]
     if record.get("pr") == correction.PR or "calendar_correction" in record:
@@ -203,8 +227,13 @@ def enforce(report, record, run, repo, mode):
         latest = api(f"/actions/runs/{record['run']}")
         require(latest["run_attempt"] == record["attempt"] and latest["conclusion"] == "success",
                 "Superseded run")
-        if eligible:
+        if record.get("path") == "docs":
+            from docs_report import verify_ci
+
+            require(verify_ci(report, api), "Missing or superseded Python tests")
+        if eligible or record.get("path") == "docs":
             require(strict(api("/rules/branches/main")), "Missing strict GitHub Actions checks")
+        if eligible:
             ready = current(record, repo)
             squash_only(ready)
             require(not protected or owner_approved(ready, record), "Owner authorization changed")

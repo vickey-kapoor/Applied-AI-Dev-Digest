@@ -1018,5 +1018,27 @@
     "observation": "The archive returned only confirmed deliveries, so an event whose send was uncertain could be selected a second time.",
     "invariant": "Exclude an event with an uncertain delivery from later selection. Skipped and failed days exclude nothing.",
     "test": "test_only_a_possible_delivery_excludes_its_event"
+  },
+  {
+    "id": "165-unwritten-intent",
+    "pr": 165,
+    "area": "delivery",
+    "requirement": "O1",
+    "failed": "42315f18f730124664cff8aaaccbad6f3a2ce67e",
+    "corrected": "071df86740e7c2fbaa1eff964625f538395e90d5",
+    "observation": "When the record written before a send failed, the claim stayed open although nothing was sent, and it blocked that day and the next.",
+    "invariant": "Record a failed reservation as unsent only when no other attempt can have sent. Otherwise keep the day closed.",
+    "test": "test_unwritten_intent_allows_a_retry_the_same_day"
+  },
+  {
+    "id": "165-rejected-send",
+    "pr": 165,
+    "area": "delivery",
+    "requirement": "O1",
+    "failed": "42315f18f730124664cff8aaaccbad6f3a2ce67e",
+    "corrected": "071df86740e7c2fbaa1eff964625f538395e90d5",
+    "observation": "A definite Telegram rejection left the day closed, so the backup run never tried again.",
+    "invariant": "Allow one more attempt only with recorded non-delivery for every earlier attempt that day.",
+    "test": "test_backup_sends_after_a_definite_rejection"
   }
 ]

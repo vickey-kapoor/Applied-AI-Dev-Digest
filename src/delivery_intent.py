@@ -148,6 +148,37 @@ def begin_delivery_intent(
     return IntentResult.PENDING if archive is None else IntentResult.ARCHIVED
 
 
+def replace_unsent_intent(
+    namespace: str, unsent: DeliveryIntent, intent: DeliveryIntent, *, now: datetime
+) -> bool:
+    """Swap the fence of an attempt that provably never sent for a new attempt.
+
+    The caller must hold the daily claim and have read durable evidence of the
+    non-delivery. The day stays fenced throughout, and a competing change fails.
+    """
+    if (
+        now.utcoffset() is None
+        or now.astimezone(_CHICAGO).date() != intent.day
+        or intent.day != unsent.day
+        or intent.attempt_id == unsent.attempt_id
+    ):
+        raise ValueError("Invalid replacement delivery intent")
+    key = _key(namespace, intent.day)
+    raw = kv_get_raw(key)
+    if raw is None:
+        return False
+    persisted, archive = _load(raw, intent.day)
+    if persisted != unsent or (
+        archive is not None
+        and archive.outcome is not TerminalOutcome.PROVEN_NON_DELIVERY
+    ):
+        return False
+    result = kv_eval(_CONFIRM, [key], [raw, json.dumps(_record(intent))])
+    if type(result) is not int or result not in (0, 1):
+        raise ValueError("Invalid delivery intent replacement acknowledgement")
+    return result == 1
+
+
 def confirm_delivery_intent(namespace: str, archive: ArchivedIntent) -> bool:
     """Confirm exact read-back archive evidence; leave the daily fence in place.
 

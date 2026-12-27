@@ -54,7 +54,6 @@ def row(day, status="delivered", item=None):
 
 class Remote:
     def __init__(self, path, raw):
-        assert hasattr(DigestArchive, "refresh"), "Archive refresh is required"
         self.path = path
         path.mkdir()
         self.git("init", "--bare")
@@ -264,3 +263,41 @@ def test_real_ledger_accepts_the_next_day(tmp_path):
         "next-item",
         *(item["top_paper_id"] for item in before if item["telegram_sent"]),
     }
+
+
+def test_a_refresh_that_loses_the_race_reports_it(remote, monkeypatch):
+    remote.add(row(26))
+    preview = remote.archive.refresh(expected_main=remote.main)
+    monkeypatch.setattr(DigestArchive, "_publish", lambda *_: None)
+    with pytest.raises(RuntimeError, match="moved during the refresh"):
+        remote.archive.refresh(
+            expected_main=remote.main, expected_state=preview["state"]
+        )
+
+
+def test_archive_files_are_read_from_one_commit(remote):
+    files = remote.archive.read_files()
+    assert files["digests.json"] == remote.state()
+    remote.git("update-ref", "refs/heads/digest-state", _commit_extra(remote))
+    with pytest.raises(ValueError, match="Unexpected candidate archive path"):
+        remote.archive.read_files()
+
+
+def _commit_extra(remote):
+    changes = {"candidates_archive/notes.txt": b"x"}
+    return _commit(str(remote.path), remote.root, changes)
+
+
+def test_two_existing_rows_for_one_day_need_a_person():
+    from src.ledger_merge import merge_rows
+
+    twice = [row(25), {**row(25), "papers_fetched": 1}]
+    with pytest.raises(ValueError, match="Several ledger rows"):
+        merge_rows(twice, [{**row(25), "papers_fetched": 2}])
+
+
+def test_a_result_that_drops_a_row_is_refused():
+    from src import ledger_merge
+
+    with pytest.raises(ValueError, match="would be lost"):
+        ledger_merge._verify([row(25), row(24)], [row(25)], set())

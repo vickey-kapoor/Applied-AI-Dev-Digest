@@ -326,7 +326,11 @@ def _anthropic_posts(
 ) -> SourcePage:
     """Read one Anthropic listing, or fail when it was not read completely."""
     posts, complete = parse_listing(
-        _read(url, "text/html"), source, prefix, _MAX_ITEMS + 1
+        _read(url, "text/html"),
+        source,
+        prefix,
+        _MAX_ITEMS + 1,
+        since=start.astimezone(UTC).date().isoformat(),
     )
     if not complete:
         raise ValueError("Incomplete Anthropic listing")

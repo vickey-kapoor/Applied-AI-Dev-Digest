@@ -14,11 +14,7 @@ def world(monkeypatch, tmp_path):
 
 
 def record_key(world):
-    (key,) = [
-        key
-        for key, raw in world.redis.values.items()
-        if '"ready"' in raw and '"payload_sha256"' in raw
-    ]
+    (key,) = [key for key in world.redis.values if key.startswith("preparation:")]
     return key
 
 

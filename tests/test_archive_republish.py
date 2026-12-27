@@ -78,6 +78,10 @@ def test_a_batch_for_another_day_is_refused(pending):
     ((key, raw),) = pending.items()
     pending.clear()
     other = date(2026, 12, 16)
-    pending[archive_batch._key("test", other)] = raw
-    with pytest.raises(ValueError):
-        archive_batch.republish_day("test", other, Mock())
+    moved = archive_batch._key("test", other)
+    pending[moved] = raw.replace(key, moved)
+    archive = Mock()
+    for publish in (archive_batch.replay_day, archive_batch.republish_day):
+        with pytest.raises(ValueError):
+            publish("test", other, archive)
+    archive.record_day.assert_not_called()

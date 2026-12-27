@@ -8,6 +8,8 @@ class FakeRedis:
 
     def __init__(self):
         self.values = {}
+        # Keys with a lifetime. Real scripts treat the others differently.
+        self.expiring = set()
         self.fail = lambda command: False
 
     def request(self, method, path, command):
@@ -27,7 +29,7 @@ class FakeRedis:
             assert "NX" in options
             if key in self.values:
                 return None
-            self.values[key] = value
+            self._set(key, value, "EX" in options)
             return "OK"
         assert op == "EVAL"
         # Only closing a missed day takes two keys.
@@ -35,25 +37,36 @@ class FakeRedis:
             _, _, claim, key, expected, record, _ = args
             if (self.values.get(claim) or "") != expected or key in self.values:
                 return 0
-            self.values[key] = record
+            self._set(key, record, True)
             return 1
         script, _, key, expected, *update = args
         same = self.values.get(key) == expected
-        if script in (
-            kv_client._LUA_COMPARE_AND_SET,
-            kv_client._LUA_COMPARE_AND_SET_KEEP_TTL,
-        ):
+        if script == kv_client._LUA_COMPARE_AND_SET_KEEP_TTL:
+            same = same and key in self.expiring
             if same:
                 self.values[key] = update[0]
+            return "OK" if same else None
+        if script == kv_client._LUA_COMPARE_AND_SET:
+            if same:
+                self._set(key, update[0], True)
+            return "OK" if same else None
+        if script == getattr(kv_client, "_LUA_COMPARE_AND_SET_PERSISTENT", None):
+            if same:
+                self._set(key, update[0], False)
             return "OK" if same else None
         if script == kv_client._LUA_COMPARE_AND_DELETE:
             if same:
                 del self.values[key]
+                self.expiring.discard(key)
             return int(same)
         assert script in (pending_archive._REPLACE, delivery_intent._CONFIRM)
         if same:
-            self.values[key] = update[0]
+            self._set(key, update[0], len(update) > 1 and update[1] != "0")
         return int(same)
+
+    def _set(self, key, value, expires):
+        self.values[key] = value
+        (self.expiring.add if expires else self.expiring.discard)(key)
 
     def claim(self, day):
         raw = self.values.get(f"digest:claim:{day}")

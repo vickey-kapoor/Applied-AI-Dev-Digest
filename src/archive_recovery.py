@@ -6,6 +6,7 @@ forgot one can never look like a clear history.
 """
 
 import json
+from collections.abc import Callable
 from datetime import date, timedelta
 
 from src import archive_batch
@@ -14,7 +15,7 @@ from src.delivery_audit import reconcile_delivery_audit
 from src.digest_archive import AUDIT, LEDGER, _lines, ledger
 from src.git_digest_archive import DigestArchive
 from src.json_exporter import _entry_local_date
-from src.kv_client import kv_compare_and_set_keep_ttl, kv_get_raw, kv_set_if_absent
+from src.kv_client import kv_compare_and_set_persistent, kv_get_raw, kv_set_if_absent
 from src.openai_call import unique_fields
 from src.pending_archive import pending_archive_events, recorded_archive_events
 
@@ -47,10 +48,52 @@ def remember_delivery(namespace: str, day: date, item_id: str) -> None:
         if (
             kv_set_if_absent(key, known)
             if raw is None
-            else kv_compare_and_set_keep_ttl(key, raw, known)
+            else kv_compare_and_set_persistent(key, raw, known)
         ):
             return
     raise RuntimeError("Known deliveries changed during every write attempt")
+
+
+def _open_key(namespace: str) -> str:
+    return f"archive:open-days:{_hash(namespace)}"
+
+
+def _open(raw: str | None) -> list[str]:
+    days = [] if raw is None else json.loads(raw)
+    if not isinstance(days, list) or not all(map(date.fromisoformat, days)):
+        raise ValueError("Invalid record of open archive days")
+    return days
+
+
+def open_days(namespace: str) -> list[date]:
+    """List days that were staged and not yet seen on the branch, however old."""
+    return sorted(map(date.fromisoformat, _open(kv_get_raw(_open_key(namespace)))))
+
+
+def _change_open_days(namespace: str, change: Callable[[set[str]], set[str]]) -> None:
+    key = _open_key(namespace)
+    for _ in range(4):
+        raw = kv_get_raw(key)
+        days = set(_open(raw))
+        changed = change(days)
+        if changed == days or (
+            kv_set_if_absent(key, sorted(changed))
+            if raw is None
+            else kv_compare_and_set_persistent(key, raw, sorted(changed))
+        ):
+            return
+    raise RuntimeError("Open archive days changed during every write attempt")
+
+
+def remember_open_day(namespace: str, day: date) -> None:
+    """Note a day before it is staged. A staged day has no other index."""
+    _change_open_days(namespace, lambda days: days | {day.isoformat()})
+
+
+def forget_open_days(namespace: str, settled: list[date]) -> None:
+    """Drop only days whose staged record is confirmed on the branch."""
+    done = {day.isoformat() for day in settled}
+    _change_open_days(namespace, lambda days: days - done)
 
 
 def _missing(namespace: str, files: dict[str, bytes]) -> dict[str, str]:

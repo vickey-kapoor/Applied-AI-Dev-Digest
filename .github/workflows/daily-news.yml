@@ -296,6 +296,8 @@ jobs:
     needs: send-news
     if: github.ref == 'refs/heads/main' && needs.send-news.outputs.staged != ''
     runs-on: ubuntu-latest
+    # Holds the owner's MERGE_TOKEN, so checks start on the record PR by themselves.
+    environment: merge-automation
     timeout-minutes: 5
     permissions:
       contents: read
@@ -310,5 +312,6 @@ jobs:
       - name: Request reviewed publication
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ secrets.MERGE_TOKEN }}
           STAGED_SHA: ${{ needs.send-news.outputs.staged }}
         run: python3 quality/publication_pr.py

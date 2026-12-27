@@ -14,7 +14,7 @@ The assessment model must return a complete, indexed decision for each remaining
 
 | Exclusion | Editorial rule |
 |---|---|
-| generic-model | Reject a launch without a concrete, evidenced engineering capability, technique or experiment. |
+| generic-model | Keep a launch that developers can use right away, through an API or as open weights. Reject any other launch without a concrete, evidenced engineering capability, technique or experiment. |
 | market-business | Reject market trends, financing, valuations, acquisitions and partnership news. |
 | consumer | Reject consumer-only features. |
 | marketing | Reject promotion without a technical contribution. |

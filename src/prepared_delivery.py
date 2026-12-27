@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from enum import Enum
 from typing import Protocol
+from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -120,11 +121,12 @@ def deliver_prepared(
     )
     if isinstance(prepared, DeliveryRefusal):
         return prepared
+    retry: dict[str, Any] = {} if no_other_attempt is None else {"retry_unsent": True}
     try:
         acquired, claim = acquire_sending_claim(
             message=prepared.payload,
             expected_day=prepared.day.isoformat(),
-            **({} if no_other_attempt is None else {"retry_unsent": True}),
+            **retry,
         )
     except Exception:
         return DeliveryStop.CLAIM_UNAVAILABLE

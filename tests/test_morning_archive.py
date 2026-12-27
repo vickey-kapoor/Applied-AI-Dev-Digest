@@ -557,3 +557,13 @@ def test_records_that_never_expire_can_be_extended_every_day(setup):
         remember_delivery(NS, DAY - timedelta(days=back), f"item-{back}")
     assert len(_known(redis.values[_key(NS)])) == 3
     assert _key(NS) not in redis.expiring
+
+
+def test_settling_earlier_days_leaves_today_to_its_own_stage(setup):
+    module, _, archive, *_ = setup
+    attempt(prepare(), "claimed", "delivered")
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(archive, "record_day", unavailable)
+        settle(module, archive)
+    module.settle_previous_days(NS, archive, today=DAY, now=NOW, run_id="2")
+    assert pending_archive_events(NS, DAY)

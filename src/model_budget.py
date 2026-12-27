@@ -33,6 +33,11 @@ MONTHLY_ENV = "DIGEST_MONTHLY_MODEL_BUDGET_USD"
 # A model without a listed price cannot be called.
 PRICES = {"gpt-6.1-sol": (2_000, 10_000), "gpt-6-luna": (100, 500)}
 _NANO = 10**9
+# The most the owner approved, in nano-dollars. A setting can lower a cap, never
+# raise it past these. Quality checks rely on them to pass changes that only
+# alter metered requests, so raising one needs the owner.
+APPROVED_DAILY = 700_000_000
+APPROVED_MONTHLY = 7_000_000_000
 _CHICAGO = ZoneInfo("America/Chicago")
 _AMOUNT = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,6})?")
 # Longer than any month, and renewed by every write.
@@ -46,17 +51,17 @@ class BudgetRefused(RuntimeError):
     """A paid request was blocked before it was sent."""
 
 
-def _cap(name: str) -> int:
+def _cap(name: str, approved: int) -> int:
     raw = os.environ.get(name, "").strip()
     cap = int(Decimal(raw) * _NANO) if _AMOUNT.fullmatch(raw) else 0
     if cap <= 0:
         raise BudgetRefused(f"{name} is not set to a positive dollar amount")
-    return cap
+    return min(cap, approved)
 
 
 def configured_caps() -> tuple[int, int]:
     """Return the daily and monthly caps in nano-dollars. Both are required."""
-    return _cap(DAILY_ENV), _cap(MONTHLY_ENV)
+    return _cap(DAILY_ENV, APPROVED_DAILY), _cap(MONTHLY_ENV, APPROVED_MONTHLY)
 
 
 def _reservation(request: dict) -> tuple[str, int]:

@@ -122,9 +122,10 @@ def patch(base, head, git):
     return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
 
 
-def spending(base, head, files, git):
-    """Read the change from git. Never trust the report for this decision."""
+def flagged(base, head, files, git):
+    """Every change that touches spending, whether or not the caps bound it."""
     from cost_equivalence import equivalent
+    from within_budget import meter_loosened
 
     diff = patch(base, head, git)
     paid, models = set(), set()
@@ -134,13 +135,29 @@ def spending(base, head, files, git):
                 paid.add(path)
         found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
         models.update(line.removeprefix(ref + ":") for line in found.splitlines())
-    reasons = costs(diff, files, paid, models)
-    return [
+    reasons = [
         reason
-        for reason in reasons
+        for reason in costs(diff, files, paid, models)
         if (path := reason.rpartition(": ")[0]) in files
         or not equivalent(base, head, path, git)
     ]
+    if any(path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py"))
+           for path, _, _ in changes(diff)):
+        reasons += meter_loosened(base, head, git)
+    return reasons
+
+
+def spending(base, head, files, git):
+    """What the owner must approve. Read from git, never from the report.
+
+    A change that provably stays under the caps in src/model_budget.py passes.
+    """
+    from within_budget import provable
+
+    reasons = flagged(base, head, files, git)
+    if not reasons or provable(reasons, patch(base, head, git), base, head, files, git):
+        return []
+    return reasons
 
 
 def lessons_proven(paths, touched, added, fixed, *, matched=None):

@@ -66,12 +66,11 @@ def _tests(report, api):
         and r["head_sha"] == head
         and r["path"] == ".github/workflows/ci.yml"
         and r["head_repository"]["full_name"] == report["repo"]
-        and any(p["number"] == report["pr"] for p in r["pull_requests"])
     ]
     if not matched:
         return None
     run = max(matched, key=lambda row: row["id"])
-    if run["status"] != "completed":
+    if run["status"] != "completed" or not run["pull_requests"]:
         return None
     (pr,) = [p for p in run["pull_requests"] if p["number"] == report["pr"]]
     if (

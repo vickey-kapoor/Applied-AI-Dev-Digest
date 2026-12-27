@@ -15,8 +15,11 @@ from urllib.parse import urlsplit
 
 from src import archive_batch
 from src.archive_recovery import (
+    forget_open_days,
     missing_days,
+    open_days,
     remember_delivery,
+    remember_open_day,
     require_known_deliveries,
     restore_confirmed,
 )
@@ -172,6 +175,7 @@ def _stage_missed(namespace: str, day: date, run_id: str, missed: dict) -> None:
         # The brief was never sent. A damaged or expired record of it must not
         # stop the day from being closed, or it would block every later morning.
         candidates = []
+    remember_open_day(namespace, day)
     archive_batch.enqueue_day(
         namespace,
         day,
@@ -262,6 +266,7 @@ def _stage_day(
                 ],
                 "evidence_revision": prepared["evidence_revision"],
             }
+    remember_open_day(namespace, day)
     archive_batch.enqueue_day(
         namespace, day, entry=entry, candidates=candidates, detail=detail, events=events
     )
@@ -439,7 +444,8 @@ def settle_previous_days(
     """
     restore_confirmed(namespace, archive, today)
     oldest = today - timedelta(days=SETTLE_DAYS)
-    for day in missing_days(namespace, archive):
+    staged = [day for day in open_days(namespace) if day < today]
+    for day in sorted({*missing_days(namespace, archive), *staged}):
         if day < oldest:
             # A staged day never expires, unlike the records that would stage it.
             archive_batch.replay_day(namespace, day, archive)
@@ -455,6 +461,8 @@ def settle_previous_days(
         settle()
         if close_missed(day):
             settle()
+    # Every one of these was replayed above, or the loop would have raised.
+    forget_open_days(namespace, staged)
     require_known_deliveries(namespace, archive, today)
 
 

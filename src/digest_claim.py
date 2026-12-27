@@ -50,8 +50,13 @@ STATUS_DELIVERED = "delivered"
 STATUS_AMBIGUOUS = "ambiguous_delivery"
 
 # Statuses that are strictly terminal/locked against downgrade or release.
-LOCKED_CLAIM_STATUSES = frozenset({STATUS_DELIVERED, STATUS_AMBIGUOUS, STATUS_SENDING, STATUS_CLAIMED})
+LOCKED_CLAIM_STATUSES = frozenset(
+    {STATUS_DELIVERED, STATUS_AMBIGUOUS, STATUS_SENDING, STATUS_CLAIMED}
+)
 KNOWN_STATUSES = LOCKED_CLAIM_STATUSES | {STATUS_PRE_DELIVERY_FAILED}
+
+# Owners of claims taken by the prepared delivery path. The attempt ID follows.
+PREPARED_OWNER = "prepared-"
 
 
 @dataclass(frozen=True)
@@ -158,8 +163,12 @@ def _proven_unsent(claim: dict) -> bool:
     )
 
 
-def can_send_today() -> bool:
-    """Return False for contention. Infrastructure failures must fail the job."""
+def can_send_today(*, retry_unsent: bool = False) -> bool:
+    """Return False for contention. Infrastructure failures must fail the job.
+
+    With ``retry_unsent``, a claim whose owner proved that nothing was sent does
+    not close the day.
+    """
     if not kv_configured():
         raise ClaimAcquisitionError("Redis credentials missing")
     today = now_local().date().isoformat()
@@ -168,18 +177,23 @@ def can_send_today() -> bool:
         claim = _parse_claim_raw(raw)
         if not claim or claim.get("status") not in KNOWN_STATUSES:
             raise ClaimAcquisitionError("Unreadable delivery claim")
-        return False
+        if not (retry_unsent and _proven_unsent(claim)):
+            return False
     return not _previous_attempt_blocks(today)
 
 
 def validate_attempt(handle: SendingClaim, message: str) -> None:
     """Called inside the retry loop, immediately before each HTTP request."""
     current = _parse_claim_raw(kv_get_raw(handle.key))
-    if (handle.key != claim_key(handle.day) or not current or current.get("status") != STATUS_SENDING
-            or current.get("owner") != handle.owner
-            or current.get("payload_hash") != handle.payload_hash
-            or payload_hash(message) != handle.payload_hash
-            or handle.day != now_local().date().isoformat()):
+    if (
+        handle.key != claim_key(handle.day)
+        or not current
+        or current.get("status") != STATUS_SENDING
+        or current.get("owner") != handle.owner
+        or current.get("payload_hash") != handle.payload_hash
+        or payload_hash(message) != handle.payload_hash
+        or handle.day != now_local().date().isoformat()
+    ):
         raise ClaimAcquisitionError("Stale date, changed payload or lost ownership")
 
 
@@ -200,7 +214,9 @@ def claim_today(force: bool = False, owner: str | None = None) -> bool:
         )
 
     if not kv_configured():
-        logger.error("KV is required for durable delivery claim on %s but not configured", today)
+        logger.error(
+            "KV is required for durable delivery claim on %s but not configured", today
+        )
         return False
 
     payload = {
@@ -211,7 +227,11 @@ def claim_today(force: bool = False, owner: str | None = None) -> bool:
     try:
         acquired = kv_set_if_absent(claim_key(today), payload, CLAIM_TTL_SECONDS)
     except Exception as exc:
-        logger.error("Failed to acquire KV claim for %s (%s) — failing closed", today, type(exc).__name__)
+        logger.error(
+            "Failed to acquire KV claim for %s (%s) — failing closed",
+            today,
+            type(exc).__name__,
+        )
         return False
 
     if acquired:
@@ -221,9 +241,13 @@ def claim_today(force: bool = False, owner: str | None = None) -> bool:
     return acquired
 
 
-def acquire_sending_claim(owner: str | None = None, *, message: str = "",
-                          expected_day: str | None = None,
-                          retry_unsent: bool = False) -> tuple[bool, SendingClaim]:
+def acquire_sending_claim(
+    owner: str | None = None,
+    *,
+    message: str = "",
+    expected_day: str | None = None,
+    retry_unsent: bool = False,
+) -> tuple[bool, SendingClaim]:
     """Bind every subsequent operation to this attempt, even across midnight.
 
     With ``retry_unsent``, also take over a claim whose owner proved that nothing
@@ -282,13 +306,17 @@ def acquire_sending_claim(owner: str | None = None, *, message: str = "",
         )
     ):
         try:
-            updated = kv_compare_and_set(key, existing_raw, sending_payload, CLAIM_TTL_SECONDS)
+            updated = kv_compare_and_set(
+                key, existing_raw, sending_payload, CLAIM_TTL_SECONDS
+            )
         except Exception as exc:
             raise ClaimAcquisitionError(
                 f"Could not transition claim to sending for {today}: {type(exc).__name__}"
             ) from exc
         if updated:
-            logger.info("Transitioned claim to sending for %s (owner=%s)", today, claim_owner)
+            logger.info(
+                "Transitioned claim to sending for %s (owner=%s)", today, claim_owner
+            )
             return True, handle
 
     if not parsed or parsed.get("status") not in KNOWN_STATUSES:
@@ -324,12 +352,21 @@ def _transition_owned_claim(
     try:
         existing_raw = kv_get_raw(key)
     except Exception as exc:
-        logger.error("Could not read claim %s for transition to %s (%s)", key, target_status, type(exc).__name__)
+        logger.error(
+            "Could not read claim %s for transition to %s (%s)",
+            key,
+            target_status,
+            type(exc).__name__,
+        )
         return False, None
 
     parsed = _parse_claim_raw(existing_raw)
     if parsed is None:
-        logger.warning("Refusing transition to %s for %s: claim missing or malformed", target_status, today)
+        logger.warning(
+            "Refusing transition to %s for %s: claim missing or malformed",
+            target_status,
+            today,
+        )
         return False, None
 
     current_status = parsed.get("status")
@@ -350,12 +387,15 @@ def _transition_owned_claim(
         )
         return False, None
 
-    if handle and (key != claim_key(today) or parsed.get("payload_hash") != handle.payload_hash):
+    if handle and (
+        key != claim_key(today) or parsed.get("payload_hash") != handle.payload_hash
+    ):
         return False, None
     now = now_local()
     new_payload = {
         "payload_hash": parsed.get("payload_hash"),
-        "crossed_midnight": parsed.get("crossed_midnight", False) or now.date().isoformat() != today,
+        "crossed_midnight": parsed.get("crossed_midnight", False)
+        or now.date().isoformat() != today,
         "owner": claim_owner,
         "status": target_status,
         "at": now.isoformat(),
@@ -366,17 +406,26 @@ def _transition_owned_claim(
     try:
         updated = kv_compare_and_set(key, existing_raw, new_payload, CLAIM_TTL_SECONDS)
     except Exception as exc:
-        logger.error("CAS transition to %s failed for %s (%s)", target_status, today, type(exc).__name__)
+        logger.error(
+            "CAS transition to %s failed for %s (%s)",
+            target_status,
+            today,
+            type(exc).__name__,
+        )
         return False, None
 
     if not updated:
-        logger.warning("CAS conflict transitioning claim for %s to %s", today, target_status)
+        logger.warning(
+            "CAS conflict transitioning claim for %s to %s", today, target_status
+        )
         return False, None
 
     return True, json.dumps(new_payload)
 
 
-def mark_delivered_today(top_paper_id: str = "", owner: SendingClaim | str | None = None) -> bool:
+def mark_delivered_today(
+    top_paper_id: str = "", owner: SendingClaim | str | None = None
+) -> bool:
     """Atomically mark today's owned sending claim as delivered."""
     ok, _ = _transition_owned_claim(
         STATUS_DELIVERED,
@@ -389,7 +438,9 @@ def mark_delivered_today(top_paper_id: str = "", owner: SendingClaim | str | Non
     return ok
 
 
-def mark_ambiguous_today(reason: str = "", owner: SendingClaim | str | None = None) -> bool:
+def mark_ambiguous_today(
+    reason: str = "", owner: SendingClaim | str | None = None
+) -> bool:
     """Atomically mark today's owned sending claim as ambiguous_delivery."""
     ok, _ = _transition_owned_claim(
         STATUS_AMBIGUOUS,
@@ -404,6 +455,38 @@ def mark_ambiguous_today(reason: str = "", owner: SendingClaim | str | None = No
     return ok
 
 
+def settle_open_claim(day: date, status: str, *, at: datetime, owner: str) -> bool:
+    """Close a prepared claim left in ``sending``, from evidence held elsewhere.
+
+    The caller proves the outcome with the durable intent and audit records of
+    this day. ``at`` is the time of that evidence, not of this repair, so a late
+    repair does not look like a send that crossed midnight.
+    """
+    if status not in (STATUS_DELIVERED, STATUS_AMBIGUOUS, STATUS_PRE_DELIVERY_FAILED):
+        raise ValueError("An open claim can only take a terminal status")
+    key = claim_key(day.isoformat())
+    raw = kv_get_raw(key)
+    claim = _parse_claim_raw(raw)
+    if (
+        raw is None
+        or claim is None
+        or claim.get("status") != STATUS_SENDING
+        or not owner.startswith(PREPARED_OWNER)
+        or not _owner_matches(claim, owner)
+    ):
+        return False
+    local = at.astimezone(DIGEST_TIMEZONE)
+    settled = {
+        **claim,
+        "status": status,
+        "crossed_midnight": claim.get("crossed_midnight") is True
+        or local.date() != day,
+        "at": local.isoformat(),
+        "reason": "settled_from_archive",
+    }
+    return kv_compare_and_set(key, raw, settled, CLAIM_TTL_SECONDS)
+
+
 def mark_pre_delivery_failed(reason: str, owner: SendingClaim) -> bool:
     """Record that this exact attempt ended before any request was made."""
     ok, _ = _transition_owned_claim(
@@ -415,7 +498,9 @@ def mark_pre_delivery_failed(reason: str, owner: SendingClaim) -> bool:
     return ok
 
 
-def release_pre_delivery_claim(reason: str = "", owner: SendingClaim | str | None = None) -> bool:
+def release_pre_delivery_claim(
+    reason: str = "", owner: SendingClaim | str | None = None
+) -> bool:
     """Release today's claim ONLY when non-delivery is positively established.
 
     Atomically transitions the owned claim from ``sending``/``claimed`` to
@@ -433,7 +518,9 @@ def release_pre_delivery_claim(reason: str = "", owner: SendingClaim | str | Non
 
     ok, new_raw = _transition_owned_claim(
         STATUS_PRE_DELIVERY_FAILED,
-        allowed_from=frozenset({STATUS_CLAIMED, STATUS_SENDING, STATUS_PRE_DELIVERY_FAILED}),
+        allowed_from=frozenset(
+            {STATUS_CLAIMED, STATUS_SENDING, STATUS_PRE_DELIVERY_FAILED}
+        ),
         owner=owner,
         extra={"reason": (reason or "")[:300]},
     )
@@ -482,7 +569,9 @@ def release_today(owner: SendingClaim | str | None = None) -> bool:
 
     parsed = _parse_claim_raw(existing_raw)
     if parsed is None:
-        logger.warning("Claim for %s is missing or malformed — refusing to release", today)
+        logger.warning(
+            "Claim for %s is missing or malformed — refusing to release", today
+        )
         return False
 
     status = parsed.get("status")
@@ -537,7 +626,9 @@ def main() -> int:
             owner = args[i + 1]
             i += 2
         elif args[i] == "--force":
-            logger.warning("--force is ignored by digest_claim: daily delivery lock cannot be bypassed")
+            logger.warning(
+                "--force is ignored by digest_claim: daily delivery lock cannot be bypassed"
+            )
             i += 1
         else:
             filtered.append(args[i])

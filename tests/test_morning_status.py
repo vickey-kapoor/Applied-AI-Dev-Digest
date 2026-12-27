@@ -182,3 +182,31 @@ def test_command_offers_no_way_to_change_a_record(capsys):
         with pytest.raises(SystemExit):
             morning_status.main([option])
     capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"status": "unknown"}, {"at": "2026-12-15T07:30:00"}],
+    ids=["status", "time"],
+)
+def test_claim_that_cannot_be_trusted_is_named_as_unreadable(world, changes):
+    from src.digest_claim import claim_key
+
+    world.ready().run("deliver")
+    key = claim_key(str(world.day))
+    world.redis.values[key] = json.dumps(
+        {**json.loads(world.redis.values[key]), **changes}
+    )
+    report, code = look(world)
+    assert report["unreadable"] == ["claim"] and code == 1
+
+
+def test_command_prints_one_day_and_its_exit_code(world, monkeypatch, capsys):
+    from src import morning_status
+
+    world.ready().run("deliver")
+    monkeypatch.setattr(morning_status, "DigestArchive", lambda _: world.archive)
+    assert morning_status.main(["--day", str(world.day)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["day"] == str(world.day)
+    assert printed["claim"]["status"] == "delivered"

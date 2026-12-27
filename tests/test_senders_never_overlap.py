@@ -7,7 +7,7 @@ import pytest
 import requests
 
 import main
-from src import json_exporter, rollback_ledger
+from src import json_exporter
 from src.constants import OPENAI_CHANGELOG_URL
 from tests.morning_support import World
 
@@ -109,6 +109,8 @@ def test_selected_current_sender_still_sends_on_a_free_day(world, monkeypatch, s
 def test_exported_ledger_protects_a_rollback_without_redis(
     world, monkeypatch, tmp_path, capsys, outcome, days
 ):
+    from src import rollback_ledger
+
     finish_morning(world, outcome)
     output = tmp_path / "merged.json"
     code = rollback_ledger.main(

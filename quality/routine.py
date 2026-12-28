@@ -19,7 +19,8 @@ SPEND = re.compile(
 )
 # In files that build a paid request, any size is spending: a named limit, a
 # slice, or a bare number of two or more digits.
-MODEL_CALL = r"call_json\(|chat\.completions"
+# A call may be split over lines, so one part of it is enough.
+MODEL_CALL = r"call_json|completions"
 SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]|.*(?<![\w.])\d[\d_]+\b")
 # How many candidates reach the paid ranking prompt, and from how far back.
 # Download and paging limits do not change the prompt.
@@ -31,6 +32,9 @@ POOL = re.compile(
 )
 # The same limits as environment settings in a workflow that holds a paid key.
 POOL_SETTING = re.compile(r"\b(?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\b[\"']?\s*[:=]")
+# The meter keeps its record in this database. Another one starts again from zero.
+STORE = re.compile(r"KV_REST_API")
+STORE_USE = re.compile(r"\bKV_REST_API")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -109,10 +113,11 @@ def costs(diff, files, paid=(), models=()):
         if path in files:
             reasons.add(f"{path}: cost controls")
         elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
-                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text))):
+                                 or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text)
+                                                    or STORE.search(text))):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
-                and (SPEND.search(text) or path in models and SIZE.match(text)
+                and (SPEND.search(text) or STORE_USE.search(text) or path in models and SIZE.match(text)
                      or path.startswith(POOL_FILES) and POOL.match(text)):
             reasons.add(f"{path}: model use")
     return sorted(reasons)
@@ -122,9 +127,10 @@ def patch(base, head, git):
     return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
 
 
-def spending(base, head, files, git):
-    """Read the change from git. Never trust the report for this decision."""
+def flagged(base, head, files, git):
+    """Every change that touches spending, whether or not the caps bound it."""
     from cost_equivalence import equivalent
+    from within_budget import meter_loosened
 
     diff = patch(base, head, git)
     paid, models = set(), set()
@@ -134,13 +140,29 @@ def spending(base, head, files, git):
                 paid.add(path)
         found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
         models.update(line.removeprefix(ref + ":") for line in found.splitlines())
-    reasons = costs(diff, files, paid, models)
-    return [
+    reasons = [
         reason
-        for reason in reasons
+        for reason in costs(diff, files, paid, models)
         if (path := reason.rpartition(": ")[0]) in files
         or not equivalent(base, head, path, git)
     ]
+    if any(path.endswith(".py") and not path.startswith(("tests/", "quality/"))
+           for path, _, _ in changes(diff)):
+        reasons += meter_loosened(base, head, git)
+    return reasons
+
+
+def spending(base, head, files, git):
+    """What the owner must approve. Read from git, never from the report.
+
+    A change that provably stays under the caps in src/model_budget.py passes.
+    """
+    from within_budget import provable
+
+    reasons = flagged(base, head, files, git)
+    if not reasons or provable(reasons, patch(base, head, git), base, head, files, git):
+        return []
+    return reasons
 
 
 def lessons_proven(paths, touched, added, fixed, *, matched=None):

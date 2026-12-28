@@ -180,6 +180,7 @@ def render(r):
         return "\n".join(rows) + "\n"
     rows += ["", f"Independent review · {r['review']}",
              "Owner approval for cost · " + (", ".join(r["scope"].get("cost") or []) or "not needed"),
+             "Held under the spending caps · " + (", ".join(r["scope"].get("within_budget") or []) or "nothing flagged"),
              f"Existing harness files changed · {len(r['changed_harness'])}",
              f"New static findings · {sum(map(len, r['new_static'].values()))}",
              "", "## Test comparison", "",

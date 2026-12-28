@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
-from tests.memory_redis import FakeRedis
+from tests.morning_redis import LifetimeRedis
 
 SUPPORT = "The runtime stores tool identifiers before replay and skips completed calls."
 _ASSESSMENT = {
@@ -69,7 +69,7 @@ class World:
         from src.source_collection import ChangelogEntry, SourcePage
 
         self.start = datetime(*day, tzinfo=ZoneInfo("America/Chicago"))
-        self.redis = FakeRedis()
+        self.redis = LifetimeRedis()
         self.switch = "morning"
         self.at(4, 30)
         monkeypatch.setattr(kv_client, "_kv_request", self.redis.request)

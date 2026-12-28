@@ -23,7 +23,8 @@ from src.json_exporter import _paper_id_for_item
 from src.pending_archive import enqueue_archive_event, pending_archive_events
 from src.preparation_state import acquire_preparation, publish_ready, record_skip
 from src.prepared_brief import DRAFT_FIELDS, prepare_brief
-from tests.memory_redis import FakeRedis, writes
+from tests.memory_redis import writes
+from tests.morning_redis import LifetimeRedis
 
 NS = "digest-production-v1"
 NOW = datetime(2026, 12, 15, 13, 30, tzinfo=timezone.utc)
@@ -51,7 +52,7 @@ def setup(monkeypatch, tmp_path):
     # A revision without the module must fail each test in its own body.
     found = importlib.util.find_spec("src.morning_archive")
     morning_archive = importlib.import_module("src.morning_archive") if found else None
-    redis = FakeRedis()
+    redis = LifetimeRedis()
     monkeypatch.setattr(kv_client, "_kv_request", redis.request)
     monkeypatch.setattr(digest_claim, "kv_configured", lambda: True)
     monkeypatch.setattr("src.utils.retry.time.sleep", lambda _: None)

@@ -6,16 +6,24 @@ import json
 from pathlib import Path
 import tarfile
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location(
-    "dashboard_data", ROOT / "dashboard" / "api" / "data.py"
-)
-assert spec and spec.loader
-site = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(site)
+site: Any = None
+
+
+@pytest.fixture(autouse=True, scope="module")
+def load_site():
+    """Load inside a fixture: on revisions without the site, only these tests may fail."""
+    global site
+    spec = importlib.util.spec_from_file_location(
+        "dashboard_data", ROOT / "dashboard" / "api" / "data.py"
+    )
+    assert spec and spec.loader
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
 
 
 def archive(files):

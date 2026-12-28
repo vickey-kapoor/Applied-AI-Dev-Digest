@@ -135,8 +135,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
+        timeout-minutes: 3
       - name: Run the stage
         id: stage
+        # A hung step fails here. At the job's own limit it would be cancelled,
+        # and the alert below would not run.
+        timeout-minutes: 8
         env:
           DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}

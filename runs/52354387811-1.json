@@ -1,0 +1,139 @@
+{
+  "advisory": true,
+  "artifact": 18073913516,
+  "attempt": 1,
+  "base": "c922f2dec77e319122f6f8ebf321c851ddb725a5",
+  "candidate": "713d913839b9be0fe7d5f6a18384c66f8729d0d3",
+  "counts": [
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 2303,
+      "skipped": 0
+    },
+    {
+      "error": 0,
+      "failure": 0,
+      "passed": 2303,
+      "skipped": 0
+    }
+  ],
+  "coverage": [
+    95.8728706985252,
+    95.8728706985252
+  ],
+  "created_at": "2026-12-28T18:10:43Z",
+  "digests": {
+    "archive.py": "3ba5de91539449e238ba16e807b8309f339ff4f81620768d33d6c54ac55aa1a4",
+    "base.json": "b5123c13cac1a5377b0c3f5bc3422d96b86691e785ea3ddab6f61bc27f5be1a2",
+    "candidate.json": "9d50cf464719fd9383e964c70df2f573b99951db55cc4eebac597c158b0b0d5a",
+    "compare.py": "e822ff41bfb0c75048b961da22c833ad51bb367eddaf270dab28dcc4cff16f3c",
+    "correction.py": "f21fc8ea3191ad72a1a40ce17c89d79a8b4c876b5e10b0dd6d804433e7e8353a",
+    "cost_equivalence.py": "15c862e2b7d210a136a195c5bc6cb9c493195ff682047d3f72b32df5325e1027",
+    "docs_report.py": "9bfeb926065b9f34a0a16581ed48f6470937378f0048aa50b4217468a94da323",
+    "docs_scope.py": "5f4d385d59c245faa490352cdb7a6d518aec2b2af9e5d3448fcb9838e96733b9",
+    "enforce.py": "d40fb9e6aae2d1974c00914a3f096a248ee42c015b917dcea983a701fd2c189e",
+    "example.json": "0392151c5db8b991f31720fd59f3c9d1ac163a579804ce1ecceb51f6cd051f9b",
+    "history.py": "a3d4de5d1c6dd306a6370681d8a25ca1eb34e1d7623d6288d9ae39bbbb3850b1",
+    "lesson_proof.py": "5dad79b53e705b9a81c0ec8b2fc5dd1327d0ee98b7360e00a740a87ce927fa33",
+    "lessons.json": "f6091b45bc7f8e89b373129f3c514bd35ffe5d9ff1bd6ce54650f1817961f238",
+    "measure.py": "5ed713a42215ee1962a4c432fd82dbb84b9f41a18c3c6c00992ce005cd6f2e40",
+    "pins.py": "9e37d6313892bac6a03b117d4749dff2c589ff2dd7105057bad443c9d321d6df",
+    "plan.py": "6db91473c409a4cea4ed195334aa6377719dd533a561f695c45442ff645254ec",
+    "policy.json": "41b62f955ca8b01d7b67700c380edb47c81391b5027b8ea6c5ea7fb80d0ea367",
+    "publication.py": "ee3c4ba0431595579c56981b3b8d36aba5861726631fb19bf62b8fe3c64b8d19",
+    "publication_pr.py": "d872c0c3e11bfdd171b1d6d826fc90c9c40407832e7ed2283527da728360896b",
+    "recheck.py": "b533302749448e37abecd260381fbc93a245cc6442222e62e5d8ecbeeb95d804",
+    "replay.py": "ee5115f014685dc6f375d920730879d2e421938a3d4a63e53f2e170079b040da",
+    "report.py": "40f6b7d10612f6a8c3f1d5b9cc49fa6cbb039ef409c7a6539c8eabf274ff8f40",
+    "reproduce.py": "a58991f29fa2ec9698535cada8f229bd1a6b19a6a227d9f73707612e0dec6e19",
+    "reviews.py": "e873977af53ee65a470790c5a0c171dc619b093959db8ea5e52faf958a27e4aa",
+    "routine.py": "d5a5d9cd52c4f9e797f7daa085c2728f9be5b7f904d6d8aefba5064954de14bf",
+    "test_archive.py": "f2a1206a9da5a2c9467489693c47087b2f38da93d5ee622f443ecc0431d07268",
+    "test_ci_efficiency.py": "d7c640cdcaf1673108e6c99fd4e4969783973f45ab6081cd5fd157b9916713e1",
+    "test_contract_mapping.py": "3e5b031ca459297514ed2ed74c7fa9b04b7937152cfabc27b7973683244ccfca",
+    "test_correction.py": "e4466f21b578f12b59a5b15fac4cb648ab61b1d1c29ad109e51c0ae195ef0729",
+    "test_cost_equivalence.py": "a79107d490d6d5966d0c3c4eef97553561dc1b29205de30b2106e2e6501d239c",
+    "test_docs_acceptance.py": "deadbf3a699bb50185644fe6b547a7459c548112c22e2eef976ed03913cd297d",
+    "test_docs_report.py": "ca062b956a91d1835b8ea1fc7fc448aeb16d48b23421e7846bbd9a214932622d",
+    "test_docs_scope.py": "84fc1dbc86aa2366fd66d5a07334f1d4e21e9eaaaa400b4072c60ace10387a81",
+    "test_eligible.py": "5306bd67d3135cc1e628a91054a7e90789e2dd7791e734c6f2df5f0aa4d19bf9",
+    "test_enforce.py": "bacd4d7e9a9366a3de72e46ce3cae92a64f06f2057d80c9e9272a1b4d0a699c7",
+    "test_ledger_merge.py": "44d64812cbc368797c3e648f9b5df311d93688e67e1ead878842d9bdad06ae18",
+    "test_lesson_proof.py": "8158b37a3a20d81bab1f16cef707587caaf03d9a762be09635ca21bcc467911b",
+    "test_measurement_clones.py": "0336557e87307d510716c01813666ba12be09c85e63ebbf869c88ee351306309",
+    "test_merge_token.py": "1415dfe6e14b6cb16343dfb1e6161508c0eeab4ed862c06f7035acb1699579a5",
+    "test_pins.py": "a319ab9e1213a2bda8ac366a49810f1d7572a150b59d1b9f6c32381d1fbbba5a",
+    "test_policy.py": "84994b5997aacfc22cc5b7812af7c329e464255eb4792fb4919f7d596d5e7d49",
+    "test_publication.py": "99aaae7ff9a52d2e6593117d086cb1d297006dedb1f84281f04ecf3f05112388",
+    "test_publication_pr.py": "5d0340efac47723687d4c4e02c8559d4ee8e82a68bc407514d70d1af0fba8c38",
+    "test_recheck.py": "65aed92444d3293f4284f129e1cc28cd39a9f916cd64234bf2b70b4f15657b97",
+    "test_review_refresh.py": "b554b37a4ccc1b086bdc93367da8255a70b4eba3b8e4a6a2b97c087650c2b7d6",
+    "test_rollout.py": "612ed656a83315e6770383edb678393b6db11dfe3f2a0cc4b6a8adb4e1024657",
+    "test_scope_inputs.py": "eead5a2ff4e4f485a58cf9f686194ea2d462ee82153683b053b28a5caeafa2f9",
+    "test_simplify.py": "658c99e4e48480e734991ccd175a64058133a17800319b5f4908957893edf402",
+    "test_spending_controls.py": "0a963b44313994d3b328667d28a9135158779f42fb0e03ce34f2b9e3a2e8c536",
+    "test_unmerged_failures.py": "f2b6861b90b6208a85d1b3c4c4ef9330ae76fe900e4dd88d7c82737cab6d3594",
+    "test_within_budget.py": "0e01a4a3f1f2eb6ec706b784d0d3766988ef3e26b18152dd35e1a67ab1b6285f",
+    "within_budget.py": "c23f9f0e9c1bae2e1dfa3b05113c0d3faaf8316b33954049d83df034f61701b9"
+  },
+  "failed": [],
+  "fixed": [],
+  "gates": {
+    "G01": "PASS",
+    "G02": "PASS",
+    "G03": "PASS",
+    "G04": "PASS",
+    "G05": "PASS",
+    "G06": "PASS",
+    "G07": "PASS",
+    "G08": "PASS"
+  },
+  "head": "939f60c789f6a031fd60dd75ba74593292b387ba",
+  "metrics": {
+    "false_positive_merges": [
+      0.0,
+      0.0
+    ],
+    "grounding": [
+      12.0,
+      12.0
+    ],
+    "holdout.all_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "holdout.candidate_gate_precision": [
+      0.75,
+      0.75
+    ],
+    "holdout.groundable_relevant_recall": [
+      1.0,
+      1.0
+    ],
+    "ranker": [
+      6.0,
+      6.0
+    ],
+    "regression.all_relevant_recall": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.candidate_gate_precision": [
+      0.5384615384615384,
+      0.5384615384615384
+    ],
+    "regression.groundable_relevant_recall": [
+      0.875,
+      0.875
+    ],
+    "starvation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "policy": 2,
+  "pr": 186,
+  "run": 52354387811,
+  "tree": "438e7eb1f9779cf1abe6ffec53049653980fa452"
+}

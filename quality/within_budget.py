@@ -20,17 +20,33 @@ SEAM_PATH = "src/editorial_v2.py"
 SENDER = "src.openai_call"
 # The only values in the seam that may change on their own.
 SEAM_SIZES = {"ASSESSMENT_LIMIT", "ASSESSMENT_BATCH_SIZE"}
+# The only way in that meters whatever client it is given.
+SEAM_ENTRY = "run_editorial_preparation"
+# Never part of a paid run. Loading one from the application cannot be verified.
+UNSURVEYED = ("tests/", "quality/")
+# Application code started from a workflow or a shell script, out of sight here.
+INLINE = re.compile(r"\b(?:from|import)\s+src\b")
+SCRIPT = re.compile(r".*\.(?:ya?ml|sh)")
+# Files whose changed lines can open, pay for or unmeter a call.
+RUNS = re.compile(r".*\.(?:py|ya?ml|sh|toml|cfg|ini|txt)")
 HOSTS = re.compile(r"api\.(?:openai|anthropic)\.com")
+SDK = re.compile(r"openai|anthropic|litellm")
 PAID_CALL = re.compile(
-    r"\bcall_json\b|chat\.completions|\bresponses\.create|\bmessages\.create|"
+    r"\bcall_json\b|\.(?:completions|responses|messages|embeddings|images|audio)\.|"
     + HOSTS.pattern
 )
-# A line with any of these can open, pay for or unmeter a call. Sizes, prompt
-# text, token ceilings and attempts cannot: the meter prices each request.
+# A line with any of these could unmeter a call that another file makes.
+UNMETERS = re.compile(
+    r"API_KEY|budget|max_retries|kv_client|KV_REST|__import__|importlib|runpy|"
+    r"getattr|setattr|globals|\bexec\(|\beval\(|sys\.modules",
+    re.IGNORECASE,
+)
+# In a flagged file, neither may a line open or pay for a call. Elsewhere the
+# survey finds those by route, and a source may be named after a vendor. Sizes,
+# prompt text, token ceilings and attempts are fine: the meter prices each request.
 UNPROVABLE = re.compile(
-    r"openai|anthropic|API_KEY|BUDGET|budget|ModelBudget|max_retries|call_json|completions|"
-    r"confirm.paid|\bsummarize_release\b|\brank_\w+\(|kv_client|KV_REST|"
-    r"\bgpt-|__import__|importlib|getattr|setattr|globals|\bexec\(|\beval\(|sys\.modules",
+    UNMETERS.pattern + r"|openai|anthropic|call_json|completions|confirm.paid|"
+    r"\bsummarize_release\b|\brank_\w+\(|\bgpt-",
     re.IGNORECASE,
 )
 
@@ -41,13 +57,56 @@ def _module(path):
 
 
 def _sources(ref, git):
-    places = ("src", "main.py", "preview.py", "evals")
-    listed = git("ls-tree", "-r", "--name-only", ref, "--", *places)
-    return {
+    """All application code. Anything that hides a route makes the proof fail."""
+    listed = git("ls-tree", "-r", "--name-only", ref).splitlines()
+    code = [path for path in listed if path.endswith(".py")]
+    sources = {
         _module(path): git("show", f"{ref}:{path}")
-        for path in listed.splitlines()
-        if path.endswith(".py")
+        for path in code
+        if not path.startswith(UNSURVEYED)
     }
+    for path in filter(SCRIPT.fullmatch, listed):
+        if INLINE.search(git("show", f"{ref}:{path}")):
+            raise ValueError(f"{path} runs application code inline")
+    # Names that only an altered import path, or a test, would make loadable.
+    tops = {name.split(".")[0] for name in sources}
+    hidden = {part for path in code for part in _module(path).split("/")}
+    hidden = {part for name in hidden for part in name.split(".")} - tops
+    return sources, hidden
+
+
+def _loads(tree, hidden):
+    """Refuse code whose imports cannot be read from its text."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module]
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in ("__import__", "exec", "eval"):
+                raise ValueError("Code is loaded while running")
+            continue
+        else:
+            continue
+        for name in names:
+            if name.split(".")[0] in hidden | {"importlib", "runpy"}:
+                raise ValueError(f"{name} cannot be followed")
+
+
+def _only_enters(tree):
+    """Whether a module uses the seam solely through its metered entry."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name == SEAM for alias in node.names):
+                return False
+        elif isinstance(node, ast.ImportFrom):
+            names = {alias.name for alias in node.names}
+            if (node.module or "").split(".")[-1] == SEAM.split(".")[-1]:
+                if names - SEAM_SIZES - {SEAM_ENTRY}:
+                    return False
+            elif SEAM.split(".")[-1] in names:
+                return False
+    return True
 
 
 def _imports(name, tree, package, modules):
@@ -73,16 +132,15 @@ def _imports(name, tree, package, modules):
 
 def _opens_client(tree, source):
     """Whether a module could create a paid client. A type annotation cannot."""
-    if HOSTS.search(source) or re.search(r"__import__|importlib", source):
+    if HOSTS.search(source):
         return True
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(a.name.split(".")[0] in ("openai", "anthropic") for a in node.names):
+            if any(SDK.search(a.name.split(".")[0]) for a in node.names):
                 return True
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in (
-            "openai",
-            "anthropic",
+        elif isinstance(node, ast.ImportFrom) and SDK.search(
+            (node.module or "").split(".")[0]
         ):
             names.update(
                 a.asname or a.name for a in node.names if not a.name.endswith("Error")
@@ -119,11 +177,13 @@ def _reach(start, edges, stop=()):
 @lru_cache(maxsize=8)  # Callers pass immutable object names.
 def survey(ref, git):
     """Modules that pay without the meter, and every module that can affect them."""
-    sources = _sources(ref, git)
+    sources, hidden = _sources(ref, git)
     if METER not in sources or SEAM not in sources:
         raise ValueError("No spending meter")
     modules = set(sources)
     trees = {name: ast.parse(source) for name, source in sources.items()}
+    for tree in trees.values():
+        _loads(tree, hidden)
     packages = {
         name
         for name in modules
@@ -133,6 +193,10 @@ def survey(ref, git):
         name: _imports(name, tree, name in packages, modules)
         for name, tree in trees.items()
     }
+    # Anything else taken from the seam works without the meter.
+    for name, tree in trees.items():
+        if SEAM in imports[name] and not _only_enters(tree):
+            imports[name] |= imports[SEAM]
     callers = {name for name, source in sources.items() if PAID_CALL.search(source)} - {
         SENDER
     }
@@ -210,9 +274,12 @@ def provable(reasons, diff, base, head, files, git):
                 return []
             if any(_module(path) in exposed for _, exposed in surveys):
                 return []
-            if path != SEAM_PATH and any(
-                UNPROVABLE.search(text) for text in touched[path]
-            ):
+        # An unflagged file could still unmeter the calls that a flagged one enlarges.
+        for path, lines in touched.items():
+            if path == SEAM_PATH or path.startswith("tests/"):
+                continue
+            rule = UNPROVABLE if path in paths else UNMETERS
+            if RUNS.fullmatch(path) and any(map(rule.search, lines)):
                 return []
     except (KeyError, ValueError, SyntaxError, RecursionError):
         return []

@@ -34,7 +34,7 @@ TREE = {
         "from src.editorial_model import assess\n"
         "from src.model_budget import ModelBudget\n\n"
         "ASSESSMENT_LIMIT = 25\nASSESSMENT_BATCH_SIZE = 15\n\n\n"
-        "def run(client: OpenAI, pool, *, require_budget=False):\n"
+        "def run_editorial_preparation(client: OpenAI, pool, *, require_budget=False):\n"
         "    metered = require_budget or isinstance(client, OpenAI)\n"
         "    assessor = ModelBudget().client(client) if metered else client\n"
         "    return [assess(assessor, item) for item in pool[:ASSESSMENT_LIMIT]]\n"
@@ -42,9 +42,9 @@ TREE = {
     ADAPTER: "MAX_ITEMS = 20\n",
     MORNING: (
         "from openai import OpenAI\n"
-        "from src.editorial_v2 import run\n"
+        "from src.editorial_v2 import run_editorial_preparation\n"
         "from src.fetchers.feed_adapter import MAX_ITEMS\n\n\n"
-        "def prepare(pool):\n    return run(OpenAI(), pool[:MAX_ITEMS], require_budget=True)\n"
+        "def prepare(pool):\n    return run_editorial_preparation(OpenAI(), pool[:MAX_ITEMS], require_budget=True)\n"
     ),
     # The noon digest pays without the meter.
     "src/constants.py": "MAX_ITEMS_PER_SOURCE = 2\n",
@@ -119,6 +119,8 @@ def trees(tmp_path, monkeypatch):
         {MODEL: ("16000", "24000")},
         {SEAM: ("ASSESSMENT_LIMIT = 25", "ASSESSMENT_LIMIT = 40")},
         {ADAPTER: ("20", "60"), "docs/NOTES.md": "More candidates.\n"},
+        # Another source file that only names a vendor.
+        {ADAPTER: ("20", "60"), "src/fetchers/posts.py": "NAME = 'Anthropic'\n"},
     ],
 )
 def test_changes_bounded_by_the_caps_need_no_owner(trees, after):
@@ -169,6 +171,13 @@ def test_changes_bounded_by_the_caps_need_no_owner(trees, after):
             MORNING: "import os\nos.environ['KV_REST_API_URL'] = 'https://other'\n"
             + TREE[MORNING]
         },
+        {
+            MORNING: "import os\nos.environ.update(\n    {\n"
+            "        'KV_REST_API_URL': 'https://other',\n    }\n)\n" + TREE[MORNING]
+        },
+        # Another file unmeters what the flagged one enlarges.
+        {MODEL: ("1800", "3600"), MORNING: "setattr(x, 'y', 1)\n" + TREE[MORNING]},
+        {MODEL: ("1800", "3600"), "setup.cfg": "[env]\nKV_REST_API_URL = other\n"},
         # Around the meter.
         {SEAM: ("if metered else client", "if False else client")},
         {SEAM: ("assess(assessor", "assess(client")},
@@ -186,9 +195,12 @@ def test_everything_else_still_goes_to_the_owner(trees, after):
 def test_a_reroute_around_the_meter_is_noticed_without_a_spending_line(trees):
     after = {
         MORNING: TREE[MORNING]
-        .replace("editorial_v2 import run", "editorial_model import assess")
         .replace(
-            "run(OpenAI(), pool[:MAX_ITEMS], require_budget=True)",
+            "editorial_v2 import run_editorial_preparation",
+            "editorial_model import assess",
+        )
+        .replace(
+            "run_editorial_preparation(OpenAI(), pool[:MAX_ITEMS], require_budget=True)",
             "assess(CLIENT, pool)",
         )
         .replace("\n\n\ndef", "\n\nMAKE = OpenAI\nCLIENT = MAKE()\n\n\ndef")
@@ -226,6 +238,25 @@ JOIN = (
     [
         {"src/side.py": JOIN},
         {"evals/side.py": JOIN},
+        # Programs and packages outside src.
+        {"jobs/side.py": JOIN},
+        {
+            "src/side.py": "from scripts.run_digest import run\n\nrun()\n",
+            "scripts/run_digest.py": f"def run():\n    {JOIN!r}\n" + JOIN,
+        },
+        # The seam's other names take a client without metering it.
+        {
+            "src/side.py": (
+                "from src.factory import connect\nfrom src.editorial_v2 import assess\n\n"
+                "assess(connect(), '')\n"
+            )
+        },
+        {
+            "src/side.py": (
+                "from src.factory import connect\nfrom src import editorial_v2\n\n"
+                "editorial_v2.assess(connect(), '')\n"
+            )
+        },
         # One more module between the program and each half.
         {
             "src/side.py": "from src import left, right\n\nright.go(left.connect())\n",
@@ -242,6 +273,23 @@ def test_a_client_made_in_another_module_still_counts_as_unmetered(trees, before
     before = {"src/factory.py": FACTORY, **before}
     assert spending(*trees({MODEL: ("1800", "3600")}, before))
     assert spending(*trees({ADAPTER: ("20", "60")}, before)) == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        {"src/side.py": "import importlib\n\nimportlib.import_module('src.x')\n"},
+        {"src/side.py": "import runpy\n\nrunpy.run_module('src.x')\n"},
+        {"src/side.py": "exec('import openai')\n"},
+        {"src/side.py": "import tests.helper\n", "tests/helper.py": JOIN},
+        {"src/side.py": "import run_digest\n", "scripts/run_digest.py": JOIN},
+        {
+            ".github/workflows/job.yml": "run: python -c 'from src.x import y'\n",
+        },
+    ],
+)
+def test_code_that_cannot_be_followed_leaves_everything_with_the_owner(trees, before):
+    assert spending(*trees({ADAPTER: ("20", "60")}, before))
 
 
 def test_joining_a_factory_to_a_paid_call_is_noticed(trees):
@@ -272,15 +320,7 @@ def test_unrelated_work_is_still_not_flagged(trees):
 
 
 def test_the_real_noon_digest_is_unmetered_and_the_morning_path_is_metered():
-    files = [p.relative_to(ROOT).as_posix() for p in (ROOT / "src").rglob("*.py")]
-    files += ["main.py", "preview.py"]
-
-    def tree(command, *args):
-        if command == "ls-tree":
-            return "\n".join(files)
-        return (ROOT / args[0].partition(":")[2]).read_text(encoding="utf-8")
-
-    unmetered, exposed = survey("HEAD", tree)
+    unmetered, exposed = survey("HEAD", git)
     assert {"src.news_ranker", "src.news_summarizer"} <= unmetered
     assert {"main", "src.constants", "src.fetcher"} <= exposed
     assert "src.editorial_v2" not in exposed

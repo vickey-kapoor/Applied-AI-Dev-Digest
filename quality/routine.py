@@ -33,7 +33,7 @@ POOL = re.compile(
 POOL_SETTING = re.compile(r"\b(?!TELEGRAM_)(?:[A-Z0-9]+_)*(?:MAX|MIN|LIMIT|CAP|PER|COUNT)(?:_[A-Z0-9]+)*\b[\"']?\s*[:=]")
 # The meter keeps its record in this database. Another one starts again from zero.
 STORE = re.compile(r"KV_REST_API")
-STORE_SET = re.compile(r"""environ\S*KV_REST_API\w*["']\]\s*=(?!=)|(?:putenv|setdefault|update)\(.*KV_REST_API""")
+STORE_USE = re.compile(r"\bKV_REST_API")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
@@ -116,7 +116,7 @@ def costs(diff, files, paid=(), models=()):
                                                     or STORE.search(text))):
             reasons.add(f"{path}: paid key, runner or schedule")
         elif path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/")) \
-                and (SPEND.search(text) or STORE_SET.search(text) or path in models and SIZE.match(text)
+                and (SPEND.search(text) or STORE_USE.search(text) or path in models and SIZE.match(text)
                      or path.startswith(POOL_FILES) and POOL.match(text)):
             reasons.add(f"{path}: model use")
     return sorted(reasons)
@@ -145,7 +145,7 @@ def flagged(base, head, files, git):
         if (path := reason.rpartition(": ")[0]) in files
         or not equivalent(base, head, path, git)
     ]
-    if any(path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/"))
+    if any(path.endswith(".py") and not path.startswith(("tests/", "quality/"))
            for path, _, _ in changes(diff)):
         reasons += meter_loosened(base, head, git)
     return reasons

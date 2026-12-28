@@ -98,7 +98,9 @@ def digest_days(document: dict[str, Any]) -> list[dict[str, Any]]:
             {
                 "date": entry.get("local_date") or entry["date"],
                 "outcome": outcome,
-                "reason": reason,
+                "reason": entry.get("failure_reason")
+                if outcome == "unsent"
+                else reason,
                 "sent": bool(entry.get("telegram_sent")),
                 "articles": entry.get("papers_fetched"),
                 "run": entry.get("workflow_run_id"),
@@ -213,7 +215,8 @@ def evaluation_run(receipt: dict[str, Any], totals: dict[str, int]) -> dict[str,
         if metric in metrics:
             total, value = totals[area], int(metrics[metric])
             areas[area] = [total - value if counts_failures else value, total]
-    tests = receipt["counts"][1] if len(receipt["counts"]) == 2 else {}
+    # Documentation runs hold one entry: the tests on the proposed change.
+    tests = receipt["counts"][-1] if receipt["counts"] else {}
     return {
         "id": f"{receipt['run']}-{receipt['attempt']}",
         "run": receipt["run"],

@@ -144,6 +144,22 @@ def test_dashboard_day_outcomes(entry, outcome):
     assert day["outcome"] == outcome
 
 
+def test_dashboard_keeps_the_recorded_cause_of_a_failed_day():
+    entry = {
+        "date": "2026-12-27",
+        "delivery_status": "failed",
+        "failure_reason": "fetch_failed:Timeout",
+    }
+    (day,) = site.digest_days({"digests": [entry]})
+    assert (day["outcome"], day["reason"]) == ("unsent", "fetch_failed:Timeout")
+
+
+def test_dashboard_documentation_run_keeps_its_only_test_count():
+    only = [{"passed": 20, "failure": 1, "error": 2}]
+    (run,) = build(receipt(metrics={}, coverage=[], counts=only))["runs"]
+    assert run["tests"] == [20, 3]
+
+
 def test_dashboard_refuses_an_incomplete_repository():
     with pytest.raises(ValueError, match="missing from main"):
         site.build(archive({site.LESSONS: []}), archive({}))

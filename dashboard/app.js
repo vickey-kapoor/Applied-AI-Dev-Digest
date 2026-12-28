@@ -233,7 +233,8 @@ function calendar() {
 }
 function reason(day) {
   if (day.outcome === "held") return "Stopped by the pipeline: " + day.reason.replaceAll("_", " ");
-  return day.reason || (day.outcome === "unsent" ? "No reason was recorded" : "");
+  if (day.outcome === "unsent") return day.reason ? "Recorded cause: " + day.reason.replaceAll("_", " ") : "No reason was recorded";
+  return day.reason || "";
 }
 function production() {
   const days = calendar();

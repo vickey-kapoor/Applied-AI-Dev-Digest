@@ -285,6 +285,13 @@ JOIN = (
                 "app.editorial_model.assess(app.editorial_v2.OpenAI(), '')\n"
             )
         },
+        {
+            "src/side.py": (
+                "import src.constants\nimport src as app\n\n"
+                "getattr(app, 'editorial_model').assess(\n"
+                "    getattr(app, 'factory').connect(), ''\n)\n"
+            )
+        },
         # One more module between the program and each half.
         {
             "src/side.py": "from src import left, right\n\nright.go(left.connect())\n",
@@ -309,6 +316,12 @@ def test_a_client_made_in_another_module_still_counts_as_unmetered(trees, before
         {"src/side.py": "import importlib\n\nimportlib.import_module('src.x')\n"},
         {"src/side.py": "import runpy\n\nrunpy.run_module('src.x')\n"},
         {"src/side.py": "exec('import openai')\n"},
+        {"src/side.py": "import src.constants\nfrom src import *\n"},
+        {"src/side.py": "import src\n\nname = 'x'\ngetattr(src, name)\n"},
+        {"src/side.py": "import src\n\nread = getattr\nread(src, 'x')\n"},
+        {"src/side.py": "import src\n\nsrc.__dict__['x']\n"},
+        {"src/side.py": "import sys\n\nsys.modules['src.x']\n"},
+        {"src/side.py": "from operator import attrgetter\n"},
         {"src/side.py": "import tests.helper\n", "tests/helper.py": JOIN},
         {"src/side.py": "import run_digest\n", "scripts/run_digest.py": JOIN},
         {

@@ -22,6 +22,14 @@ SENDER = "src.openai_call"
 SEAM_SIZES = {"ASSESSMENT_LIMIT", "ASSESSMENT_BATCH_SIZE"}
 # The only way in that meters whatever client it is given.
 SEAM_ENTRY = "run_editorial_preparation"
+# Ways to reach a module or a name without writing it down. The application uses
+# none of them, and one that appears sends every flagged change to the owner.
+RUNTIME_MODULES = {"importlib", "runpy", "pkgutil", "builtins", "inspect", "gc"}
+RUNTIME_NAMES = {
+    *("__import__", "exec", "eval", "vars", "globals", "locals"),
+    *("__dict__", "__globals__", "__builtins__", "__getattribute__", "__getattr__"),
+    *("modules", "attrgetter", "methodcaller", "setattr"),
+}
 # Never part of a paid run. Loading one from the application cannot be verified.
 UNSURVEYED = ("tests/", "quality/")
 # Application code started from a workflow or a shell script, out of sight here.
@@ -75,21 +83,34 @@ def _sources(ref, git):
     return sources, hidden
 
 
-def _loads(tree, hidden):
-    """Refuse code whose imports cannot be read from its text."""
+def _loads(tree, hidden, modules):
+    """Refuse code whose imports and names cannot be read from its text."""
+    known, direct = hidden | RUNTIME_MODULES, set()
     for node in ast.walk(tree):
+        names = []
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and not node.level:
-            names = [node.module]
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id in ("__import__", "exec", "eval"):
-                raise ValueError("Code is loaded while running")
-            continue
-        else:
-            continue
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module] if not node.level else []
+            project = node.level or node.module.split(".")[0] in modules
+            if project and any(alias.name == "*" for alias in node.names):
+                raise ValueError("A wildcard import hides what it brings in")
+            if RUNTIME_NAMES & {alias.name for alias in node.names}:
+                raise ValueError("A name is looked up while running")
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr":
+            # Other libraries' modules and plain values may be read by any name.
+            wanted, holder = node.args[1:2], node.args[:1]
+            if not all(isinstance(name, ast.Constant) for name in wanted) and not (
+                isinstance(holder[0], ast.Name) and holder[0].id == "logging"
+            ):
+                raise ValueError("A name is looked up while running")
+            direct.add(id(node.func))
+        elif isinstance(node, ast.Name | ast.Attribute):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name in RUNTIME_NAMES or (name == "getattr" and id(node) not in direct):
+                raise ValueError(f"{name} hides what is used")
         for name in names:
-            if name.split(".")[0] in hidden | {"importlib", "runpy"}:
+            if name.split(".")[0] in known:
                 raise ValueError(f"{name} cannot be followed")
 
 
@@ -134,7 +155,14 @@ def _imports(name, tree, package, modules):
 
 
 def _attributes(tree):
-    return {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    """Names read from something else, including through a literal `getattr`."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            found.add(node.attr)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr":
+            found.update(a.value for a in node.args[1:2] if isinstance(a, ast.Constant))
+    return found
 
 
 def _opens_client(tree, source):
@@ -190,7 +218,7 @@ def survey(ref, git):
     modules = set(sources)
     trees = {name: ast.parse(source) for name, source in sources.items()}
     for tree in trees.values():
-        _loads(tree, hidden)
+        _loads(tree, hidden, {name.split(".")[0] for name in modules})
     packages = {
         name
         for name in modules

@@ -348,6 +348,33 @@ def test_the_layout_of_a_paid_call_does_not_hide_it(trees, call):
     assert spending(*trees({"src/side.py": ("16000", "32000")}, {"src/side.py": side}))
 
 
+@pytest.mark.parametrize(
+    "side",
+    [
+        # Nothing in these files names the endpoint.
+        "from openai import OpenAI\n\npath = '/chat/' + 'completions'\n"
+        "OpenAI().post(path, body={'max_tokens': 16000})\n",
+        "import os\nimport requests\n\nkey = os.environ['OPENAI_API_KEY']\n"
+        "requests.post('https://api.op' + 'enai.com', json={'max_tokens': 16000})\n",
+    ],
+)
+def test_a_paid_request_needs_no_familiar_name(trees, side):
+    before = {"src/side.py": side}
+    assert spending(*trees({"src/side.py": ("16000", "32000")}, before))
+
+
+def test_a_listed_file_may_not_send_requests_itself(trees):
+    """Nor may anything it loads."""
+    raw = "def send(client, path):\n    return client.post(path)\n"
+    after = {
+        "src/raw.py": raw,
+        MORNING: "from src.raw import send\n" + TREE[MORNING],
+    }
+    assert f"{MORNING}: paid calls outside the spending meter" in spending(
+        *trees(after)
+    )
+
+
 def test_joining_a_factory_to_a_paid_call_is_noticed(trees):
     before = {"src/factory.py": FACTORY}
     after = {"src/side.py": JOIN}
@@ -356,14 +383,15 @@ def test_joining_a_factory_to_a_paid_call_is_noticed(trees):
     )
 
 
-def test_a_factory_that_only_feeds_the_meter_stays_bounded(trees):
+def test_only_a_listed_file_may_open_a_client_for_the_meter(trees):
+    """Even one that seems to feed the meter alone, until the owner lists it."""
     before = {
         "src/factory.py": FACTORY,
         MORNING: TREE[MORNING]
         .replace("from openai import OpenAI", "from src.factory import connect")
         .replace("OpenAI()", "connect()"),
     }
-    assert spending(*trees({MODEL: ("1800", "3600")}, before)) == []
+    assert spending(*trees({MODEL: ("1800", "3600")}, before))
 
 
 def test_unrelated_work_is_still_not_flagged(trees):

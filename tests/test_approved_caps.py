@@ -52,7 +52,8 @@ def test_settings_cannot_exceed_the_approved_caps(
 )
 def test_a_request_with_an_unpriced_part_is_refused(extra):
     """The caps bound a request only when its whole cost was reserved."""
-    assert _reservation(REQUEST)[1] > 0
+    price = _reservation(REQUEST)[1]
+    assert price > 0 and _reservation({**REQUEST, "timeout": 30})[1] == price
     with pytest.raises(BudgetRefused, match="no known price"):
         _reservation({**REQUEST, **extra})
 

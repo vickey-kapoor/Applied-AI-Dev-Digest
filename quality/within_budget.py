@@ -39,6 +39,13 @@ SCRIPT = re.compile(r".*\.(?:ya?ml|sh)")
 RUNS = re.compile(r".*\.(?:py|ya?ml|sh|toml|cfg|ini|txt)")
 HOSTS = re.compile(r"api\.(?:openai|anthropic)\.com")
 SDK = re.compile(r"openai|anthropic|litellm")
+# The only application files that may open a client for the meter. Any other file
+# that opens one, or reads a paid key, counts as unmetered whatever it does next.
+# This file is a cost control, so only the owner can extend the list.
+METERED_OPENERS = {"src.morning"}
+PAID_KEY = re.compile(r"API_KEY")
+# Plain web libraries. A `post` on anything else may be a vendor client's.
+WEB = {"requests", "urllib"}
 # Parts of a vendor client that send billed requests.
 PAID_PARTS = {
     *("call_json", "chat", "completions", "responses", "messages", "embeddings"),
@@ -178,6 +185,13 @@ def _pays(tree):
     names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     names |= {node.name for node in ast.walk(tree) if isinstance(node, ast.alias)}
     names &= {"call_json"}  # A plain variable may well be called `images`.
+    if any(
+        isinstance(node, ast.Attribute)
+        and node.attr in ("post", "request")
+        and ast.unparse(node.value) not in WEB
+        for node in ast.walk(tree)
+    ):
+        return True
     return bool((_attributes(tree) | names) & PAID_PARTS) or any(
         HOSTS.search(text) or PAID_PATH.search(text) for text in _strings(tree)
     )
@@ -185,7 +199,7 @@ def _pays(tree):
 
 def _opens_client(tree):
     """Whether a module could create a paid client. A type annotation cannot."""
-    if any(map(HOSTS.search, _strings(tree))):
+    if any(HOSTS.search(text) or PAID_KEY.search(text) for text in _strings(tree)):
         return True
     names = set()
     for node in ast.walk(tree):
@@ -263,9 +277,9 @@ def survey(ref, git):
             openers.add(name)
     callers = {name for name in modules if _pays(trees[name])} - {SENDER}
     meter = {METER, SEAM}
-    # Whoever can reach both a client and a paid call around the seam can join
+    # Even with a permitted client, whoever can reach both it and a paid call can join
     # them, wherever the client is made. The program that loads both always can.
-    unmetered = set()
+    unmetered = openers - METERED_OPENERS - meter
     for name in modules - meter:
         around = _reach([name], imports, stop=meter)
         if around & openers and around & callers:

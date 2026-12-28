@@ -63,6 +63,7 @@ _PRICED_FIELDS = {
     "temperature",
     "reasoning_effort",
     "n",
+    "timeout",
 }
 
 

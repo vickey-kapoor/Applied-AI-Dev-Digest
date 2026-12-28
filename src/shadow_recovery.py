@@ -1,4 +1,4 @@
-"""Evaluate and run one leased recovery action in isolated shadow state."""
+"""Evaluate and run one leased recovery action through injected adapters."""
 
 import re
 from collections.abc import Callable
@@ -39,6 +39,8 @@ class ShadowRecoveryAdapters:
     collect: Callable[[str, date, RecoveryLease], bool]
     prepare: Callable[[str, date, RecoveryLease], bool]
     clock: Callable[[], datetime]
+    # Return True once the missed day is durably recorded.
+    mark_missed: Callable[[str, date], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class ShadowRecoveryReport:
     action: RecoveryAction | None
     outcome: Literal[
         "observed",
+        "missed",
         "not_acquired",
         "completed",
         "no_longer_eligible",
@@ -76,9 +79,29 @@ def run_shadow_recovery(
         r"shadow-[a-z0-9][a-z0-9-]{0,63}", namespace
     ):
         raise ValueError("An explicit shadow namespace is required")
+    return run_recovery(
+        namespace,
+        window_start=window_start,
+        cutoff=cutoff,
+        lease_for=lease_for,
+        adapters=adapters,
+        retry_budget=retry_budget,
+    )
+
+
+def run_recovery(
+    namespace: str,
+    *,
+    window_start: datetime,
+    cutoff: datetime,
+    lease_for: timedelta,
+    adapters: ShadowRecoveryAdapters,
+    retry_budget: int = 1,
+) -> ShadowRecoveryReport:
+    """Apply the same bounded retry to whichever namespace the caller owns."""
     now = adapters.clock()
     if now.utcoffset() is None:
-        raise ValueError("Shadow recovery clock must include a timezone")
+        raise ValueError("Recovery clock must include a timezone")
     day = now.astimezone(_CHICAGO).date()
 
     try:
@@ -92,6 +115,12 @@ def run_shadow_recovery(
         )
     except Exception:
         return ShadowRecoveryReport(day, None, "state_unavailable")
+    if action == RecoveryAction.MARK_MISSED and adapters.mark_missed is not None:
+        try:
+            recorded = adapters.mark_missed(namespace, day) is True
+        except Exception:
+            return ShadowRecoveryReport(day, action, "state_unavailable")
+        return ShadowRecoveryReport(day, action, "missed" if recorded else "observed")
     if action not in _RETRY:
         return ShadowRecoveryReport(day, action, "observed")
     try:

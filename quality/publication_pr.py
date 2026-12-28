@@ -3,12 +3,11 @@
 import json
 import os
 import re
-import subprocess
 import time
 
 from measure import git
 from publication import inspect_record
-from recheck import dispatch
+from recheck import as_owner, dispatch
 from report import api
 
 
@@ -25,12 +24,9 @@ def request(repo, branch, day):
         title=f"Record daily digest outcome for {day}",
         body="Generated ledger and schedule only. Review the staged receipt and both required checks. Never resend to repair publication.",
     )
-    result = subprocess.run(
+    result, _ = as_owner(
         ["gh", "api", "--input", "-", f"repos/{repo}/pulls"],
         input=json.dumps(body).encode(),
-        capture_output=True,
-        timeout=30,
-        check=True,
     )
     return json.loads(result.stdout)["number"]
 

@@ -25,7 +25,7 @@ from src.news_ranker import (
     reset_last_ranking_outcome,
 )
 from src.article_fetcher import attach_article_text, fetch_article_with_provenance
-from src.news_summarizer import summarize_release
+from src.news_summarizer import correct_release, summarize_release
 from src.telegram_sender import (
     PreDeliveryError,
     format_digest_message,
@@ -237,6 +237,8 @@ def main():
                             "article_fetch_method": method, "used_reader_proxy": method == "reader_proxy",
                         }
                 summarized = summarize_release(work_item, openai_key)
+                # One paid correction at most, and only after a failed fact check.
+                summarized = correct_release(summarized, openai_key)
             except Exception as e:
                 operational_summary_errors += 1
                 last_summary_error = f"summary_exception:{type(e).__name__}"

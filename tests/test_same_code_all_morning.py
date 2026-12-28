@@ -116,7 +116,8 @@ def test_delivery_selects_the_code_before_it_installs_or_runs_anything():
     deliver = re.search(r"^  deliver:\n(.*?)^  archive:\n", text, re.M | re.S)[1]
     runs = re.findall(r"run: (?:\|\n +)?(.+)", deliver)
     assert runs[:2] == [
-        "python3 -m src.prepared_commit",
+        # A slow lookup must not cost the day, or the time left for the alert.
+        "timeout 60 python3 -m src.prepared_commit || echo 'Delivery stays on main'",
         "python -m pip install -r requirements.txt",
     ]
     assert "          fetch-depth: 0\n" in deliver

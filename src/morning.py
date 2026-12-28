@@ -1,14 +1,19 @@
-"""Production morning path: collect, prepare and recover. Nothing here can send.
+"""Production morning path: collect, prepare, recover, deliver and archive.
 
-Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". No workflow runs it yet.
-Stage data has its own namespace, while the daily claim is the same Redis record the
-current sender uses, so neither prepares a day the other has already closed.
+Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". Only the archive stage
+runs with any switch value, because it cannot send and a rollback still has to
+finish earlier records. The Morning digest workflow runs it. Stage data has its own
+namespace, while the daily claim is the same Redis record the current sender
+uses, so both can never send on one day.
 
 Only preparation can pay for model calls. It needs OPENAI_API_KEY and the approved
 DIGEST_DAILY_MODEL_BUDGET_USD and DIGEST_MONTHLY_MODEL_BUDGET_USD. There are no
 defaults: without both amounts nothing is spent and the stage reports
 budget_refused. The recover stage can repeat a failed preparation, so it gets the
 same key and amounts and shares the same spending record. No other stage does.
+
+GitHub fixes the switch when a job starts, so changing it never stops a running
+job. To roll back, drain running jobs, settle the archive, and only then change it.
 
 Change the source roster only between days. A repeated collection slot refuses a
 source set that differs from the one it started with.
@@ -21,6 +26,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from typing import NoReturn
 
 from openai import OpenAI
@@ -30,9 +36,11 @@ from src.git_digest_archive import DigestArchive
 from src.morning_archive import (
     LEGACY_LEDGER,
 )
+from src.morning_deliver import archive, deliver
 from src.morning_prepare import MODEL_TIMEOUT_SECONDS, collect, prepare, recover
 from src.morning_runtime import NAMESPACE as NAMESPACE
 from src.morning_runtime import Runtime
+from src.telegram_sender import send_telegram_message
 
 SWITCH = "DIGEST_ACTIVE_SENDER"
 REPOSITORY = "vickey-kapoor/Applied-AI-Dev-Digest"
@@ -45,6 +53,8 @@ _HEALTHY = {
     "busy",
     "no_action",
     "completed",
+    "delivered",
+    "already_delivered",
     "archived",
 }
 
@@ -53,6 +63,8 @@ STAGES: dict[str, Callable[[Runtime], dict]] = {
     "collect": collect,
     "prepare": prepare,
     "recover": recover,
+    "deliver": deliver,
+    "archive": archive,
 }
 
 
@@ -64,12 +76,14 @@ _NEEDED: dict[str, set[str]] = {
     "collect": _RELEASES,
     "prepare": _MODEL,
     "recover": _MODEL,
+    "deliver": _TELEGRAM,
+    "archive": set(),
 }
 _PAID_STAGES = {"prepare", "recover"}
 
 
-def _cannot_send() -> NoReturn:
-    raise RuntimeError("The morning path has no delivery stage yet")
+def _not_for_repair() -> NoReturn:
+    raise RuntimeError("Archive repair cannot fetch, call a model or send")
 
 
 def _not_paid() -> NoReturn:
@@ -78,9 +92,17 @@ def _not_paid() -> NoReturn:
 
 def run(stage: str, runtime: Runtime) -> dict:
     """Refuse before any storage, network or model access unless switched on."""
-    if not runtime.active():
+    if stage == "archive":
+        # Take away every factory that could send or spend, whatever the switch.
+        runtime = replace(
+            runtime,
+            transport=_not_for_repair,
+            model_client=_not_for_repair,
+            sources=_not_for_repair,
+        )
+    elif not runtime.active():
         return {"stage": stage, "status": "sender_inactive"}
-    if stage not in _PAID_STAGES:
+    elif stage not in _PAID_STAGES:
         runtime = replace(runtime, model_client=_not_paid)
     if runtime.trusted is not True:
         return {"stage": stage, "status": "untrusted_invocation"}
@@ -132,7 +154,11 @@ def from_environment(env: Mapping[str, str]) -> Runtime:
             max_retries=0,
             timeout=MODEL_TIMEOUT_SECONDS,
         ),
-        transport=_cannot_send,
+        transport=lambda: partial(
+            send_telegram_message,
+            _required(env, "TELEGRAM_BOT_TOKEN"),
+            _required(env, "TELEGRAM_CHAT_ID"),
+        ),
     )
 
 

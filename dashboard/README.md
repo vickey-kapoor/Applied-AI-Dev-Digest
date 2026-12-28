@@ -11,4 +11,4 @@ A view-only page showing how the digest is tested and what it did each day. It i
 
 The function downloads both branches from the public repository. Vercel's CDN keeps the answer for an hour, so new records appear without a deployment. A failed download is never cached.
 
-The Vercel project `digest-evaluation` is separate from the one that holds the live digest database. It has no Git connection, because every evidence receipt is a push and each push would start a deployment. After changing this folder, deploy it from here with `vercel deploy --prod`.
+The Vercel project `digest-evaluation` is separate from the one that holds the live digest database, and needs no environment variables. Its root directory is `dashboard` and it deploys from `main`. Keep preview deployments off there: every evidence receipt is a push, and each push would start a deployment.

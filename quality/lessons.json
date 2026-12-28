@@ -1084,5 +1084,16 @@
     "observation": "Pages found through Hacker News on arXiv, GitHub or a publisher's own site took those publishers' turns, so their directly collected releases and posts were left out of the assessment.",
     "invariant": "Give every page found through a discussion site one shared discovery turn, even when its host is an approved publisher.",
     "test": "test_discovered_pages_on_approved_hosts_do_not_take_publisher_turns"
+  },
+  {
+    "id": "183-unmerged-failures",
+    "pr": 183,
+    "area": "governance",
+    "requirement": "G08",
+    "failed": "b5f0a3ca41118efe58bdb9c9ff67f4f380c2bffa",
+    "corrected": "35c9d67150a505072ecdf8472e6781865519f28b",
+    "observation": "New tests that failed on PR 172 and PR 175 counted as missing on every other PR, so the two blocked each other and everything else.",
+    "invariant": "Require an earlier failure to pass on its own PR, on PRs built from it and once it is on main. Do not require a test that only another unmerged PR contains.",
+    "test": "test_two_prs_with_failed_new_tests_do_not_block_each_other"
   }
 ]

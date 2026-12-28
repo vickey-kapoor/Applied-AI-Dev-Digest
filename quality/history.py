@@ -57,7 +57,27 @@ def previous():
             for name in result.stdout.splitlines() if re.fullmatch(r"(?:runs/\d+-\d+|historical/[a-f0-9]{40})\.json", name)}
 
 
-def feedback(records, cases, pr, limit, head=None, gates=None):
+def unmerged(records, base, pr, candidate):
+    """Failures of tests that only other, unmerged PRs have ever contained.
+
+    This PR cannot contain those tests, and they stay required on the PR that
+    added them and on anything built from it. A test on main, a failure of this
+    PR and a failure of any commit it contains are never excused.
+    """
+    known = {fingerprint(name) for name in base}
+    try:
+        commits = set(subprocess.check_output(["git", "rev-list", candidate], text=True, timeout=60).split())
+    except (subprocess.SubprocessError, OSError):
+        return frozenset()
+    keys, own = set(), set()
+    for record in (records or {}).values():
+        keys.update(record["failed"])
+        if not record["pr"] or record["pr"] == pr or record["head"] in commits:
+            own.update(record["failed"])
+    return frozenset(keys - own - known) if pr else frozenset()
+
+
+def feedback(records, cases, pr, limit, head=None, gates=None, elsewhere=frozenset()):
     if records is None:
         return {"status": "BLOCKED", "reason": "archive unavailable"}
     names = {fingerprint(k): k for k in cases}
@@ -74,8 +94,8 @@ def feedback(records, cases, pr, limit, head=None, gates=None):
     for key, runs in failed.items():
         name = names.get(key)
         replayed.append({"case": name or key, "runs": sorted(runs),
-                         "outcome": cases.get(name, "missing")})
+                         "outcome": cases.get(name, "another PR" if key in elsewhere else "missing")})
     escalate = len(bad_heads) >= limit and (head is None or "FAIL" in (gates or {}).values())
-    blocked = escalate or any(row["outcome"] != "passed" for row in replayed)
+    blocked = escalate or any(row["outcome"] not in ("passed", "another PR") for row in replayed)
     return {"status": "BLOCKED" if blocked else "PASS", "escalate": escalate,
             "failed_heads": len(bad_heads), "prior_failures": replayed}

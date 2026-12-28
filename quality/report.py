@@ -11,7 +11,7 @@ from reviews import DEPENDABOT, decision, threads_clear, version_update
 from compare import compare
 from measure import digest
 from plan import LESSONS, POLICY
-from history import feedback, previous
+from history import feedback, previous, unmerged
 
 
 def api(path):
@@ -267,7 +267,10 @@ def main():
             r["report_job"] = int(job["id"])
         except (subprocess.SubprocessError, KeyError, ValueError, TypeError):
             pass  # An unavailable deep link falls back to the run.
-    r["history"] = feedback(previous(), tested, number, POLICY["max_fix_rounds"], head, r["gates"])
+    records = previous()
+    # A documentation PR changes no test, so its own cases are also main's.
+    elsewhere = unmerged(records, a.get("cases") or tested, number, candidate)
+    r["history"] = feedback(records, tested, number, POLICY["max_fix_rounds"], head, r["gates"], elsewhere)
     if r["history"]["status"] != "PASS":
         r["gates"]["G08 evidence"] = "BLOCKED"
     r["decision"] = ("FAIL" if "FAIL" in r["gates"].values() else

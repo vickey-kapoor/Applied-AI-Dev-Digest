@@ -46,3 +46,7 @@ def send_alert(text: str) -> None:
         raise AlertError(f"Telegram request failed: {type(exc).__name__}") from None
     if not accepted:
         raise AlertError("Telegram did not accept the alert")
+
+
+if __name__ == "__main__":
+    send_alert(os.getenv("ALERT_TEXT", ""))

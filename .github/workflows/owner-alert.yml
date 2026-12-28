@@ -1,0 +1,33 @@
+name: Alert the owner
+
+# Sends one short message to the digest's Telegram chat when something urgent
+# needs the owner. Started by hand or by Claude, never on a schedule. It cannot
+# send a digest: tests/test_live_delivery_safety.py allows this job only the one
+# command below. The text goes through the environment, never into a script.
+run-name: Alert the owner
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: What the owner needs to do, and a link (no secrets, the run is public)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - run: python3 -m src.owner_alert
+        env:
+          ALERT_TEXT: ${{ inputs.message }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

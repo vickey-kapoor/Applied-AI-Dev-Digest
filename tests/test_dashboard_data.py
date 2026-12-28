@@ -1,5 +1,6 @@
 """The evaluation site's data comes straight from repository files."""
 
+from functools import cache
 import importlib.util
 from io import BytesIO
 import json
@@ -11,19 +12,17 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-site: Any = None
 
 
-@pytest.fixture(autouse=True, scope="module")
-def load_site():
-    """Load inside a fixture: on revisions without the site, only these tests may fail."""
-    global site
-    spec = importlib.util.spec_from_file_location(
-        "dashboard_data", ROOT / "dashboard" / "api" / "data.py"
-    )
+@cache
+def site() -> Any:
+    """Load on first use: on revisions without the site, these tests fail, not error."""
+    source = ROOT / "dashboard" / "api" / "data.py"
+    spec = importlib.util.spec_from_file_location("dashboard_data", source)
     assert spec and spec.loader
-    site = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(site)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def archive(files):
@@ -40,7 +39,7 @@ def archive(files):
 
 
 def main_archive():
-    return archive({path: (ROOT / path).read_bytes() for path in site.MAIN_FILES})
+    return archive({path: (ROOT / path).read_bytes() for path in site().MAIN_FILES})
 
 
 def receipt(**changes):
@@ -69,14 +68,14 @@ def receipt(**changes):
 
 def build(*receipts):
     evidence = {f"runs/{row['run']}-{row['attempt']}.json": row for row in receipts}
-    return site.build(main_archive(), archive({"README.md": b"not json", **evidence}))
+    return site().build(main_archive(), archive({"README.md": b"not json", **evidence}))
 
 
 def test_dashboard_reads_the_repository_as_it_is():
     data = build(receipt())
     evals = [
         json.loads((ROOT / path).read_text(encoding="utf-8"))
-        for path in site.SUITES.values()
+        for path in site().SUITES.values()
     ]
     expected = sum(
         len(rows)
@@ -86,10 +85,10 @@ def test_dashboard_reads_the_repository_as_it_is():
     )
     assert len(data["cases"]) == expected
     assert len(data["lessons"]) == len(
-        json.loads((ROOT / site.LESSONS).read_text(encoding="utf-8"))
+        json.loads((ROOT / site().LESSONS).read_text(encoding="utf-8"))
     )
     assert len(data["days"]) == len(
-        json.loads((ROOT / site.RECORDS).read_text(encoding="utf-8"))["digests"]
+        json.loads((ROOT / site().RECORDS).read_text(encoding="utf-8"))["digests"]
     )
 
 
@@ -140,7 +139,7 @@ def test_dashboard_runs_are_in_time_order():
     ],
 )
 def test_dashboard_day_outcomes(entry, outcome):
-    (day,) = site.digest_days({"digests": [{"date": "2026-12-27", **entry}]})
+    (day,) = site().digest_days({"digests": [{"date": "2026-12-27", **entry}]})
     assert day["outcome"] == outcome
 
 
@@ -150,7 +149,7 @@ def test_dashboard_keeps_the_recorded_cause_of_a_failed_day():
         "delivery_status": "failed",
         "failure_reason": "fetch_failed:Timeout",
     }
-    (day,) = site.digest_days({"digests": [entry]})
+    (day,) = site().digest_days({"digests": [entry]})
     assert (day["outcome"], day["reason"]) == ("unsent", "fetch_failed:Timeout")
 
 
@@ -162,11 +161,11 @@ def test_dashboard_documentation_run_keeps_its_only_test_count():
 
 def test_dashboard_refuses_an_incomplete_repository():
     with pytest.raises(ValueError, match="missing from main"):
-        site.build(archive({site.LESSONS: []}), archive({}))
+        site().build(archive({site().LESSONS: []}), archive({}))
 
 
 def respond(monkeypatch, download):
-    monkeypatch.setattr(site, "download", download)
+    monkeypatch.setattr(site(), "download", download)
     headers = {}
     fake = SimpleNamespace(
         wfile=BytesIO(),
@@ -174,7 +173,7 @@ def respond(monkeypatch, download):
         send_header=headers.__setitem__,
         end_headers=lambda: None,
     )
-    site.handler.do_GET(fake)
+    site().handler.do_GET(fake)
     return headers, json.loads(fake.wfile.getvalue())
 
 

@@ -14,6 +14,7 @@ from src.delivery_preflight import (
     preflight_prepared_delivery,
 )
 from src.digest_claim import (
+    PREPARED_OWNER,
     SendingClaim,
     acquire_sending_claim,
     mark_ambiguous_today,
@@ -40,6 +41,7 @@ class DeliveryStop(str, Enum):
     HISTORY_BLOCKED = "history_blocked"
     HISTORY_UNAVAILABLE = "history_unavailable"
     CLAIM_HELD = "claim_held"
+    SENDER_INACTIVE = "sender_inactive"
     CLAIM_UNAVAILABLE = "claim_unavailable"
     INTENT_UNCONFIRMED = "intent_unconfirmed"
 
@@ -85,6 +87,8 @@ def deliver_prepared(
     queue_archive: Callable[[AttemptOutcome], bool],
     reserve_attempt: Callable[[PreparedDelivery, str], bool] | None = None,
     no_other_attempt: Callable[[str], bool] | None = None,
+    authorize: Callable[[], bool] | None = None,
+    verify_record: Callable[[dict, dict], bool] | None = None,
 ) -> DeliveryResult | DeliveryStop | DeliveryRefusal:
     """Run one attempt without formatting, fetching, or choosing another brief.
 
@@ -93,6 +97,8 @@ def deliver_prepared(
     proven pre-connect failures and must run the supplied guard each time.
     An optional check decides, after a failed reservation, whether a different
     attempt may already have sent today. Without it the claim stays locked.
+    An optional authorization must return True immediately before the claim and
+    again before each request. Another may prove the stored record again.
     """
     if trusted_invocation is not True:
         return DeliveryStop.UNTRUSTED
@@ -115,17 +121,29 @@ def deliver_prepared(
     if history is not DeliveryHistory.CLEAR:
         return DeliveryStop.HISTORY_BLOCKED
 
+    proof: dict[str, Any] = (
+        {} if verify_record is None else {"verify_record": verify_record}
+    )
     prepared = preflight_prepared_delivery(
-        namespace, now, verifier_version=verifier_version
+        namespace, now, verifier_version=verifier_version, **proof
     )
     if isinstance(prepared, DeliveryRefusal):
         return prepared
-    retry: dict[str, Any] = {} if no_other_attempt is None else {"retry_unsent": True}
+    # The last check before the claim, so an inactive sender never takes it.
+    if authorize is not None and not _confirmed(authorize):
+        return DeliveryStop.SENDER_INACTIVE
+    attempt_id = uuid4().hex
+    options: dict[str, Any] = {}
+    if reserve_attempt is not None:
+        # The claim names its attempt. All attempts of a day share one payload.
+        options["owner"] = PREPARED_OWNER + attempt_id
+    if no_other_attempt is not None:
+        options["retry_unsent"] = True
     try:
         acquired, claim = acquire_sending_claim(
             message=prepared.payload,
             expected_day=prepared.day.isoformat(),
-            **retry,
+            **options,
         )
     except Exception:
         return DeliveryStop.CLAIM_UNAVAILABLE
@@ -141,6 +159,8 @@ def deliver_prepared(
             ) from exc
         if current_history is not DeliveryHistory.CLEAR:
             raise PreDeliveryError("Delivery history closed before transmission")
+        if authorize is not None and not _confirmed(authorize):
+            raise PreDeliveryError("Sender is no longer active")
         validate_attempt(claim, prepared.payload)
         local = _local_time(clock())
         if (
@@ -152,7 +172,6 @@ def deliver_prepared(
                 "Prepared delivery window closed before transmission"
             )
 
-    attempt_id = uuid4().hex
     if reserve_attempt is not None and not _confirmed(
         lambda: reserve_attempt(prepared, attempt_id)
     ):

@@ -136,6 +136,7 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
       - name: Run the stage
+        id: stage
         env:
           DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
@@ -146,6 +147,17 @@ jobs:
         run: |
           gh auth setup-git
           python -m src.morning deliver
+      # Not a digest and not a second sender. src/morning_alert.py can send only
+      # a labelled alert, on the runner's own Python.
+      - name: Alert the owner
+        if: failure()
+        env:
+          DELIVERY_STATUS: ${{ steps.stage.outputs.status }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -m src.morning_alert
 
   archive:
     if: vars.DIGEST_ACTIVE_SENDER == 'morning' && github.ref == 'refs/heads/main' && inputs.stage == 'archive'

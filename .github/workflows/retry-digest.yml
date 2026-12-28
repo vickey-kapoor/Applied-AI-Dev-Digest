@@ -1,0 +1,42 @@
+name: Retry a failed digest
+
+# Starts one more daily run after a failed one, and only when that run proved
+# nothing was sent. The proof needs the live secrets, so daily-news.yml makes it
+# and leaves an artifact. This workflow holds no secret. The run it starts is an
+# ordinary one: the schedule guard and the daily claim still decide.
+#
+# GitHub sends no workflow_run event for a run this token started, so a failed
+# retry cannot start another. The daily marker in KV enforces the same limit.
+on:
+  workflow_run:
+    workflows: ["Daily Applied AI Dev Digest"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  retry:
+    # A pull request, even from a fork's own `main`, can also run a workflow with
+    # this name and upload any artifact. Only this repository's own runs count.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch == 'main'
+      && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event)
+      && (vars.DIGEST_ACTIVE_SENDER == '' || vars.DIGEST_ACTIVE_SENDER == 'legacy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      # Give a short outage time to clear.
+      - run: sleep 300
+      - run: python3 -m src.digest_recovery restart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+          FAILED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}

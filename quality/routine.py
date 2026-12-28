@@ -37,6 +37,14 @@ STORE = re.compile(r"KV_REST_API")
 STORE_USE = re.compile(r"\bKV_REST_API")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
+# What lets a workflow act as the owner or publish the merge decision itself.
+APPROVER = re.compile(r"MERGE_TOKEN|\bas_owner\b|merge-automation|cost-approval|\bstatuses\b|write-all|"
+                      r"\bchecks[\"']?\s*:|\benvironment[\"']?\s*:(?!\s*digest-[\w-]+\s*$)")
+# Files that decide what may merge. The owner hears about each change.
+RULES = re.compile(
+    r"quality/(?!contracts/|lessons\.json$|(?:test_)?publication(?:_pr)?\.py$|.*\.md$).+|pytest\.ini|src/owner_alert\.py|"
+    r"\.github/workflows/(?:ci|quality|archive-quality|recheck-quality|approve-cost|review-finished|owner-alert)\.yml"
+)
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
 
 
@@ -112,6 +120,9 @@ def costs(diff, files, paid=(), models=()):
             continue
         if path in files:
             reasons.add(f"{path}: cost controls")
+        elif (workflow(path) or path.startswith("quality/") and path.endswith(".py")
+              and not path.startswith("quality/test_")) and APPROVER.search(text):
+            reasons.add(f"{path}: who can approve")
         elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
                                  or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text)
                                                     or STORE.search(text))):
@@ -163,6 +174,16 @@ def spending(base, head, files, git):
     if not reasons or provable(reasons, patch(base, head, git), base, head, files, git):
         return []
     return reasons
+
+
+def merge_rules(base, head, git):
+    """Merge-rule files this changes. Version bumps of pinned tools do not count."""
+    names = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
+    edits = {}
+    for path, _, text in changes(patch(base, head, git)):
+        edits.setdefault(path, []).append(bump(path, text))
+    return sorted(name for name in names if RULES.fullmatch(name)
+                  and not (name in edits and all(edits[name])))
 
 
 def lessons_proven(paths, touched, added, fixed, *, matched=None):

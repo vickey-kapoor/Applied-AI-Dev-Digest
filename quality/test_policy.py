@@ -27,7 +27,8 @@ class PolicyTests(unittest.TestCase):
         scope = plan(["src/grounding.py", "src/openai_call.py"])
         self.assertTrue(scope["owner_review"])
         self.assertIn("85-paraphrase", [r["id"] for r in scope["prior_failures"]])
-        self.assertTrue(plan(["quality/policy.json"])["owner_review"])
+        self.assertTrue(plan(["quality/owner_files.json"])["owner_review"])
+        self.assertFalse(plan(["quality/policy.json"])["owner_review"])
 
     def test_precision_regression(self):
         old = {s: dict(dataset=s, total_items=10, **dict.fromkeys(POLICY["metrics"], .9))

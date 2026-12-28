@@ -48,7 +48,7 @@ class Eligibility(unittest.TestCase):
             (paid, "+    - cron: '*/5 * * * *'"),
             (".github/workflows/new.yml", "+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}"),
             (".github/workflows/ci.yml", "+    runs-on: ubuntu-latest-16-cores"),
-            ("quality/policy.json", "+{}"),
+            ("quality/owner_files.json", "+{}"),
         ):
             self.assertTrue(costs(patch_for(path, line), COST, {paid}), (path, line))
 
@@ -96,7 +96,7 @@ class Eligibility(unittest.TestCase):
         # A contract file is just another path. It cannot waive a cost.
         contract = patch_for("quality/contracts/example.json", '+{"kind": "feature"}')
         self.assertEqual(costs(contract, COST), [])
-        self.assertTrue(costs(contract + patch_for("quality/policy.json", "+{}"), COST))
+        self.assertTrue(costs(contract + patch_for("quality/owner_files.json", "+{}"), COST))
 
     def test_unrelated_test_cannot_qualify_a_lesson(self):
         paths = ["src/grounding.py", "tests/test_unrelated.py", LEDGER]

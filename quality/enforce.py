@@ -3,11 +3,10 @@ import json
 import subprocess
 
 import correction
-from measure import git
 from plan import POLICY
-from report import api, review
-from reviews import lineage
-from routine import spending
+from report import review
+from routine import merge_rules, spending
+from trusted import api, dispatch, git, lineage
 
 CONTEXT = "verified-quality"
 REQUIRED = {CONTEXT, "Python tests"}
@@ -15,6 +14,7 @@ REQUIRED = {CONTEXT, "Python tests"}
 EVENTS = ("pull_request", "workflow_dispatch")
 APPROVAL = "approve-cost.yml"
 ENVIRONMENT = "cost-approval"
+ALERT = "owner-alert.yml"
 
 
 def require(ok, reason):
@@ -202,6 +202,17 @@ def squash_only(pr):
                 "Existing auto-merge must use squash")
 
 
+def announce(record, repo):
+    """Tell the owner about a merge rule that changes without their approval."""
+    files = merge_rules(record["base"], record["head"], git)
+    if files:
+        shown = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+        dispatch(repo, ALERT, dict(ref="main", inputs=dict(message=(
+            f"For your information, nothing to do. PR #{record['pr']} changes merge rules and is merging "
+            f"on its tests and review, without your approval: {shown[:500]}. "
+            f"https://github.com/{repo}/pull/{record['pr']}"))))
+
+
 def enforce(report, record, run, repo, mode):
     require(mode in {"check", "merge"}, "Unknown enforcement mode")
     url = f"https://github.com/{repo}/actions/runs/{record['run']}/attempts/{record['attempt']}"
@@ -242,6 +253,9 @@ def enforce(report, record, run, repo, mode):
             final = current(record, repo)
             squash_only(final)
             require(not protected or owner_approved(final, record), "Owner authorization changed")
+            if not protected:
+                # Before the status, so no such change can merge unannounced.
+                announce(record, repo)
     except Exception:
         status("failure")
         raise

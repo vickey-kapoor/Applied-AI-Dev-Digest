@@ -11,7 +11,7 @@ from pathlib import Path
 
 from correction import check_bundle
 from history import receipt
-from report import api
+from trusted import api
 
 
 def check_docs_bundle(report, bundle):

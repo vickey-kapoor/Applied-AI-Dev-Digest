@@ -148,7 +148,7 @@ A missing claim proves non-delivery because `main.py` takes the claim before it 
 
 The job that holds the live secrets cannot start workflows, and `retry-digest.yml` holds no secret. The [recovery module](../src/digest_recovery.py) has the exact rules. It cannot report a run that never started or was cancelled, or a retry that GitHub failed to start. The daily check covers those.
 
-**Alert the owner** (`owner-alert.yml`) sends one message to the same chat on request, for something urgent that needs the owner: an approval that blocks today's digest, or a decision with a deadline. Say what to do and include the link. The text is visible in the public run, so never include secrets or personal details. Routine updates belong in the daily check-in.
+**Alert the owner** (`owner-alert.yml`) sends one message to the same chat on request, for something urgent that needs the owner: an approval that blocks today's digest, or a decision with a deadline. Say what to do and include the link. The text is visible in the public run, so never include secrets or personal details. Routine updates belong in the daily check-in. The merge controller also starts it for each merge-rule change that merges without the owner.
 
 If the retry fails too, look for the cause before changing anything. Revert the last code change through a normal PR only when the failing step passes without it. Never revert a data commit. The next hourly run then sends the digest.
 

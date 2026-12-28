@@ -4,6 +4,8 @@ import os
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
+from typing import Any
 
 from openai import OpenAI
 
@@ -21,6 +23,8 @@ ASSESSMENT_LIMIT = 25
 # Shadow runs averaged at most 760 output tokens per candidate with every draft
 # token counted, so a full batch stays inside the 16,000-token reply ceiling.
 ASSESSMENT_BATCH_SIZE = 15
+# A request started later than this would probably be paid for and then lost.
+SHORTEST_REQUEST_SECONDS = 60.0
 
 
 def assess_in_batches(
@@ -34,6 +38,28 @@ def assess_in_batches(
     return assessments
 
 
+class DeadlineError(RuntimeError):
+    """Too little time is left for a paid reply to still be used."""
+
+
+def _within(
+    client: Any, clock: Callable[[], datetime], deadline: datetime, longest: float
+) -> Any:
+    """Refuse a request, before its cost is reserved, once it would be too late."""
+
+    def create(**request: Any) -> Any:
+        remaining = (deadline - clock()).total_seconds()
+        if remaining < SHORTEST_REQUEST_SECONDS:
+            raise DeadlineError("The preparation lease ends too soon")
+        return client.chat.completions.create(
+            **request, timeout=min(longest, remaining)
+        )
+
+    return SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+
+
 def run_editorial_preparation(
     namespace: str,
     cutoff: datetime,
@@ -45,6 +71,7 @@ def run_editorial_preparation(
     read_delivered_identities: Callable[[str], Collection[str]],
     lease_for: timedelta = timedelta(minutes=10),
     require_budget: bool = False,
+    request_timeout: float | None = None,
 ) -> PreparationStageResult:
     """Assess a frozen pool, then publish one grounded brief or a quiet day.
 
@@ -52,6 +79,9 @@ def run_editorial_preparation(
     nothing is spent without configured daily and monthly budgets. Without it, a
     client is still metered whenever a paid call is possible. Only a stand-in in
     an environment without an API key, as in offline tests, runs unmetered.
+
+    A request timeout also ends paid work with the lease, because a later result
+    is refused.
     """
     metered = (
         require_budget
@@ -64,6 +94,11 @@ def run_editorial_preparation(
     budget = ModelBudget(clock, billed=billed) if metered else None
     assessor = client if budget is None else budget.client(client, "assessment")
     drafter = client if budget is None else budget.client(client, "draft")
+    if request_timeout is not None:
+        # The lease starts later than this, so it never ends before the deadline.
+        deadline = clock() + lease_for
+        assessor = _within(assessor, clock, deadline, request_timeout)
+        drafter = _within(drafter, clock, deadline, request_timeout)
     return run_preparation(
         namespace,
         cutoff,

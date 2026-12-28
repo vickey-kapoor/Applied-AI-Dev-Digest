@@ -4,7 +4,7 @@ import json
 import re
 
 from history import fingerprint
-from pins import bump, changes, workflow
+from pins import bump, bumps_only, changes, workflow
 
 LEDGER = "quality/lessons.json"
 NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
@@ -115,8 +115,14 @@ def costs(diff, files, paid=(), models=()):
     `models` are modules that build paid requests, where sizes also matter.
     """
     reasons = set()
+    pins = {}
+    for path, sign, text in changes(diff):
+        if path in files and bump(path, text):
+            pins.setdefault(path, {"+": [], "-": []})[sign].append(bump(path, text))
+    # Another dependency in an owner's file is not a version bump.
+    swapped = {path for path, names in pins.items() if sorted(names["+"]) != sorted(names["-"])}
     for path, _, text in changes(diff):
-        if bump(path, text) or text.lstrip().startswith("#"):
+        if bump(path, text) and path not in swapped or text.lstrip().startswith("#"):
             continue
         if path in files:
             reasons.add(f"{path}: cost controls")
@@ -134,8 +140,8 @@ def costs(diff, files, paid=(), models=()):
     return sorted(reasons)
 
 
-def patch(base, head, git):
-    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
+def patch(base, head, git, *only):
+    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head, *only)
 
 
 def flagged(base, head, files, git):
@@ -179,11 +185,8 @@ def spending(base, head, files, git):
 def merge_rules(base, head, git):
     """Merge-rule files this changes. Version bumps of pinned tools do not count."""
     names = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
-    edits = {}
-    for path, _, text in changes(patch(base, head, git)):
-        edits.setdefault(path, []).append(bump(path, text))
     return sorted(name for name in names if RULES.fullmatch(name)
-                  and not (name in edits and all(edits[name])))
+                  and not bumps_only(patch(base, head, git, "--", name)))
 
 
 def lessons_proven(paths, touched, added, fixed, *, matched=None):

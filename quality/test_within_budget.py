@@ -333,6 +333,21 @@ def test_code_that_cannot_be_followed_leaves_everything_with_the_owner(trees, be
     assert spending(*trees({ADAPTER: ("20", "60")}, before))
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "(\n    client.chat.completions\n    .create(max_tokens=16000)\n)",
+        "(\n    client\n    .chat\n    .completions\n    .create(max_tokens=16000)\n)",
+        "client.responses.create(max_output_tokens=16000)",
+        "client.post('/chat' '/completions', body={'max_tokens': 16000})",
+        "getattr(client, 'chat').completions.create(max_tokens=16000)",
+    ],
+)
+def test_the_layout_of_a_paid_call_does_not_hide_it(trees, call):
+    side = f"from openai import OpenAI\n\nclient = OpenAI()\n{call}\n"
+    assert spending(*trees({"src/side.py": ("16000", "32000")}, {"src/side.py": side}))
+
+
 def test_joining_a_factory_to_a_paid_call_is_noticed(trees):
     before = {"src/factory.py": FACTORY}
     after = {"src/side.py": JOIN}

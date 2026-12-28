@@ -39,10 +39,12 @@ SCRIPT = re.compile(r".*\.(?:ya?ml|sh)")
 RUNS = re.compile(r".*\.(?:py|ya?ml|sh|toml|cfg|ini|txt)")
 HOSTS = re.compile(r"api\.(?:openai|anthropic)\.com")
 SDK = re.compile(r"openai|anthropic|litellm")
-PAID_CALL = re.compile(
-    r"\bcall_json\b|\.(?:completions|responses|messages|embeddings|images|audio)\.|"
-    + HOSTS.pattern
-)
+# Parts of a vendor client that send billed requests.
+PAID_PARTS = {
+    *("call_json", "chat", "completions", "responses", "messages", "embeddings"),
+    *("images", "audio", "videos", "batches", "beta", "realtime", "fine_tuning"),
+}
+PAID_PATH = re.compile(r"/(?:completions|responses|messages|embeddings)\b")
 # A line with any of these could unmeter a call that another file makes.
 UNMETERS = re.compile(
     r"API_KEY|budget|clock|\bnow\b|max_retries|kv_client|KV_REST|__import__|importlib|runpy|"
@@ -165,9 +167,25 @@ def _attributes(tree):
     return found
 
 
-def _opens_client(tree, source):
+def _strings(tree):
+    """Text as the program sees it, whatever its layout in the file."""
+    nodes = (node for node in ast.walk(tree) if isinstance(node, ast.Constant))
+    return [node.value for node in nodes if isinstance(node.value, str)]
+
+
+def _pays(tree):
+    """Whether a module could send a billed request, given a client."""
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.name for node in ast.walk(tree) if isinstance(node, ast.alias)}
+    names &= {"call_json"}  # A plain variable may well be called `images`.
+    return bool((_attributes(tree) | names) & PAID_PARTS) or any(
+        HOSTS.search(text) or PAID_PATH.search(text) for text in _strings(tree)
+    )
+
+
+def _opens_client(tree):
     """Whether a module could create a paid client. A type annotation cannot."""
-    if HOSTS.search(source):
+    if any(map(HOSTS.search, _strings(tree))):
         return True
     names = set()
     for node in ast.walk(tree):
@@ -237,15 +255,13 @@ def survey(ref, git):
     for name, tree in trees.items():
         for word in _attributes(tree) & called.keys():
             imports[name] |= called[word] - {name}
-    openers = {name for name in modules if _opens_client(trees[name], sources[name])}
+    openers = {name for name in modules if _opens_client(trees[name])}
     # The seam's other names include a paid helper and the client class itself.
     for name, tree in trees.items():
         if name != SEAM and SEAM in imports[name] and not _only_enters(tree):
             imports[name] |= imports[SEAM]
             openers.add(name)
-    callers = {name for name, source in sources.items() if PAID_CALL.search(source)} - {
-        SENDER
-    }
+    callers = {name for name in modules if _pays(trees[name])} - {SENDER}
     meter = {METER, SEAM}
     # Whoever can reach both a client and a paid call around the seam can join
     # them, wherever the client is made. The program that loads both always can.

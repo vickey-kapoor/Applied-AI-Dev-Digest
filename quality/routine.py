@@ -19,7 +19,8 @@ SPEND = re.compile(
 )
 # In files that build a paid request, any size is spending: a named limit, a
 # slice, or a bare number of two or more digits.
-MODEL_CALL = r"call_json\(|chat\.completions"
+# A call may be split over lines, so one part of it is enough.
+MODEL_CALL = r"call_json|completions"
 SIZE = re.compile(r"\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=.*\d|.*\[\s*:\s*\w+\s*\]|.*(?<![\w.])\d[\d_]+\b")
 # How many candidates reach the paid ranking prompt, and from how far back.
 # Download and paging limits do not change the prompt.

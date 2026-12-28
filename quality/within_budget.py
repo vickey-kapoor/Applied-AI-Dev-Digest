@@ -37,7 +37,7 @@ PAID_CALL = re.compile(
 )
 # A line with any of these could unmeter a call that another file makes.
 UNMETERS = re.compile(
-    r"API_KEY|budget|max_retries|kv_client|KV_REST|__import__|importlib|runpy|"
+    r"API_KEY|budget|clock|\bnow\b|max_retries|kv_client|KV_REST|__import__|importlib|runpy|"
     r"getattr|setattr|globals|\bexec\(|\beval\(|sys\.modules",
     re.IGNORECASE,
 )
@@ -118,9 +118,6 @@ def _imports(name, tree, package, modules):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.Attribute):
-            # `import src.a` also reaches `src.b` once anything has loaded it.
-            names = [ast.unparse(node)]
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
@@ -134,6 +131,10 @@ def _imports(name, tree, package, modules):
             parts = target.split(".")
             found.update(".".join(parts[:i]) for i in range(1, len(parts) + 1))
     return (found & modules) - {name}
+
+
+def _attributes(tree):
+    return {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
 
 
 def _opens_client(tree, source):
@@ -199,6 +200,15 @@ def survey(ref, git):
         name: _imports(name, tree, name in packages, modules)
         for name, tree in trees.items()
     }
+    # Import paths alone miss aliases such as `import src as app; app.module`. So
+    # an attribute with a module's name counts as that module, whatever holds it.
+    called = {}
+    for name in modules - packages:
+        if "." in name:
+            called.setdefault(name.split(".")[-1], set()).add(name)
+    for name, tree in trees.items():
+        for word in _attributes(tree) & called.keys():
+            imports[name] |= called[word] - {name}
     openers = {name for name in modules if _opens_client(trees[name], sources[name])}
     # The seam's other names include a paid helper and the client class itself.
     for name, tree in trees.items():

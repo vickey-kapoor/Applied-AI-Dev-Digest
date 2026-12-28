@@ -178,6 +178,11 @@ def test_changes_bounded_by_the_caps_need_no_owner(trees, after):
         # Another file unmeters what the flagged one enlarges.
         {MODEL: ("1800", "3600"), MORNING: "setattr(x, 'y', 1)\n" + TREE[MORNING]},
         {MODEL: ("1800", "3600"), "setup.cfg": "[env]\nKV_REST_API_URL = other\n"},
+        # The meter files spending under the date it is given.
+        {
+            MODEL: ("1800", "3600"),
+            "src/when.py": "def today(cutoff):\n    return clock(cutoff)\n",
+        },
         # Around the meter.
         {SEAM: ("if metered else client", "if False else client")},
         {SEAM: ("assess(assessor", "assess(client")},
@@ -272,6 +277,12 @@ JOIN = (
             "src/side.py": (
                 "import src.constants\n\n"
                 "src.editorial_model.assess(src.factory.connect(), '')\n"
+            )
+        },
+        {
+            "src/side.py": (
+                "import src.constants\nimport src as app\n\n"
+                "app.editorial_model.assess(app.editorial_v2.OpenAI(), '')\n"
             )
         },
         # One more module between the program and each half.

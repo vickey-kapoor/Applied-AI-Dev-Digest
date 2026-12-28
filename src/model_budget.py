@@ -12,7 +12,7 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -43,6 +43,10 @@ _AMOUNT = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,6})?")
 # Longer than any month, and renewed by every write.
 _LEDGER_TTL = 40 * 24 * 60 * 60
 _MAX_WRITE_ATTEMPTS = 6
+_CLOCK_TOLERANCE = timedelta(minutes=5)
+# The database that holds the record, as the job started.
+_STORE_ENV = "KV_REST_API_URL"
+_STORE = os.environ.get(_STORE_ENV)
 # Tokens the API adds around one message. Text itself never exceeds its bytes.
 _ENVELOPE_TOKENS = 1_000
 
@@ -165,14 +169,22 @@ def _usd(nano: int) -> str:
 class ModelBudget:
     """Meter requests against the Chicago day and month in which each is sent."""
 
-    def __init__(self, clock: Callable[[], datetime]) -> None:
+    def __init__(self, clock: Callable[[], datetime], *, billed: bool = False) -> None:
+        """`billed` marks a real client, which may only spend from today's record."""
         self._clock = clock
         self._last_day: str | None = None
+        self._billed = billed
 
     def _today(self) -> str:
         now = self._clock()
         if now.utcoffset() is None:
             raise ValueError("The spending clock must include a timezone")
+        if self._billed:
+            # Another date or another database would each start a new allowance.
+            if abs(now - datetime.now(timezone.utc)) > _CLOCK_TOLERANCE:
+                raise BudgetRefused("The spending clock does not show the current time")
+            if os.environ.get(_STORE_ENV) != _STORE:
+                raise BudgetRefused("The spending record moved during the run")
         return now.astimezone(_CHICAGO).date().isoformat()
 
     def _reserve(self, label: str, amount: int) -> _Reservation:

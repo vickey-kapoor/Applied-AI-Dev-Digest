@@ -178,7 +178,7 @@ RECORD = dict(
 )
 
 
-def accept(files, protected=False, broken=None):
+def accept(files, protected=False, broken=None, mode="merge"):
     """The order of GitHub writes when the controller accepts one PR."""
     order = []
     report = dict(
@@ -212,7 +212,7 @@ def accept(files, protected=False, broken=None):
                 RECORD,
                 dict(event="pull_request", conclusion="success"),
                 "org/repo",
-                "merge",
+                mode,
             )
         except RuntimeError:
             order.append("raised")
@@ -233,6 +233,8 @@ def test_a_merge_rule_change_is_announced_before_it_can_merge():
         message.endswith("https://github.com/org/repo/pull/7") and len(message) < 1000
     )
     assert accept(["quality/" + "x" * 5000])[2][1].endswith("/pull/7")
+    # Without auto-merge someone could still merge it by hand.
+    assert accept(files, mode="check") == [pending, (workflow, message), success]
     # Without the notice it does not merge. The recheck tries again.
     assert accept(files, broken=RuntimeError("no alert"))[-2:] == ["failure", "raised"]
 

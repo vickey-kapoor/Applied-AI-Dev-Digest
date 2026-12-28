@@ -208,7 +208,7 @@ def announce(record, repo):
     if files:
         shown = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
         dispatch(repo, ALERT, dict(ref="main", inputs=dict(message=(
-            f"For your information, nothing to do. PR #{record['pr']} changes merge rules and is merging "
+            f"For your information, nothing to do. PR #{record['pr']} changes merge rules and can now merge "
             f"on its tests and review, without your approval: {shown[:500]}. "
             f"https://github.com/{repo}/pull/{record['pr']}"))))
 
@@ -253,9 +253,9 @@ def enforce(report, record, run, repo, mode):
             final = current(record, repo)
             squash_only(final)
             require(not protected or owner_approved(final, record), "Owner authorization changed")
-            if not protected:
-                # Before the status, so no such change can merge unannounced.
-                announce(record, repo)
+        if not protected:
+            # Before the status, so no such change can merge unannounced, even by hand.
+            announce(record, repo)
     except Exception:
         status("failure")
         raise

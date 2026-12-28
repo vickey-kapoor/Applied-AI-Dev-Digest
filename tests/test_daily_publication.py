@@ -1,5 +1,7 @@
 """Publication goes through a reviewed data PR even when pushes are forbidden."""
 
+import re
+
 import pytest
 
 from tests.test_live_ledger_durability import WORKFLOW, World
@@ -48,7 +50,11 @@ def test_only_the_publication_job_can_open_a_pr_or_start_checks():
     assert "ref: refs/heads/main" in publishing
     assert "persist-credentials: false" in publishing
     assert "contents: read" in publishing and "contents: write" not in publishing
-    assert "secrets." not in publishing and "python main.py" not in publishing
+    # The one secret it may hold opens the PR as the owner, so checks can start.
+    held = set(re.findall(r"\bsecrets\b[.\w]*", publishing))
+    assert held <= {"secrets.MERGE_TOKEN"} and "MERGE_TOKEN" not in sender
+    assert not held or "    environment: merge-automation\n" in publishing
+    assert "python main.py" not in publishing
     assert "quality/publication_pr.py" in publishing
 
 

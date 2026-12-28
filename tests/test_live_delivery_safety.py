@@ -26,12 +26,29 @@ def _jobs(text):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
+def _alert_only(body):
+    """A job that can reach the chat only through the labelled owner alert.
+
+    It holds the bot's two secrets and no other, checks out main, and runs one
+    fixed command. src/owner_alert.py cannot send a digest.
+    """
+    secrets = re.findall(r"secrets\b[.\w\[]*", body)
+    return (
+        set(secrets) == {"secrets.TELEGRAM_BOT_TOKEN", "secrets.TELEGRAM_CHAT_ID"}
+        and re.findall(r"\brun\b.*", body) == ["run: python3 -m src.owner_alert"]
+        and re.findall(r"\buses\b.*?@", body) == ["uses: actions/checkout@"]
+        and re.findall(r"\bref\b.*", body) == ["ref: refs/heads/main"]
+        and not re.search(r"\bshell\b|\brepository\b|PYTHON|\bPATH\b", body)
+    )
+
+
 def _unsafe_senders(texts):
     """Jobs that could send beside the live one.
 
     Another sender may exist only behind the DIGEST_ACTIVE_SENDER switch, so a
     single variable value selects one of them, and only with the same claim
     store, because the shared daily claim is what prevents a second message.
+    An alert to the owner is not a digest, so it needs neither.
     """
     problems, chosen = [], []
     others = False
@@ -41,6 +58,8 @@ def _unsafe_senders(texts):
         for job, body in _jobs(text).items():
             sends = "secrets.TELEGRAM_" in body
             if not sends and not re.search(r"secrets\.KV_REST_", body):
+                continue
+            if _alert_only(body):
                 continue
             others = True
             gate = re.search(r"^    if: (.+)$", body, re.M)
@@ -88,6 +107,31 @@ def test_second_sender_needs_the_switch_and_the_shared_claim():
         {LIVE: live, "b.yml": "env:\n" + bot + "\njobs:\n"},
     ):
         assert _unsafe_senders(texts), texts
+
+
+def test_an_alert_job_can_send_nothing_but_the_alert():
+    alert = (
+        "name: b\njobs:\n  alert:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/checkout@abc\n        with:\n          ref: refs/heads/main\n"
+        "      - run: python3 -m src.owner_alert\n        env:\n"
+        "          A: ${{ secrets.TELEGRAM_BOT_TOKEN }}\n          B: ${{ secrets.TELEGRAM_CHAT_ID }}\n"
+    )
+    live = "name: a\njobs:\n  send:\n"
+    assert _unsafe_senders({LIVE: live, "b.yml": alert}) == []
+    for changed in (
+        alert.replace("src.owner_alert", "src.telegram_sender"),
+        alert.replace("src.owner_alert", "src.owner_alert && python3 main.py"),
+        alert.replace("run: python3 -m src.owner_alert", "run: |\n          python3 -m src.owner_alert"),
+        alert + "      - run: python3 main.py\n",
+        alert + "      - uses: other/action@abc\n",
+        alert + "          C: ${{ secrets.OPENAI_API_KEY }}\n",
+        alert + "          C: ${{ secrets.KV_REST_API_URL }}\n",
+        alert + "          C: ${{ secrets['OPENAI_API_KEY'] }}\n",
+        alert + "          PYTHONPATH: other\n",
+        alert.replace("refs/heads/main", "${{ inputs.ref }}"),
+        alert.replace("          ref: refs/heads/main\n", ""),
+    ):
+        assert _unsafe_senders({LIVE: live, "b.yml": changed}), changed
 
 
 def test_no_workflow_hands_over_all_secrets():

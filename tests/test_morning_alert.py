@@ -104,3 +104,16 @@ def test_only_a_failed_delivery_step_can_alert():
     assert step.startswith("        if: failure()\n")
     assert "DELIVERY_STATUS: ${{ steps.stage.outputs.status }}" in step
     assert re.findall(r"\brun: .*", step) == ["run: python3 -m src.morning_alert"]
+
+
+def test_a_hung_delivery_fails_in_time_to_alert():
+    assert WORKFLOW.is_file(), "The morning workflow is required"
+    text = WORKFLOW.read_text(encoding="utf-8")
+    deliver = re.search(r"^  deliver:\n(.*?)^  archive:\n", text, re.M | re.S)[1]
+    job = int(re.search(r"^    timeout-minutes: (\d+)$", deliver, re.M)[1])
+    before = deliver.partition("      - name: Alert the owner\n")[0]
+    steps = [
+        int(m) for m in re.findall(r"^        timeout-minutes: (\d+)$", before, re.M)
+    ]
+    assert len(steps) == 2
+    assert sum(steps) + 3 <= job

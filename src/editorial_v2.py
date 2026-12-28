@@ -94,7 +94,10 @@ def run_editorial_preparation(
         or isinstance(client, OpenAI)
         or bool(os.environ.get("OPENAI_API_KEY"))
     )
-    budget = ModelBudget(clock) if metered else None
+    # Test doubles subclass the client and may replay another day. The client
+    # itself is billed today, whatever cutoff a caller prepares for.
+    billed = type(client) is OpenAI
+    budget = ModelBudget(clock, billed=billed) if metered else None
     assessor = client if budget is None else budget.client(client, "assessment")
     drafter = client if budget is None else budget.client(client, "draft")
     if request_timeout is not None:

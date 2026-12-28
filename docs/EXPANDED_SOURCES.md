@@ -8,6 +8,27 @@ The registry adds two official changelogs, Hugging Face Daily Papers and one sou
 
 An article that cannot be read marks its source `degraded`. The readable articles are stored and can be selected, the checkpoint does not move, and the next sweep tries the missing article again. Retries within a sweep add to what earlier attempts read. Each article keeps the time it was first read, so a retry after the cutoff does not withdraw it. A degraded source counts as incomplete coverage, so it can never support a quiet day. An unsafe address or a missing publication date still rejects the whole listing.
 
-The existing 72-hour lookback and run IDs remain in force. Start a new rehearsal with a consistent registry. An existing slot rejects a different source set. GitHub's public release API is scanned page by page; filtering uses each release's `published_at` only after the listing has been exhausted. The collector does not assume pages are ordered by publication date. The shadow workflow must provide its built-in read-only token only as `SHADOW_GITHUB_RELEASES_TOKEN`. Requests go only to `api.github.com` for configured repositories, and redirects are rejected.
+The existing 72-hour lookback and run IDs remain in force. Start a new rehearsal with a consistent registry. An existing slot rejects a different source set. GitHub's public release API is scanned page by page; filtering uses each release's `published_at` only after the listing has been exhausted. The collector does not assume pages are ordered by publication date. A workflow must provide its built-in read-only token as `DIGEST_GITHUB_RELEASES_TOKEN`. The shadow workflows still use the older name, `SHADOW_GITHUB_RELEASES_TOKEN`. Requests go only to `api.github.com` for configured repositories, and redirects are rejected.
 
 The release scan is bounded to 100 pages of 100 entries, 12 MB per page and 256 MB total response data. Any API error, malformed continuation, missing credential or exceeded bound marks that source incomplete for retry; it never confirms partial coverage. The largest configured public listing observed during implementation was 89 pages, which fits the current cap. Public histories can grow, so the page cap is an operational limit rather than a guarantee that every future history fits. Changelog dates retain the existing parsers' UTC midnight convention. Verify live markup and release-page capacity before considering activation.
+
+## Morning roster
+
+`src.fetchers.expanded_registry.morning_adapters()` returns the 19 expanded sources plus Hacker News, Anthropic and Anthropic Engineering. `expanded_adapters()` keeps its fixed roster. A run rejects a changed source set, so change rosters only between days.
+
+**Anthropic and Anthropic Engineering** use the same listing reader as the live digest. Each address comes from the post's own data. A listing that was not read completely fails its source. Bare dates count as UTC midnight.
+
+**Hacker News** only discovers links. One request to the public [Hacker News Search API](https://hn.algolia.com/api) covers the 72-hour window, with no key and a stated limit of 10,000 requests an hour per address. Stories need at least `HN_MIN_SCORE` points and a topic keyword in the title. Titles, points and comments are never stored. The linked page, reached through the guarded reader, supplies the address, publication date and text. The date comes from the page metadata or, failing that, a full date in the page address. arXiv and Hugging Face paper links become the arXiv abstract address, so they match the paper source.
+
+Each story that supplies nothing is skipped with a reason and does not degrade the source. The collection manifest keeps a count per reason and up to 20 of the links under `skipped`, for the life of the run record:
+
+- a post without a link, or a link to a discussion site such as X or Reddit
+- a refused, unreadable or non-HTML page
+- a page without one clear publication date, or published before the window
+- a page marked as a news report by its own metadata
+
+The source fails, and so cannot support a quiet day, when the search request fails, is truncated, returns nothing or shows no story from the last day of the window, or when two or more links were tried and no server answered.
+
+Evidence found this way is stored with `discovered_via`. When it matches an approved source, the approved source is kept.
+
+Limits: undated pages, including most GitHub repositories and model cards, are skipped because the sharing time is not a publication date. Press reports without news metadata are not recognized. A story reaching the score floor after its page leaves the window is missed.

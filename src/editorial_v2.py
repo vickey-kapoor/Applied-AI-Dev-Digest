@@ -30,11 +30,16 @@ SHORTEST_REQUEST_SECONDS = 60.0
 def assess_in_batches(
     client: OpenAI, pool: tuple[PreparationEvidence, ...]
 ) -> list[EditorialAssessment]:
-    """Assess the whole pool or raise. One bad reply fails every batch."""
+    """Assess the whole pool or raise. One malformed reply fails every batch.
+
+    A bad quote or contradictory scores exclude only the story they belong to.
+    """
     assessments: list[EditorialAssessment] = []
     for start in range(0, len(pool), ASSESSMENT_BATCH_SIZE):
         batch = pool[start : start + ASSESSMENT_BATCH_SIZE]
-        assessments += assess_editorial_pool(client, batch, v2=True)
+        assessments += assess_editorial_pool(
+            client, batch, v2=True, drop_unverified=True
+        )
     return assessments
 
 
@@ -72,6 +77,7 @@ def run_editorial_preparation(
     lease_for: timedelta = timedelta(minutes=10),
     require_budget: bool = False,
     request_timeout: float | None = None,
+    code_commit: str | None = None,
 ) -> PreparationStageResult:
     """Assess a frozen pool, then publish one grounded brief or a quiet day.
 
@@ -110,4 +116,5 @@ def run_editorial_preparation(
         draft=partial(draft_candidate, drafter, v2=True),
         assessment_limit=ASSESSMENT_LIMIT,
         read_usage=None if budget is None else budget.usage,
+        code_commit=code_commit,
     )

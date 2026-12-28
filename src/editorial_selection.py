@@ -31,9 +31,13 @@ class EditorialAssessment:
     project_fit: bool
     published_at: datetime
     exclusion: Exclusion | None = None
+    # The model's evidence did not check out, so its judgment counts for nothing.
+    unverified: bool = False
 
     @property
     def rejection_reason(self) -> str:
+        if self.unverified:
+            return "unverified-assessment"
         if self.exclusion is not None:
             return self.exclusion.value
         if self.domain is None:
@@ -57,7 +61,12 @@ class EditorialAssessment:
             raise ValueError("Unknown editorial domain")
         if any(
             type(value) is not bool
-            for value in (self.primary_evidence, self.substantive, self.project_fit)
+            for value in (
+                self.primary_evidence,
+                self.substantive,
+                self.project_fit,
+                self.unverified,
+            )
         ):
             raise ValueError("Editorial flags must be boolean")
         # Zero means absent, one means present, two means strong.

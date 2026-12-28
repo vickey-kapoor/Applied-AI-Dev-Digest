@@ -11,6 +11,7 @@ from src.collection_store import _utc
 from src.daily_snapshot import _CHICAGO, freeze_from_collection_runs
 from src.editorial_scope import VERSION
 from src.editorial_selection import EditorialAssessment
+from src.failure_notes import note
 from src.preparation_state import (
     PreparationLease,
     acquire_preparation,
@@ -72,6 +73,7 @@ def _commit(
     snapshot_id: str,
     verifier_version: str,
     usage: dict | None = None,
+    code_commit: str | None = None,
 ) -> PreparationStageResult:
     if result.snapshot_id not in (None, snapshot_id):
         saved = record_failure(
@@ -87,6 +89,7 @@ def _commit(
             verifier_version=verifier_version,
             editorial=result.editorial,
             usage=usage,
+            code_commit=code_commit,
         )
         status = PreparationStageResult("ready", "verified", snapshot_id)
     elif result.status == "skipped":
@@ -141,6 +144,7 @@ def run_preparation(
     read_delivered_identities: Callable[[str], Collection[str]],
     assessment_limit: int | None = None,
     read_usage: Callable[[], dict] | None = None,
+    code_commit: str | None = None,
 ) -> PreparationStageResult:
     """Freeze collection once, then atomically record the outcome of its owner."""
     cutoff = datetime.fromisoformat(_utc(cutoff))
@@ -188,7 +192,8 @@ def run_preparation(
         lease = acquire_preparation(
             namespace, day, datetime.fromisoformat(_utc(clock())), lease_for
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return PreparationStageResult("failed", "snapshot_or_lease_unavailable")
 
     snapshot_id = snapshot["id"]
@@ -208,20 +213,25 @@ def run_preparation(
             read_delivered_identities=read_delivered_identities,
             assessment_limit=assessment_limit,
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         result = PreparationResult("failed", "preparation_failed", snapshot_id)
 
     usage = None
     if read_usage is not None:
         try:
             usage = read_usage()
-        except Exception:
+        except Exception as error:
+            note(error)
             # The spending record itself stays in Redis. Never lose the outcome.
             usage = {"unavailable": True}
 
     try:
-        return _commit(lease, clock(), result, snapshot_id, verifier_version, usage)
-    except Exception:
+        return _commit(
+            lease, clock(), result, snapshot_id, verifier_version, usage, code_commit
+        )
+    except Exception as error:
+        note(error)
         return PreparationStageResult(
             "failed", "outcome_write_unconfirmed", snapshot_id
         )

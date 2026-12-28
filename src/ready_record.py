@@ -3,6 +3,7 @@
 from src.digest_claim import payload_hash
 from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import Domain
+from src.failure_notes import note
 from src.prepared_brief import prepare_brief
 
 
@@ -33,5 +34,6 @@ def is_complete(prepared: dict, evidence: dict[str, str | bool]) -> bool:
             brief.payload == prepared["payload"]
             and payload_hash(brief.payload) == prepared["payload_sha256"]
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return False

@@ -1,6 +1,7 @@
 """Ask the configured model to assess a frozen pool of primary evidence."""
 
 import json
+from dataclasses import replace
 
 from openai import OpenAI
 
@@ -64,9 +65,17 @@ def _schema(fields: dict) -> dict:
 
 
 def assess_editorial_pool(
-    client: OpenAI, pool: tuple[PreparationEvidence, ...], *, v2: bool = False
+    client: OpenAI,
+    pool: tuple[PreparationEvidence, ...],
+    *,
+    v2: bool = False,
+    drop_unverified: bool = False,
 ) -> list[EditorialAssessment]:
-    """Return exactly one strict editorial assessment per frozen candidate."""
+    """Return exactly one strict editorial assessment per frozen candidate.
+
+    An answer whose evidence does not check out raises. With drop_unverified it
+    makes only its own candidate ineligible. A malformed reply always raises.
+    """
     if not pool:
         return []
     if len({item.revision for item in pool}) != len(pool):
@@ -165,8 +174,9 @@ assessment per zero-based candidate index and use only these fields:
             if v2 and row["exclusion"] is not None
             else None,
         )
+        problem = ""
         if assessment.primary_evidence != (assessment.evidence > 0):
-            raise ValueError("Contradictory editorial evidence scores")
+            problem = "Contradictory editorial evidence scores"
         if v2:
             support = row["support"]
             if (
@@ -181,7 +191,11 @@ assessment per zero-based candidate index and use only these fields:
                 )
                 or (not assessment.primary_evidence and support != "")
             ):
-                raise ValueError("Unverified assessment support")
+                problem = problem or "Unverified assessment support"
+        if problem and not drop_unverified:
+            raise ValueError(problem)
+        if problem:
+            assessment = replace(assessment, unverified=True)
         by_index[index] = assessment
     if len(by_index) != len(pool):
         raise ValueError("Missing editorial assessment")

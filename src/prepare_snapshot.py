@@ -11,6 +11,7 @@ from src.editorial_scope import BRIEF_NAMES, VERSION
 from src.editorial_selection import EditorialAssessment, rank_assessed_candidates
 from src.editorial_shortlist import NOT_ASSESSED, shortlist
 from src.event_match import is_secondary, same_event
+from src.failure_notes import note
 from src.model_budget import BudgetRefused
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
@@ -175,7 +176,8 @@ def prepare_snapshot(
             revision: _load_evidence(namespace, revision)
             for revision in snapshot["inputs"]["revisions"]
         }
-    except Exception:
+    except Exception as error:
+        note(error)
         return PreparationResult("failed", "evidence_unavailable")
 
     return prepare_evidence(
@@ -230,7 +232,8 @@ def prepare_evidence(
                 editorial["event_matches"] = {
                     key: row["matched"] for key, row in explained.items()
                 }
-        except Exception:
+        except Exception as error:
+            note(error)
             return PreparationResult("failed", "event_history_unavailable", snapshot_id)
         if not evidence:
             status = "skipped" if collection_complete else "failed"
@@ -256,12 +259,16 @@ def prepare_evidence(
                 != evidence[assessment.candidate_id].published_at
             ):
                 raise ValueError("Assessment changed the publication timestamp")
+        if any(assessment.unverified for assessment in assessments):
+            # A story nobody judged properly cannot justify a quiet day.
+            collection_complete = False
         ranked = rank_assessed_candidates(
             evidence.keys(), assessments, collection_complete=collection_complete
         )
     except BudgetRefused:
         return PreparationResult("failed", "budget_refused", snapshot_id)
-    except Exception:
+    except Exception as error:
+        note(error)
         return PreparationResult("failed", "assessment_failed", snapshot_id)
 
     by_id = {a.candidate_id: a for a in assessments}
@@ -278,7 +285,8 @@ def prepare_evidence(
             return PreparationResult(
                 "failed", "budget_refused", snapshot_id, tuple(attempts)
             )
-        except Exception:
+        except Exception as error:
+            note(error)
             if v2:
                 return PreparationResult(
                     "failed", "draft_failed", snapshot_id, tuple(attempts)
@@ -295,7 +303,8 @@ def prepare_evidence(
         except UnsupportedBriefError:
             reasons[revision] = "grounding-rejected"
             continue
-        except ValueError:
+        except ValueError as error:
+            note(error)
             if v2:
                 return PreparationResult(
                     "failed", "draft_failed", snapshot_id, tuple(attempts)

@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
+from src.failure_notes import note
 from src.recovery_decision import RecoveryAction, RecoveryState, decide_recovery
 from src.recovery_lease import RecoveryLease
 
@@ -113,12 +114,14 @@ def run_recovery(
             cutoff=cutoff,
             retry_budget=retry_budget,
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return ShadowRecoveryReport(day, None, "state_unavailable")
     if action == RecoveryAction.MARK_MISSED and adapters.mark_missed is not None:
         try:
             recorded = adapters.mark_missed(namespace, day) is True
-        except Exception:
+        except Exception as error:
+            note(error)
             return ShadowRecoveryReport(day, action, "state_unavailable")
         return ShadowRecoveryReport(day, action, "missed" if recorded else "observed")
     if action not in _RETRY:
@@ -134,7 +137,8 @@ def run_recovery(
             lease_for=lease_for,
             retry_budget=retry_budget,
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return ShadowRecoveryReport(day, action, "lease_failed")
     if lease is None:
         return ShadowRecoveryReport(day, action, "not_acquired")
@@ -145,7 +149,8 @@ def run_recovery(
     try:
         if adapters.release(lease) is not True:
             return ShadowRecoveryReport(day, action, "release_failed")
-    except Exception:
+    except Exception as error:
+        note(error)
         return ShadowRecoveryReport(day, action, "release_failed")
     return outcome
 
@@ -185,5 +190,6 @@ def _run_claimed(
             action,
             "completed" if worker(namespace, day, lease) is True else "retry_failed",
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return ShadowRecoveryReport(day, action, "retry_failed")

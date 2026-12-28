@@ -111,6 +111,9 @@ OPENAI_MAX_TOKENS_RANKING = int(os.getenv("OPENAI_MAX_TOKENS_RANKING") or 16000)
 OPENAI_MAX_TOKENS_BUNDLE = int(os.getenv("OPENAI_MAX_TOKENS_BUNDLE") or 16000)
 
 # Telegram settings
+# Redis records of the live 07:30 pipeline.
+MORNING_NAMESPACE = "digest-production-v1"
+
 TELEGRAM_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 TELEGRAM_MAX_MESSAGE_LENGTH = 4096
 

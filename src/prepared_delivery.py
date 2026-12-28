@@ -23,6 +23,7 @@ from src.digest_claim import (
     release_pre_delivery_claim,
     validate_attempt,
 )
+from src.failure_notes import note
 from src.telegram_sender import PreDeliveryError
 
 _CHICAGO = ZoneInfo("America/Chicago")
@@ -116,7 +117,8 @@ def deliver_prepared(
 
     try:
         history = read_history(now.date())
-    except Exception:
+    except Exception as error:
+        note(error)
         return DeliveryStop.HISTORY_UNAVAILABLE
     if history is not DeliveryHistory.CLEAR:
         return DeliveryStop.HISTORY_BLOCKED
@@ -145,7 +147,8 @@ def deliver_prepared(
             expected_day=prepared.day.isoformat(),
             **options,
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return DeliveryStop.CLAIM_UNAVAILABLE
     if acquired is not True:
         return DeliveryStop.CLAIM_HELD
@@ -192,9 +195,11 @@ def deliver_prepared(
         accepted = transport(
             prepared.payload, claim=claim, before_attempt=before_attempt
         )
-    except PreDeliveryError:
+    except PreDeliveryError as error:
+        note(error)
         status = Outcome.PROVEN_NON_DELIVERY
-    except Exception:
+    except Exception as error:
+        note(error)
         status = Outcome.AMBIGUOUS
     else:
         status = Outcome.DELIVERED if accepted is True else Outcome.AMBIGUOUS
@@ -224,5 +229,6 @@ def _local_time(value: datetime) -> datetime | None:
 def _confirmed(write: Callable[[], bool]) -> bool:
     try:
         return write() is True
-    except Exception:
+    except Exception as error:
+        note(error)
         return False

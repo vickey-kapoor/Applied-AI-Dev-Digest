@@ -10,6 +10,7 @@ from src.collection_store import read_revision
 from src.constants import TELEGRAM_MAX_MESSAGE_LENGTH
 from src.daily_snapshot import read_snapshot
 from src.digest_claim import payload_hash
+from src.failure_notes import note
 from src.preparation_state import read_preparation
 from src.prepared_brief import payload_cites_primary_source
 from src.url_guard import check_url_shape
@@ -117,9 +118,11 @@ def _evaluate(
 
     try:
         prepared = load_preparation(day)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
+        note(error)
         return DeliveryRefusal.STORAGE_UNAVAILABLE
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError) as error:
+        note(error)
         return DeliveryRefusal.INVALID_PREPARATION
     if prepared is None:
         return DeliveryRefusal.MISSING_PREPARATION
@@ -160,9 +163,11 @@ def _evaluate(
         ):
             return DeliveryRefusal.INVALID_EVIDENCE
         check_url_shape(primary)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError) as error:
+        note(error)
         return DeliveryRefusal.INVALID_EVIDENCE
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
+        note(error)
         return DeliveryRefusal.STORAGE_UNAVAILABLE
 
     if verify_record is not None and verify_record(prepared, evidence) is not True:

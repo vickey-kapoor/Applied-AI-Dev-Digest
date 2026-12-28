@@ -257,6 +257,23 @@ JOIN = (
                 "editorial_v2.assess(connect(), '')\n"
             )
         },
+        {
+            "src/side.py": (
+                "from src.editorial_v2 import OpenAI, assess\n\nassess(OpenAI(), '')\n"
+            )
+        },
+        {
+            "src/side.py": (
+                "import src.constants\n\n"
+                "src.editorial_v2.assess(src.editorial_v2.OpenAI(), '')\n"
+            )
+        },
+        {
+            "src/side.py": (
+                "import src.constants\n\n"
+                "src.editorial_model.assess(src.factory.connect(), '')\n"
+            )
+        },
         # One more module between the program and each half.
         {
             "src/side.py": "from src import left, right\n\nright.go(left.connect())\n",

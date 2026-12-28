@@ -47,6 +47,21 @@ _MAX_WRITE_ATTEMPTS = 6
 _ENVELOPE_TOKENS = 1_000
 
 
+# Every field whose cost `_reservation` covers or that costs nothing by itself.
+# Tools, files, images, audio, search and service tiers are billed in ways that
+# it does not price, so a request that carries any other field is refused.
+_PRICED_FIELDS = {
+    "model",
+    "messages",
+    "response_format",
+    "max_completion_tokens",
+    "max_tokens",
+    "temperature",
+    "reasoning_effort",
+    "n",
+}
+
+
 class BudgetRefused(RuntimeError):
     """A paid request was blocked before it was sent."""
 
@@ -68,6 +83,11 @@ def _reservation(request: dict) -> tuple[str, int]:
     model = request.get("model")
     if model not in PRICES:
         raise BudgetRefused("The configured model has no listed price")
+    if not _PRICED_FIELDS.issuperset(request) or not all(
+        set(message) == {"role", "content"} and isinstance(message["content"], str)
+        for message in request.get("messages", ())
+    ):
+        raise BudgetRefused("The request has a part with no known price")
     ceiling = request.get("max_completion_tokens", request.get("max_tokens"))
     if type(ceiling) is not int or ceiling < 1 or request.get("n", 1) != 1:
         raise BudgetRefused("The request has no bounded reply")

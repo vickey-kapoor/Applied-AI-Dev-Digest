@@ -99,6 +99,9 @@ def _only_enters(tree):
         if isinstance(node, ast.Import):
             if any(alias.name == SEAM for alias in node.names):
                 return False
+        elif isinstance(node, ast.Attribute):
+            if node.attr == SEAM.split(".")[-1]:
+                return False
         elif isinstance(node, ast.ImportFrom):
             names = {alias.name for alias in node.names}
             if (node.module or "").split(".")[-1] == SEAM.split(".")[-1]:
@@ -115,6 +118,9 @@ def _imports(name, tree, package, modules):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.Attribute):
+            # `import src.a` also reaches `src.b` once anything has loaded it.
+            names = [ast.unparse(node)]
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
@@ -193,15 +199,16 @@ def survey(ref, git):
         name: _imports(name, tree, name in packages, modules)
         for name, tree in trees.items()
     }
-    # Anything else taken from the seam works without the meter.
+    openers = {name for name in modules if _opens_client(trees[name], sources[name])}
+    # The seam's other names include a paid helper and the client class itself.
     for name, tree in trees.items():
-        if SEAM in imports[name] and not _only_enters(tree):
+        if name != SEAM and SEAM in imports[name] and not _only_enters(tree):
             imports[name] |= imports[SEAM]
+            openers.add(name)
     callers = {name for name, source in sources.items() if PAID_CALL.search(source)} - {
         SENDER
     }
     meter = {METER, SEAM}
-    openers = {name for name in modules if _opens_client(trees[name], sources[name])}
     # Whoever can reach both a client and a paid call around the seam can join
     # them, wherever the client is made. The program that loads both always can.
     unmetered = set()

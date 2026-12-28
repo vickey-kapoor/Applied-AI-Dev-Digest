@@ -1073,5 +1073,16 @@
     "observation": "Two PRs that each added a lesson conflicted at the end of the ledger. Resolving that by hand cancelled the cost approval on PR 166.",
     "invariant": "Resolve a conflict between added lessons in one fixed way and carry decisions over that exact merge only. Leave every other conflict to a person.",
     "test": "test_added_lessons_merge_and_keep_the_decision"
+  },
+  {
+    "id": "170-discovery-turns",
+    "pr": 170,
+    "area": "selection",
+    "requirement": "R1",
+    "failed": "aa3998ef72927f99c52f0f3c6ab3504ef6ae7f33",
+    "corrected": "fcad96b214411db7ef1e0c4d120bd33cc99936b4",
+    "observation": "Pages found through Hacker News on arXiv, GitHub or a publisher's own site took those publishers' turns, so their directly collected releases and posts were left out of the assessment.",
+    "invariant": "Give every page found through a discussion site one shared discovery turn, even when its host is an approved publisher.",
+    "test": "test_discovered_pages_on_approved_hosts_do_not_take_publisher_turns"
   }
 ]

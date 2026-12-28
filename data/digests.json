@@ -1,6 +1,17 @@
 {
   "digests": [
     {
+      "date": "2026-12-28",
+      "local_date": "2026-12-28",
+      "run_at": "2026-12-28T18:03:45.393482Z",
+      "top_paper_id": "",
+      "papers_fetched": 7,
+      "telegram_sent": false,
+      "workflow_run_id": "52330884160",
+      "delivery_status": "skipped",
+      "abstention_reason": "nothing today met the engineering bar"
+    },
+    {
       "date": "2026-12-27",
       "local_date": "2026-12-27",
       "run_at": "2026-12-27T18:01:41.188066Z",
@@ -737,14 +748,6 @@
       "papers_fetched": 2,
       "telegram_sent": true,
       "workflow_run_id": "36487762620"
-    },
-    {
-      "date": "2026-09-27",
-      "run_at": "2026-09-27T18:08:50.266482Z",
-      "top_paper_id": "698b93b1-8f93-5ec6-ac82-3abb6f2d738a",
-      "papers_fetched": 2,
-      "telegram_sent": true,
-      "workflow_run_id": "36339534358"
     }
   ]
 }

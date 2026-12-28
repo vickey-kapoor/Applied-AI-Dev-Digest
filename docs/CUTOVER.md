@@ -70,6 +70,8 @@ If any step fails, set the switch to `paused` and use section 4.
 | 08:00 | No further sends. A day without a send is recorded as missed or skipped. |
 | After 08:15 | `python -m src.morning_status` exits with 0. |
 
+A delivery run that fails, or that ends with the day missed or unclear, sends an alert to the digest's Telegram chat. It cannot report a run that never started or was cancelled, so check the 08:00 row yourself.
+
 Keep `daily-news.yml` for 14 days after the first successful delivery. Its secrets must stay valid for that time. Remove it in a separate change.
 
 ## 4. Rollback

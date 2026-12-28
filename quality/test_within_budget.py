@@ -404,7 +404,19 @@ def test_unrelated_work_is_still_not_flagged(trees):
 
 
 def test_the_real_noon_digest_is_unmetered_and_the_morning_path_is_metered():
-    unmetered, exposed = survey("HEAD", git)
+    # The evidence run tests an exported tree, which is not a Git repository.
+    files = [
+        path.relative_to(ROOT).as_posix()
+        for path in ROOT.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(ROOT).parts
+    ]
+
+    def tree(command, *args):
+        if command == "ls-tree":
+            return "\n".join(files)
+        return (ROOT / args[0].partition(":")[2]).read_text(encoding="utf-8")
+
+    unmetered, exposed = survey("HEAD", tree)
     assert {"src.news_ranker", "src.news_summarizer"} <= unmetered
     assert {"main", "src.constants", "src.fetcher"} <= exposed
     assert "src.editorial_v2" not in exposed

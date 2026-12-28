@@ -41,9 +41,8 @@ def _module(path):
 
 
 def _sources(ref, git):
-    listed = git(
-        "ls-tree", "-r", "--name-only", ref, "--", "src", "main.py", "preview.py"
-    )
+    places = ("src", "main.py", "preview.py", "evals")
+    listed = git("ls-tree", "-r", "--name-only", ref, "--", *places)
     return {
         _module(path): git("show", f"{ref}:{path}")
         for path in listed.splitlines()
@@ -138,13 +137,14 @@ def survey(ref, git):
         SENDER
     }
     meter = {METER, SEAM}
-    # A client is metered only when each road from it to a paid call runs through the seam.
-    unmetered = {
-        name
-        for name in modules - meter
-        if _opens_client(trees[name], sources[name])
-        and _reach([name], imports, stop=meter) & callers
-    }
+    openers = {name for name in modules if _opens_client(trees[name], sources[name])}
+    # Whoever can reach both a client and a paid call around the seam can join
+    # them, wherever the client is made. The program that loads both always can.
+    unmetered = set()
+    for name in modules - meter:
+        around = _reach([name], imports, stop=meter)
+        if around & openers and around & callers:
+            unmetered.add(name)
     users = {}
     for name, loaded in imports.items():
         for other in loaded:

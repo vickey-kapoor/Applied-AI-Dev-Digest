@@ -145,7 +145,7 @@ def flagged(base, head, files, git):
         if (path := reason.rpartition(": ")[0]) in files
         or not equivalent(base, head, path, git)
     ]
-    if any(path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py"))
+    if any(path.endswith(".py") and path.startswith(("src/", "main.py", "preview.py", "evals/"))
            for path, _, _ in changes(diff)):
         reasons += meter_loosened(base, head, git)
     return reasons

@@ -214,6 +214,54 @@ def test_a_module_that_pays_directly_exposes_the_prompts_it_shares(trees, opener
     assert spending(*trees({ADAPTER: ("20", "60")}, before)) == []
 
 
+FACTORY = "from openai import OpenAI\n\n\ndef connect():\n    return OpenAI()\n"
+JOIN = (
+    "from src.factory import connect\nfrom src.editorial_model import assess\n\n"
+    "assess(connect(), '')\n"
+)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        {"src/side.py": JOIN},
+        {"evals/side.py": JOIN},
+        # One more module between the program and each half.
+        {
+            "src/side.py": "from src import left, right\n\nright.go(left.connect())\n",
+            "src/left.py": "from src.factory import connect\n",
+            "src/right.py": (
+                "from src.editorial_model import assess\n\n\n"
+                "def go(client):\n    return assess(client, '')\n"
+            ),
+        },
+    ],
+)
+def test_a_client_made_in_another_module_still_counts_as_unmetered(trees, before):
+    """The factory never loads the paid helper, and its user never opens a client."""
+    before = {"src/factory.py": FACTORY, **before}
+    assert spending(*trees({MODEL: ("1800", "3600")}, before))
+    assert spending(*trees({ADAPTER: ("20", "60")}, before)) == []
+
+
+def test_joining_a_factory_to_a_paid_call_is_noticed(trees):
+    before = {"src/factory.py": FACTORY}
+    after = {"src/side.py": JOIN}
+    assert "src/side.py: paid calls outside the spending meter" in spending(
+        *trees(after, before)
+    )
+
+
+def test_a_factory_that_only_feeds_the_meter_stays_bounded(trees):
+    before = {
+        "src/factory.py": FACTORY,
+        MORNING: TREE[MORNING]
+        .replace("from openai import OpenAI", "from src.factory import connect")
+        .replace("OpenAI()", "connect()"),
+    }
+    assert spending(*trees({MODEL: ("1800", "3600")}, before)) == []
+
+
 def test_unrelated_work_is_still_not_flagged(trees):
     assert (
         flagged(

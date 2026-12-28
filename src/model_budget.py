@@ -12,7 +12,7 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -33,36 +33,66 @@ MONTHLY_ENV = "DIGEST_MONTHLY_MODEL_BUDGET_USD"
 # A model without a listed price cannot be called.
 PRICES = {"gpt-6.1-sol": (2_000, 10_000), "gpt-6-luna": (100, 500)}
 _NANO = 10**9
+# The most the owner approved, in nano-dollars. A setting can lower a cap, never
+# raise it past these. Quality checks rely on them to pass changes that only
+# alter metered requests, so raising one needs the owner.
+APPROVED_DAILY = 700_000_000
+APPROVED_MONTHLY = 7_000_000_000
 _CHICAGO = ZoneInfo("America/Chicago")
 _AMOUNT = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,6})?")
 # Longer than any month, and renewed by every write.
 _LEDGER_TTL = 40 * 24 * 60 * 60
 _MAX_WRITE_ATTEMPTS = 6
+_CLOCK_TOLERANCE = timedelta(minutes=5)
+# The database that holds the record, as the job started.
+_STORE_ENV = "KV_REST_API_URL"
+_STORE = os.environ.get(_STORE_ENV)
 # Tokens the API adds around one message. Text itself never exceeds its bytes.
 _ENVELOPE_TOKENS = 1_000
+
+
+# Every field whose cost `_reservation` covers or that costs nothing by itself.
+# Tools, files, images, audio, search and service tiers are billed in ways that
+# it does not price, so a request that carries any other field is refused.
+_PRICED_FIELDS = {
+    "model",
+    "messages",
+    "response_format",
+    "max_completion_tokens",
+    "max_tokens",
+    "temperature",
+    "reasoning_effort",
+    "n",
+    "timeout",
+}
 
 
 class BudgetRefused(RuntimeError):
     """A paid request was blocked before it was sent."""
 
 
-def _cap(name: str) -> int:
+def _cap(name: str, approved: int) -> int:
     raw = os.environ.get(name, "").strip()
     cap = int(Decimal(raw) * _NANO) if _AMOUNT.fullmatch(raw) else 0
     if cap <= 0:
         raise BudgetRefused(f"{name} is not set to a positive dollar amount")
-    return cap
+    return min(cap, approved)
 
 
 def configured_caps() -> tuple[int, int]:
     """Return the daily and monthly caps in nano-dollars. Both are required."""
-    return _cap(DAILY_ENV), _cap(MONTHLY_ENV)
+    return _cap(DAILY_ENV, APPROVED_DAILY), _cap(MONTHLY_ENV, APPROVED_MONTHLY)
 
 
 def _reservation(request: dict) -> tuple[str, int]:
     model = request.get("model")
     if model not in PRICES:
         raise BudgetRefused("The configured model has no listed price")
+    if not _PRICED_FIELDS.issuperset(request) or not all(
+        set(message) == {"role", "content"} and isinstance(message["content"], str)
+        for message in request.get("messages", ())
+    ):
+        raise BudgetRefused("The request has a part with no known price")
     ceiling = request.get("max_completion_tokens", request.get("max_tokens"))
     if type(ceiling) is not int or ceiling < 1 or request.get("n", 1) != 1:
         raise BudgetRefused("The request has no bounded reply")
@@ -140,14 +170,22 @@ def _usd(nano: int) -> str:
 class ModelBudget:
     """Meter requests against the Chicago day and month in which each is sent."""
 
-    def __init__(self, clock: Callable[[], datetime]) -> None:
+    def __init__(self, clock: Callable[[], datetime], *, billed: bool = False) -> None:
+        """`billed` marks a real client, which may only spend from today's record."""
         self._clock = clock
         self._last_day: str | None = None
+        self._billed = billed
 
     def _today(self) -> str:
         now = self._clock()
         if now.utcoffset() is None:
             raise ValueError("The spending clock must include a timezone")
+        if self._billed:
+            # Another date or another database would each start a new allowance.
+            if abs(now - datetime.now(timezone.utc)) > _CLOCK_TOLERANCE:
+                raise BudgetRefused("The spending clock does not show the current time")
+            if os.environ.get(_STORE_ENV) != _STORE:
+                raise BudgetRefused("The spending record moved during the run")
         return now.astimezone(_CHICAGO).date().isoformat()
 
     def _reserve(self, label: str, amount: int) -> _Reservation:

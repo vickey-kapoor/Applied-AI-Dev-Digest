@@ -236,6 +236,11 @@ class DigestArchive(GitAuditArchive):
             _git(repo, "init", "--bare")
             return self._snapshot(repo)[1]
 
+    def read_ledger(self) -> list[dict]:
+        with TemporaryDirectory() as repo:
+            _git(repo, "init", "--bare")
+            return ledger(self._snapshot(repo)[1][LEDGER])
+
     def read_sent_ids(self) -> frozenset[str]:
         with TemporaryDirectory() as repo:
             _git(repo, "init", "--bare")

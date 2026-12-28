@@ -1,0 +1,156 @@
+"""Production morning path: collect, prepare and recover. Nothing here can send.
+
+Disabled unless DIGEST_ACTIVE_SENDER is exactly "morning". No workflow runs it yet.
+Stage data has its own namespace, while the daily claim is the same Redis record the
+current sender uses, so neither prepares a day the other has already closed.
+
+Only preparation can pay for model calls. It needs OPENAI_API_KEY and the approved
+DIGEST_DAILY_MODEL_BUDGET_USD and DIGEST_MONTHLY_MODEL_BUDGET_USD. There are no
+defaults: without both amounts nothing is spent and the stage reports
+budget_refused. The recover stage can repeat a failed preparation, so it gets the
+same key and amounts and shares the same spending record. No other stage does.
+
+Change the source roster only between days. A repeated collection slot refuses a
+source set that differs from the one it started with.
+"""
+
+import argparse
+import json
+import logging
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime, timezone
+from typing import NoReturn
+
+from openai import OpenAI
+
+from src.fetchers.expanded_registry import morning_adapters
+from src.git_digest_archive import DigestArchive
+from src.morning_archive import (
+    LEGACY_LEDGER,
+)
+from src.morning_prepare import MODEL_TIMEOUT_SECONDS, collect, prepare, recover
+from src.morning_runtime import NAMESPACE as NAMESPACE
+from src.morning_runtime import Runtime
+
+SWITCH = "DIGEST_ACTIVE_SENDER"
+REPOSITORY = "vickey-kapoor/Applied-AI-Dev-Digest"
+
+_HEALTHY = {
+    "confirmed",
+    "ready",
+    "skipped",
+    "existing",
+    "busy",
+    "no_action",
+    "completed",
+    "archived",
+}
+
+
+STAGES: dict[str, Callable[[Runtime], dict]] = {
+    "collect": collect,
+    "prepare": prepare,
+    "recover": recover,
+}
+
+
+_MODEL = {"OPENAI_API_KEY"}
+_TELEGRAM = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+_RELEASES = {"DIGEST_GITHUB_RELEASES_TOKEN", "SHADOW_GITHUB_RELEASES_TOKEN"}
+# Redis credentials are left out, because every stage needs them.
+_NEEDED: dict[str, set[str]] = {
+    "collect": _RELEASES,
+    "prepare": _MODEL,
+    "recover": _MODEL,
+}
+_PAID_STAGES = {"prepare", "recover"}
+
+
+def _cannot_send() -> NoReturn:
+    raise RuntimeError("The morning path has no delivery stage yet")
+
+
+def _not_paid() -> NoReturn:
+    raise RuntimeError("Only preparation can call a model")
+
+
+def run(stage: str, runtime: Runtime) -> dict:
+    """Refuse before any storage, network or model access unless switched on."""
+    if not runtime.active():
+        return {"stage": stage, "status": "sender_inactive"}
+    if stage not in _PAID_STAGES:
+        runtime = replace(runtime, model_client=_not_paid)
+    if runtime.trusted is not True:
+        return {"stage": stage, "status": "untrusted_invocation"}
+    unexpected = sorted(runtime.credentials - _NEEDED[stage])
+    if unexpected:
+        return {"stage": stage, "status": "unexpected_credentials", "names": unexpected}
+    return {"stage": stage, **STAGES[stage](runtime)}
+
+
+def healthy(report: Mapping) -> bool:
+    return (
+        report["status"] in _HEALTHY
+        and report.get("archive_settled", True) is True
+        and report.get("claim_update_confirmed", True) is True
+    )
+
+
+def _trusted(env: Mapping[str, str]) -> bool:
+    return (
+        env.get("GITHUB_REPOSITORY") == REPOSITORY
+        and env.get("GITHUB_REF") == "refs/heads/main"
+        and env.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch")
+        and bool(env.get("GITHUB_RUN_ID"))
+    )
+
+
+def _required(env: Mapping[str, str], name: str) -> str:
+    value = env.get(name, "")
+    if not value.strip():
+        raise KeyError(name)
+    return value
+
+
+def from_environment(env: Mapping[str, str]) -> Runtime:
+    """Read each credential only when the stage that owns it needs it."""
+    return Runtime(
+        clock=lambda: datetime.now(timezone.utc),
+        read_switch=lambda: env.get(SWITCH),
+        trusted=_trusted(env),
+        run_id=env.get("GITHUB_RUN_ID", ""),
+        credentials=frozenset(
+            name for name in _MODEL | _TELEGRAM | _RELEASES if env.get(name)
+        ),
+        archive=DigestArchive(f"https://github.com/{REPOSITORY}"),
+        legacy_ledger=LEGACY_LEDGER,
+        sources=morning_adapters,
+        model_client=lambda: OpenAI(
+            api_key=_required(env, "OPENAI_API_KEY"),
+            max_retries=0,
+            timeout=MODEL_TIMEOUT_SECONDS,
+        ),
+        transport=_cannot_send,
+    )
+
+
+def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=STAGES)
+    stage = parser.parse_args(argv).stage
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        report = run(stage, from_environment(env))
+    except Exception:
+        report = {"stage": stage, "status": "unavailable"}
+    finally:
+        logging.disable(previous)
+    print(json.dumps(report, sort_keys=True))
+    return 0 if healthy(report) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

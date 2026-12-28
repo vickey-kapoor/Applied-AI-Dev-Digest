@@ -61,6 +61,10 @@ GitHub holds the checks on anything the Actions token pushes or opens until a pe
 
 The token acts as the owner, so any code that can read it could also approve a cost. Only jobs that run main may use that environment. If the token is missing, expired or refused, the write falls back to the Actions token with a warning in the log. The PR may then wait for **Approve workflows to run**.
 
+## Earlier failures
+
+A test that failed in any archived run must pass in every later PR. A missing test counts as a failure, so a PR cannot delete or rename its way past one. The exception is a test that never reached main and failed only on another PR. That PR and anything built from it must still pass it, but other PRs cannot contain it and are not blocked. Do not rename a new test after it failed in an evidence run, because its own PR stays blocked until the old name passes.
+
 ## Local reproduction
 
 Use Python 3.11+, the base requirements and quality/tools.txt in an isolated environment, with no credentials. Run only trusted revisions locally. The report job uses disposable runners for untrusted changes.

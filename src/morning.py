@@ -13,7 +13,8 @@ budget_refused. The recover stage can repeat a failed preparation, so it gets th
 same key and amounts and shares the same spending record. No other stage does.
 
 GitHub fixes the switch when a job starts, so changing it never stops a running
-job. To roll back, drain running jobs, settle the archive, and only then change it.
+job. To roll back, pause every sender, drain running jobs, settle the archive, and
+only then select the noon sender.
 
 Change the source roster only between days. A repeated collection slot refuses a
 source set that differs from the one it started with.
@@ -175,6 +176,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
     finally:
         logging.disable(previous)
     print(json.dumps(report, sort_keys=True))
+    if "GITHUB_OUTPUT" in env:
+        # A later step names this outcome in an alert to the owner.
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print(f"status={report['status']}", file=output)
     return 0 if healthy(report) else 1
 
 

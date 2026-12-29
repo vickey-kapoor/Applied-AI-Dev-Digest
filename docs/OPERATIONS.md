@@ -163,6 +163,8 @@ fixes the value for a run that has already started. When switching:
 2. Cancel queued or waiting *Daily Applied AI Dev Digest* runs. Let running deliveries finish and reconcile any outstanding records.
 3. Only then let the other sender run. Roll back in the same order.
 
+Moving to the 07:30 pipeline in `morning.yml`, or back, follows [CUTOVER.md](CUTOVER.md). `python -m src.morning_status --day <date>` shows what is known about one morning. It only reads.
+
 ### Recovering a staged record
 
 **Never resend to repair publication.** A completed run stages the two generated files on `digest-stage/<run id>-<commit>` before post-send tests. The publication job opens a data-only PR. Check that both required checks and the independent review refer to the expected revision. A staged record remains pending until the reviewed PR merges.

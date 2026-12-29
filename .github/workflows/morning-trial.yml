@@ -1,0 +1,81 @@
+name: Morning trial
+
+# Prepares the brief the 07:30 digest would have sent, while the noon sender stays
+# selected. It uses the rehearsal database, holds no Telegram credential and has
+# read-only repository access, so it cannot send, claim a day or write the archive.
+#
+# Set the repository variable DIGEST_MORNING_TRIAL to `on` to allow it. Preparation
+# makes paid model calls under the two approved caps. An external scheduler
+# dispatches each stage at the times in docs/CUTOVER.md.
+
+run-name: 'morning trial ${{ inputs.stage }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage to run
+        required: true
+        type: choice
+        options: [collect, prepare, recover]
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    if: vars.DIGEST_MORNING_TRIAL == 'on' && vars.DIGEST_ACTIVE_SENDER != 'morning' && github.ref == 'refs/heads/main' && inputs.stage == 'collect'
+    environment: digest-shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: morning-trial-collect
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Run the stage
+        env:
+          DIGEST_MORNING_TRIAL: ${{ vars.DIGEST_MORNING_TRIAL }}
+          DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+          DIGEST_GITHUB_RELEASES_TOKEN: ${{ github.token }}
+        run: python -m src.morning_trial collect
+
+  prepare:
+    if: vars.DIGEST_MORNING_TRIAL == 'on' && vars.DIGEST_ACTIVE_SENDER != 'morning' && github.ref == 'refs/heads/main' && (inputs.stage == 'prepare' || inputs.stage == 'recover')
+    environment: digest-shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: morning-trial-prepare
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Run the stage
+        env:
+          STAGE: ${{ inputs.stage }}
+          DIGEST_MORNING_TRIAL: ${{ vars.DIGEST_MORNING_TRIAL }}
+          DIGEST_ACTIVE_SENDER: ${{ vars.DIGEST_ACTIVE_SENDER }}
+          SHADOW_REDIS_EXPECTED_IDENTITY: ${{ secrets.SHADOW_REDIS_EXPECTED_IDENTITY }}
+          KV_REST_API_URL: ${{ secrets.SHADOW_KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.SHADOW_KV_REST_API_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DIGEST_DAILY_MODEL_BUDGET_USD: ${{ vars.DIGEST_DAILY_MODEL_BUDGET_USD }}
+          DIGEST_MONTHLY_MODEL_BUDGET_USD: ${{ vars.DIGEST_MONTHLY_MODEL_BUDGET_USD }}
+        run: python -m src.morning_trial "$STAGE"

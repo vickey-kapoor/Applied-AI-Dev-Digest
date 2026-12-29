@@ -1,6 +1,19 @@
 {
   "digests": [
     {
+      "date": "2026-12-29",
+      "local_date": "2026-12-29",
+      "run_at": "2026-12-29T18:03:41.025834Z",
+      "top_paper_id": "95a1107b-f0b4-54cc-9d81-c75ab14f200e",
+      "papers_fetched": 11,
+      "telegram_sent": true,
+      "workflow_run_id": "52563159880",
+      "top_title": "LLaDA3.0-Live: Listening, Speaking, and Delegating in Real-Time Full Duplex",
+      "top_url": "https://huggingface.co/papers/2612.44721",
+      "pick_reason": "The speech model offers a concrete open-source architecture for real-time voice agents, although the excerpt leaves download availability, latency, and hardware requirements unspecified.",
+      "delivery_status": "delivered"
+    },
+    {
       "date": "2026-12-28",
       "local_date": "2026-12-28",
       "run_at": "2026-12-28T18:03:45.393482Z",
@@ -740,14 +753,6 @@
       "papers_fetched": 5,
       "telegram_sent": true,
       "workflow_run_id": "36627104662"
-    },
-    {
-      "date": "2026-09-28",
-      "run_at": "2026-09-28T21:41:54.440801Z",
-      "top_paper_id": "6bdcf939-beae-5b72-9fd6-4a0e1e3152be",
-      "papers_fetched": 2,
-      "telegram_sent": true,
-      "workflow_run_id": "36487762620"
     }
   ]
 }

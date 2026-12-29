@@ -59,10 +59,15 @@ def selector():
     return prepared_commit
 
 
-def test_a_ready_brief_records_the_code_that_prepared_it(world):
+def test_a_ready_brief_records_the_code_that_prepared_it(world, monkeypatch):
+    from src import morning_prepare
+
+    # The merge check runs the tests from a copy without git history.
+    monkeypatch.setattr(
+        morning_prepare, "current_commit", lambda: "a" * 40, raising=False
+    )
     world.ready()
-    head = git(WORKFLOW.parent, "rev-parse", "HEAD")
-    assert record(world).get("code_commit") == head
+    assert record(world).get("code_commit") == "a" * 40
 
 
 def test_a_later_merge_does_not_change_the_delivery_code(world, checkout):
@@ -70,9 +75,10 @@ def test_a_later_merge_does_not_change_the_delivery_code(world, checkout):
     world.ready()
     prepared = commit(checkout, "old")
     merged = commit(checkout, "new")
+    assert step.current_commit(checkout) == merged
     change(world, code_commit=prepared)
     assert step.use_prepared_commit(world.utc(), checkout) == {"code": prepared}
-    assert (checkout / "code").read_text() == "old" and merged != prepared
+    assert (checkout / "code").read_text() == "old"
 
 
 def test_code_outside_main_is_never_used(world, checkout, monkeypatch, capsys):

@@ -1,6 +1,6 @@
 # Five-day digest shadow run
 
-> **Discontinued.** No further shadow rehearsals are planned. Leave every shadow flag off, including `PHASE4_SHADOW_ENABLED`. The rest of this page is kept as a reference for the shadow code.
+> **Discontinued.** No further shadow rehearsals are planned. Leave every shadow flag off, including `PHASE4_SHADOW_ENABLED`. The rest of this page is kept as a reference for the shadow code. Trial mornings in [CUTOVER.md](CUTOVER.md#trial-mornings) reuse only the rehearsal database and its marker.
 
 Collect real public-source evidence into isolated shadow Redis for five consecutive America/Chicago dates. Prepare with reviewed, recorded model replies and observe delivery eligibility. Keep the daily production workflow and external dispatcher on their existing schedule.
 

@@ -42,6 +42,7 @@ from src.morning_prepare import MODEL_TIMEOUT_SECONDS, collect, prepare, recover
 from src.morning_runtime import NAMESPACE as NAMESPACE
 from src.morning_runtime import Runtime
 from src.telegram_sender import send_telegram_message
+from src.trial_share import apply_monthly_share
 
 SWITCH = "DIGEST_ACTIVE_SENDER"
 REPOSITORY = "vickey-kapoor/Applied-AI-Dev-Digest"
@@ -170,7 +171,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
-        report = run(stage, from_environment(env))
+        runtime = from_environment(env)
+        apply_monthly_share(runtime.now(), trial=False)
+        report = run(stage, runtime)
     except Exception:
         report = {"stage": stage, "status": "unavailable"}
     finally:

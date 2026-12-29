@@ -46,6 +46,20 @@ Record a link or commit beside each item. An unchecked item stops the cutover.
 
 - [ ] The owner has approved go-live in writing, naming the commit, the first delivery date, the source list and the monthly spending limit.
 
+## Trial mornings
+
+A trial prepares the brief the 07:30 digest would have sent, while the noon sender keeps working. `morning-trial.yml` uses the rehearsal database, holds no Telegram credential and has read-only repository access. It cannot send, claim a day or write the archive.
+
+- It makes paid model calls, so the owner approves the trial first. It needs the same two spending variables, unchanged. A trial can spend at most the daily limit in a day and $1.50 in a month.
+- Trials and the live morning digest stay within $7 a month together. They record spending in different databases, so `src/trial_share.py` gives trials $1.50 and leaves the live digest the rest, in December 2026 and January 2027 only. Trials are refused in later months, when the live digest has the whole limit.
+- Never switch senders between 05:00 and 07:30. A trial and a live preparation on one morning could each use the daily limit. After 07:30 neither can start a paid preparation.
+- Set the repository variable `DIGEST_MORNING_TRIAL` to `on`. Dispatch `collect` at the times above from the evening before, `prepare` at 05:00 and `recover` at 06:30. `prepare` refuses to run outside 05:00 to 06:30.
+- The *Run the stage* log shows the report, its cost and the brief. The repository is public, so the log is public too.
+- `not_the_rehearsal_store` means that the database lacks the marker described in [SHADOW_RUNBOOK.md](SHADOW_RUNBOOK.md) or that the secret differs.
+- Delete the variable when the trial ends. Selecting the morning sender also stops it.
+
+A trial does not know about its own earlier briefs, because nobody received them. The same story can win on two trial days if the noon digest never sent it.
+
 ## 2. Cutover
 
 Start after today's noon digest has finished and its record is on `main`. The first morning date is tomorrow.

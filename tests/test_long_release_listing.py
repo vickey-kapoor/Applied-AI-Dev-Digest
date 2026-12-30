@@ -88,11 +88,12 @@ def test_a_long_history_is_confirmed_without_reading_all_of_it(listing):
     assert history.read == 11
 
 
-@pytest.mark.parametrize("damage", ["order", "date"])
+@pytest.mark.parametrize("damage", [350, 1150, "date"])
 def test_a_long_history_without_proven_order_is_never_confirmed(listing, damage):
     history = listing(12_000)
-    if damage == "order":
-        first, second = history.rows[150], history.rows[350]
+    if damage != "date":
+        # 1150 would lie past the end of a scan that stopped early.
+        first, second = history.rows[150], history.rows[damage]
         first["created_at"], second["created_at"] = (
             second["created_at"],
             first["created_at"],

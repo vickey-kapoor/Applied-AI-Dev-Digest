@@ -118,27 +118,23 @@ def _validate_release_url(url: str, repo: str, expected_page: int) -> None:
         raise ValueError("Invalid GitHub release pagination URL")
 
 
-def _newest_creation(batch: list[dict]) -> datetime | None:
-    """Return a page's newest creation time, or None if any row lacks one."""
-    if not batch or any(not isinstance(row.get("created_at"), str) for row in batch):
-        return None
-    return max(_published(row["created_at"]) for row in batch)
-
-
-def _passed_the_window(pages: list[datetime | None], start: datetime) -> bool:
+def _passed_the_window(created: list[object], start: datetime) -> bool:
     """Say whether a long listing has gone far enough back to stop reading.
 
     A repository that releases several times a day has thousands of releases,
     too much to read on every run. GitHub lists the newest creation first, but
-    does not promise it, so this checks it from page to page. A release can be
+    does not promise it, so this checks every release read. A release can be
     published after it was created. The margin allows for that: only one created
     more than 90 days before the window and published inside it would be missed.
     """
-    known = [page for page in pages if page is not None]
+    if len(created) < _LONG_RELEASE_LISTING_PAGES * _RELEASES_PER_PAGE or not all(
+        isinstance(stamp, str) for stamp in created
+    ):
+        return False
+    times = [_published(stamp) for stamp in created]
     return (
-        len(known) == len(pages) >= _LONG_RELEASE_LISTING_PAGES
-        and known == sorted(known, reverse=True)
-        and known[-1] < start - _RELEASE_ORDER_MARGIN
+        times == sorted(times, reverse=True)
+        and times[-_RELEASES_PER_PAGE] < start - _RELEASE_ORDER_MARGIN
     )
 
 
@@ -164,7 +160,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     rows: list[dict] = []
-    pages: list[datetime | None] = []
+    created: list[object] = []
     total_bytes = 0
     for page in range(1, _MAX_RELEASE_PAGES + 1):
         url = _release_page_url(repo, page)
@@ -207,7 +203,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise ValueError("Missing release status")
                 if published >= start:
                     rows.append(row)
-            pages.append(_newest_creation(batch))
+            created.extend(row.get("created_at") for row in batch)
             links = getattr(response, "links", {})
             if not isinstance(links, dict):
                 raise ValueError("Invalid GitHub release pagination")
@@ -224,7 +220,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
             ):
                 raise ValueError("Invalid GitHub release pagination")
             _validate_release_url(next_link["url"], repo, page + 1)
-            if _passed_the_window(pages, start):
+            if _passed_the_window(created, start):
                 return rows
         finally:
             response.close()

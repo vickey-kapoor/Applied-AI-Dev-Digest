@@ -9,6 +9,7 @@ from src.delivery_intent import DeliveryIntent, read_delivery_intent
 from src.delivery_preflight import DeliveryRefusal
 from src.digest_claim import SendingClaim
 from src.editorial_scope import VERIFIER_VERSION
+from src.failure_notes import note
 from src.fenced_delivery import deliver_with_intent
 from src.missed_day import read_missed
 from src.morning_archive import (
@@ -108,6 +109,7 @@ def _proving(send: Transport) -> Transport:
         except PreDeliveryError:
             raise
         except Exception as error:
+            note(error)
             if passed:
                 raise
             raise PreDeliveryError("No request was started") from error
@@ -134,7 +136,8 @@ def deliver(runtime: Runtime) -> dict:
     try:
         # Before the claim: a sender without credentials must not hold the day.
         send = _proving(runtime.transport())
-    except Exception:
+    except Exception as error:
+        note(error)
         if close_missed(runtime, day) is not None:
             return missed_report(runtime, day)
         return {

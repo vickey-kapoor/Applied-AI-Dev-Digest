@@ -12,7 +12,9 @@ from src.archive_recovery import open_days
 from src.collect_digest import collection_run_id
 from src.collection_runner import SourceAdapter, read_run
 from src.collection_schedule import expected_collection_slots
+from src.constants import MORNING_NAMESPACE
 from src.daily_snapshot import _CHICAGO, _LOOKBACK
+from src.failure_notes import note
 from src.git_digest_archive import DigestArchive
 from src.missed_day import close_if_missed, read_missed
 from src.morning_archive import (
@@ -27,7 +29,7 @@ from src.prepared_delivery import (
     Transport,
 )
 
-NAMESPACE = "digest-production-v1"
+NAMESPACE = MORNING_NAMESPACE
 # A trial morning prepares a brief that nobody receives. src/morning_trial.py runs it.
 TRIAL_NAMESPACE = "digest-trial-v1"
 ACTIVE = "morning"
@@ -144,7 +146,8 @@ def settle_previous(runtime: Runtime) -> bool:
             run_id=runtime.run_id,
             close_missed=partial(_close_previous, runtime),
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return False
     return True
 
@@ -165,7 +168,8 @@ def settle_today(runtime: Runtime, day: date) -> bool:
             )
             is not Settlement.UNRESOLVED
         )
-    except Exception:
+    except Exception as error:
+        note(error)
         return False
 
 

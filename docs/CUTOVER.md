@@ -31,7 +31,7 @@ Record a link or commit beside each item. An unchecked item stops the cutover.
 ### Records
 
 - [ ] Every past send is in `data/digests.json`, and no staged noon record is outstanding.
-- [ ] `digest-state` has been brought up to date with `--refresh`, as [DIGEST_ARCHIVE.md](DIGEST_ARCHIVE.md) describes.
+- [ ] `digest-state` has been brought up to date from GitHub Actions. Run **Refresh the records branch** (`refresh-records.yml`) once without input to preview, then again with the `state` commit it printed. It must end with `refreshed`. That also proves that the morning jobs can save, because they use the same permission. `up_to_date` wrote nothing and proves nothing. [DIGEST_ARCHIVE.md](DIGEST_ARCHIVE.md) describes the refresh.
 - [ ] `python -m src.morning_status --day <date>` exits with 0 for yesterday and today.
 
 ### Platform
@@ -40,6 +40,7 @@ Record a link or commit beside each item. An unchecked item stops the cutover.
 - [ ] `DIGEST_DAILY_MODEL_BUDGET_USD` and `DIGEST_MONTHLY_MODEL_BUDGET_USD` hold the approved amounts. Without both, nothing is prepared.
 - [ ] The external scheduler has a known owner, a credential limited to dispatching workflows, and a recorded expiry date. It follows America/Chicago through daylight saving changes. GitHub's own schedule has run hours late and cannot meet a morning window.
 - [ ] Scheduler entries for `morning.yml` exist and are disabled: `collect` every four hours from 00:00 and at 04:30, `prepare` at 05:00, `recover` at 06:30, `deliver` at 07:30 and 07:45, `archive` at 08:15.
+- [ ] A check at 07:10 runs from another clock than the external scheduler, such as a Claude scheduled task. It runs `python3 -m src.morning_watch`. If the result has an `alert`, it sends that text with the **Alert the owner** workflow.
 - [ ] Someone is available from 07:15 to 08:15 Central on the first three mornings.
 
 ### Approval
@@ -67,7 +68,7 @@ Start after today's noon digest has finished and its record is on `main`. The fi
 1. Confirm today's outcome in the run and in `data/digests.json`. If it is ambiguous or unrecorded, stop and resolve it.
 2. Set `DIGEST_ACTIVE_SENDER` to `paused`, and disable the noon entry in the external scheduler. Do not delete it.
 3. Wait until no *Daily Applied AI Dev Digest* run is in progress, queued or waiting. A run that started earlier keeps the old value and can hold for up to three hours before sending.
-4. Refresh `digest-state` once more, so it holds today's record.
+4. Run **Refresh the records branch** once more, preview and publish, so `digest-state` holds today's record. If it cannot publish, stop: the morning jobs could not save either.
 5. Set `DIGEST_ACTIVE_SENDER` to `morning`, and enable the scheduler entries.
 6. Check the first collection run. Each source is listed with its status.
 
@@ -78,13 +79,18 @@ If any step fails, set the switch to `paused` and use section 4.
 | Central time | Check |
 |---|---|
 | 05:00 to 06:30 | Every source is accounted for. The day is `ready`, or `skipped` with a reason. |
+| 07:10 | The independent check found that the 06:30 recovery succeeded. |
 | 07:15 | The prepared brief matches its primary source. If not, set the switch to `paused` before 07:30. |
 | 07:30 | At most one message arrives. The run reports delivered, skipped or a named refusal. |
 | 07:45 | The backup sends nothing if the day is already settled. |
 | 08:00 | No further sends. A day without a send is recorded as missed or skipped. |
 | After 08:15 | `python -m src.morning_status` exits with 0. |
 
-A delivery run that fails, or that ends with the day missed or unclear, sends an alert to the digest's Telegram chat. It cannot report a run that never started or was cancelled, so check the 08:00 row yourself.
+A delivery run that fails, or that ends with the day missed or unclear, sends an alert to the digest's Telegram chat. So does a failed 06:30 recovery, through `morning-recover-alert.yml`. Neither can report a run that never started. The 07:10 check covers the recovery, but check the 08:00 row yourself.
+
+A failed stage prints a `Cause:` line for each error beside its report: the type, any HTTP status, and the lines of code it came from. Error messages are left out, because the log is public.
+
+Delivery runs the commit that prepared the brief, so a merge after 05:00 cannot change or block it. A fix merged that morning therefore reaches delivery only the next day. To stop a bad brief, set the switch to `paused`.
 
 Keep `daily-news.yml` for 14 days after the first successful delivery. Its secrets must stay valid for that time. Remove it in a separate change.
 

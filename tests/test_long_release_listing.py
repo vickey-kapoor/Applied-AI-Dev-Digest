@@ -83,7 +83,11 @@ def test_a_long_history_is_confirmed_without_reading_all_of_it(listing):
     history.rows[450].update(
         tag_name="v3.0.0", published_at=(START + timedelta(hours=1)).isoformat()
     )
-    assert collect() == ["v2.0.0", "v3.0.0"]
+    try:
+        found = collect()
+    except ValueError as error:
+        found = str(error)
+    assert found == ["v2.0.0", "v3.0.0"]
     # 93 days of ten releases a day end on page 10, so page 11 is all older.
     assert history.read == 11
 

@@ -1150,5 +1150,16 @@
     "observation": "A repository with thousands of releases exceeded the listing limits on every run, so its source always failed and a quiet morning could not be confirmed.",
     "invariant": "Stop a long release listing early only when every release read is in creation order and a whole page is over 90 days older than the window; otherwise read on and fail closed at the limits.",
     "test": "test_a_long_history_is_confirmed_without_reading_all_of_it"
+  },
+  {
+    "id": "191-heavy-release-listing",
+    "pr": 191,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "6421fd483d3aa422e68831f1552b080730d99b13",
+    "corrected": "6bcb713f353cf8779a64d5d0401092742cade1c3",
+    "observation": "The public release listing of a repository with many attached files still exceeded the byte limit in a real collection, because its order could not be proven and it never stopped early.",
+    "invariant": "Read a release listing over 24 MB again without its files, newest release creation first, and fail closed on any error, gap or wrong order.",
+    "test": "test_a_heavy_listing_is_confirmed_without_its_files"
   }
 ]

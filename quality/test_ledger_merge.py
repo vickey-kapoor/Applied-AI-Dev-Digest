@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 import recheck
-import reviews
+import trusted
 
 
 def ledger(*names, **changed):
@@ -20,20 +20,20 @@ def repo(tmp_path, monkeypatch):
     for key in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{key}_NAME", "test")
         monkeypatch.setenv(f"GIT_{key}_EMAIL", "test@example.com")
-    reviews.git("init", "-q", "-b", "trunk")
+    trusted.git("init", "-q", "-b", "trunk")
     (tmp_path / "quality").mkdir()
 
     def commit(branch, **files):
         if branch == "topic":
-            reviews.git("checkout", "-qb", branch, "trunk")
+            trusted.git("checkout", "-qb", branch, "trunk")
         elif (tmp_path / "code").exists():
-            reviews.git("checkout", "-q", branch)
+            trusted.git("checkout", "-q", branch)
         for name, text in files.items():
-            path = reviews.LEDGER if name == "ledger" else name
+            path = trusted.LEDGER if name == "ledger" else name
             (tmp_path / path).write_text(text, encoding="utf-8")
-        reviews.git("add", ".")
-        reviews.git("commit", "-qm", branch)
-        return reviews.git("rev-parse", "HEAD")
+        trusted.git("add", ".")
+        trusted.git("commit", "-qm", branch)
+        return trusted.git("rev-parse", "HEAD")
 
     return commit
 
@@ -47,32 +47,32 @@ def diverge(commit, ours, main, base=ledger("a"), **both):
         theirs="theirs\n",
         **{k: v + "main\n" for k, v in both.items()},
     )
-    reviews.git("update-ref", "refs/remotes/origin/main", tip)
+    trusted.git("update-ref", "refs/remotes/origin/main", tip)
     return head, tip
 
 
 def test_added_lessons_merge_and_keep_the_decision(repo):
     head, tip = diverge(repo, ledger("a", "mine"), ledger("a", "main"))
     merge = recheck.join(head, tip)
-    assert reviews.git("show", f"{merge}:{reviews.LEDGER}") + "\n" == ledger(
+    assert trusted.git("show", f"{merge}:{trusted.LEDGER}") + "\n" == ledger(
         "a", "main", "mine"
     )
-    assert reviews.git("show", f"{merge}:own") == "own"
-    assert reviews.git("show", f"{merge}:theirs") == "theirs"
-    assert reviews.git("rev-list", "--parents", "-n1", merge).split()[1:] == [head, tip]
-    assert reviews.lineage(merge) == [merge, head]
+    assert trusted.git("show", f"{merge}:own") == "own"
+    assert trusted.git("show", f"{merge}:theirs") == "theirs"
+    assert trusted.git("rev-list", "--parents", "-n1", merge).split()[1:] == [head, tip]
+    assert trusted.lineage(merge) == [merge, head]
     # The same merge with any other content is a new change.
-    reviews.git("checkout", "-q", merge)
+    trusted.git("checkout", "-q", merge)
     for path, text in (
-        (reviews.LEDGER, ledger("a", "mine", "main")),
+        (trusted.LEDGER, ledger("a", "mine", "main")),
         ("own", "edited\n"),
     ):
         with open(path, "w", encoding="utf-8") as file:
             file.write(text)
-        reviews.git("commit", "-qa", "--amend", "--no-edit")
-        edited = reviews.git("rev-parse", "HEAD")
-        assert reviews.lineage(edited) == [edited]
-        reviews.git("checkout", "-q", merge)
+        trusted.git("commit", "-qa", "--amend", "--no-edit")
+        edited = trusted.git("rev-parse", "HEAD")
+        assert trusted.lineage(edited) == [edited]
+        trusted.git("checkout", "-q", merge)
 
 
 @pytest.mark.parametrize(
@@ -92,7 +92,7 @@ def test_added_lessons_merge_and_keep_the_decision(repo):
     ],
 )
 def test_other_ledger_conflicts_need_a_person(ours, main):
-    assert reviews.appended(ledger("a"), ours, main) is None
+    assert trusted.appended(ledger("a"), ours, main) is None
 
 
 def test_a_second_conflict_needs_a_person(repo):

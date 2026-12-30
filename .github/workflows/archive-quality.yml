@@ -5,7 +5,8 @@ on:
     types: [completed]
 permissions:
   contents: write
-  actions: read
+  # Reads the evidence and starts the owner alert about a merge-rule change.
+  actions: write
   statuses: write
   pull-requests: write
 jobs:

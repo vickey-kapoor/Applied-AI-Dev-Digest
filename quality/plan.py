@@ -5,7 +5,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-POLICY = json.loads((ROOT / "policy.json").read_text())
+# The owner's list has its own file, so other merge settings can change without them.
+POLICY = {**json.loads((ROOT / "policy.json").read_text()), "cost": json.loads((ROOT / "owner_files.json").read_text())}
 LESSONS = json.loads((ROOT / "lessons.json").read_text())
 
 

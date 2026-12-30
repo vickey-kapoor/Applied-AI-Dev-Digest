@@ -1,0 +1,19 @@
+[
+  "quality/owner_files.json",
+  "quality/plan.py",
+  "quality/routine.py",
+  "quality/cost_equivalence.py",
+  "quality/within_budget.py",
+  "quality/pins.py",
+  "quality/trusted.py",
+  "quality/enforce.py",
+  "quality/recheck.py",
+  "quality/archive.py",
+  ".github/workflows/approve-cost.yml",
+  ".github/workflows/recheck-quality.yml",
+  ".github/workflows/archive-quality.yml",
+  "src/openai_call.py",
+  "src/model_budget.py",
+  "src/kv_client.py",
+  "evals/run_eval.py"
+]

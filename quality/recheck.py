@@ -16,11 +16,10 @@ from pathlib import Path
 import correction
 from archive import load
 from enforce import APPROVAL, CONTEXT, EVENTS, approval_runs, current, enforce, inspect_tree, owner_approved
-from measure import git
 from plan import POLICY
-from report import api, review
-from reviews import lineage, merged_tree
+from report import review
 from routine import spending
+from trusted import api, dispatch, git, lineage, merged_tree
 
 REVIEW = "G07 review"
 NONE = "no evidence for this head"
@@ -72,11 +71,6 @@ def evidence(pr, repo):
     if record["pr"] != pr["number"] or not refresh(report, record):
         return "a check failed"
     return report, record, run
-
-
-def dispatch(repo, name, body):
-    subprocess.run(["gh", "api", "--input", "-", f"repos/{repo}/actions/workflows/{name}/dispatches"],
-                   input=json.dumps(body).encode(), check=True, capture_output=True, timeout=30)
 
 
 def as_owner(command, **options):

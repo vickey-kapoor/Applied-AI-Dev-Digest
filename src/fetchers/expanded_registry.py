@@ -33,10 +33,25 @@ _PAPERS_PER_DAY = 100  # The API returns 50 by default and rejects more than 100
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 32_000_000
-_MAX_RELEASE_LISTING_BYTES = 256_000_000
+# Past this much data, the rest is read without the files. See _slim_release_rows.
+_HEAVY_RELEASE_LISTING_BYTES = 24_000_000
+_MAX_SLIM_PAGE_BYTES = 8_000_000
 # A listing longer than this is not read to its end. See _passed_the_window.
 _LONG_RELEASE_LISTING_PAGES = 10
 _RELEASE_ORDER_MARGIN = timedelta(days=90)
+_GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
+_SLIM_RELEASES_QUERY = """
+query($owner: String!, $name: String!, $size: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    releases(
+      first: $size, after: $after, orderBy: {field: CREATED_AT, direction: DESC}
+    ) {
+      nodes { tagName createdAt publishedAt isDraft isPrerelease description }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 _PRODUCTION_RELEASES_TOKEN_ENV = "DIGEST_GITHUB_RELEASES_TOKEN"
 _RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
@@ -138,12 +153,102 @@ def _passed_the_window(created: list[object], start: datetime) -> bool:
     )
 
 
+def _slim_release_page(repo: str, headers: dict[str, str], after: str | None) -> dict:
+    """Read one page of releases without their files, newest creation first."""
+    owner, name = repo.split("/")
+    response = requests.post(
+        _GITHUB_GRAPHQL_URL,
+        json={
+            "query": _SLIM_RELEASES_QUERY,
+            "variables": {
+                "owner": owner,
+                "name": name,
+                "size": _RELEASES_PER_PAGE,
+                "after": after,
+            },
+        },
+        timeout=30,
+        headers=headers,
+        stream=True,
+        allow_redirects=False,
+    )
+    try:
+        if response.status_code != 200:
+            raise ValueError("GitHub slim release listing unavailable")
+        payload = bytearray()
+        for chunk in response.iter_content(chunk_size=65536):
+            payload.extend(chunk)
+            if len(payload) > _MAX_SLIM_PAGE_BYTES:
+                raise ValueError("GitHub slim release page exceeds byte limit")
+    finally:
+        response.close()
+    answer = json.loads(payload.decode("utf-8"))
+    # GitHub reports query errors with status 200, sometimes beside partial data.
+    if not isinstance(answer, dict) or answer.get("errors"):
+        raise ValueError("GitHub slim release query failed")
+    try:
+        listing = answer["data"]["repository"]["releases"]
+        nodes, info = listing["nodes"], listing["pageInfo"]
+        valid = (
+            isinstance(nodes, list)
+            and all(isinstance(node, dict) for node in nodes)
+            and type(info["hasNextPage"]) is bool
+        )
+    except (KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise ValueError("Invalid GitHub slim release listing")
+    return listing
+
+
+def _slim_release_rows(repo: str, start: datetime, headers: dict) -> list[dict]:
+    """Read the window from a listing that leaves out each release's files.
+
+    The public listing describes every attached file, which adds up to hundreds
+    of megabytes for a repository that attaches dozens of files several times a
+    day. This one also has a documented order, by when the release itself was
+    created, so reading stops 90 days before the window. Only a release drafted
+    earlier than that and published inside the window would be missed.
+    """
+    rows: list[dict] = []
+    previous: datetime | None = None
+    after: str | None = None
+    for _ in range(_MAX_RELEASE_PAGES):
+        listing = _slim_release_page(repo, headers, after)
+        for node in listing["nodes"]:
+            created = _published(node.get("createdAt"))
+            if previous is not None and created > previous:
+                raise ValueError("GitHub slim release listing out of order")
+            previous = created
+            row = {
+                "draft": node.get("isDraft"),
+                "prerelease": node.get("isPrerelease"),
+                "published_at": node.get("publishedAt"),
+                "tag_name": node.get("tagName"),
+                "body": node.get("description"),
+            }
+            if type(row["draft"]) is not bool or type(row["prerelease"]) is not bool:
+                raise ValueError("Missing release status")
+            if _published(row["published_at"]) >= start:
+                rows.append(row)
+        if not listing["pageInfo"]["hasNextPage"]:
+            return rows
+        if previous is not None and previous < start - _RELEASE_ORDER_MARGIN:
+            return rows
+        cursor = listing["pageInfo"].get("endCursor")
+        if not isinstance(cursor, str) or not cursor or cursor == after:
+            raise ValueError("Invalid GitHub slim release pagination")
+        after = cursor
+    raise ValueError("GitHub slim release listing exceeds page limit")
+
+
 def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     """Read every release in the window from the bounded public listing.
 
     GitHub does not guarantee `published_at` ordering. Every page is read
     until the API says there is no next page, or until a long listing is proven
-    to be far past the window. Hitting a safety bound or an ambiguous pagination
+    to be far past the window. A listing that turns out to be very large is read
+    again from the start without its files. Hitting a safety bound or an ambiguous pagination
     response is an incomplete source, never a success.
     """
     if start.utcoffset() is None:
@@ -181,11 +286,10 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise ValueError("Invalid GitHub release response")
                 payload.extend(chunk)
                 total_bytes += len(chunk)
-                if (
-                    len(payload) > _MAX_RELEASE_PAGE_BYTES
-                    or total_bytes > _MAX_RELEASE_LISTING_BYTES
-                ):
+                if len(payload) > _MAX_RELEASE_PAGE_BYTES:
                     raise ValueError("GitHub release listing exceeds byte limit")
+                if total_bytes > _HEAVY_RELEASE_LISTING_BYTES:
+                    return _slim_release_rows(repo, start, headers)
             batch = json.loads(payload.decode("utf-8"))
             if not isinstance(batch, list) or not all(
                 isinstance(row, dict) for row in batch

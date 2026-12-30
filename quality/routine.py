@@ -4,7 +4,7 @@ import json
 import re
 
 from history import fingerprint
-from pins import bump, changes, workflow
+from pins import bump, bumps_only, changes, workflow
 
 LEDGER = "quality/lessons.json"
 NAMED = re.compile(r"\s*(?:async )?def (test_\w+)\(")
@@ -37,6 +37,14 @@ STORE = re.compile(r"KV_REST_API")
 STORE_USE = re.compile(r"\bKV_REST_API")
 # Standard hosted runners are free for this public repository.
 RUNNER = re.compile(r"\s*runs-on:(?!\s*ubuntu-latest\s*$)")
+# What lets a workflow act as the owner or publish the merge decision itself.
+APPROVER = re.compile(r"MERGE_TOKEN|\bas_owner\b|merge-automation|cost-approval|\bstatuses\b|write-all|"
+                      r"\bchecks[\"']?\s*:|\benvironment[\"']?\s*:(?!\s*digest-[\w-]+\s*$)")
+# Files that decide what may merge. The owner hears about each change.
+RULES = re.compile(
+    r"quality/(?!contracts/|lessons\.json$|(?:test_)?publication(?:_pr)?\.py$|.*\.md$).+|pytest\.ini|src/owner_alert\.py|"
+    r"\.github/workflows/(?:ci|quality|archive-quality|recheck-quality|approve-cost|review-finished|owner-alert)\.yml"
+)
 SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
 
 
@@ -107,11 +115,20 @@ def costs(diff, files, paid=(), models=()):
     `models` are modules that build paid requests, where sizes also matter.
     """
     reasons = set()
+    pins = {}
+    for path, sign, text in changes(diff):
+        if path in files and bump(path, text):
+            pins.setdefault(path, {"+": [], "-": []})[sign].append(bump(path, text))
+    # Another dependency in an owner's file is not a version bump.
+    swapped = {path for path, names in pins.items() if sorted(names["+"]) != sorted(names["-"])}
     for path, _, text in changes(diff):
-        if bump(path, text) or text.lstrip().startswith("#"):
+        if bump(path, text) and path not in swapped or text.lstrip().startswith("#"):
             continue
         if path in files:
             reasons.add(f"{path}: cost controls")
+        elif (workflow(path) or path.startswith("quality/") and path.endswith(".py")
+              and not path.startswith("quality/test_")) and APPROVER.search(text):
+            reasons.add(f"{path}: who can approve")
         elif workflow(path) and (SPEND.search(text) or RUNNER.match(text)
                                  or path in paid and (SCHEDULE.search(text) or POOL_SETTING.search(text)
                                                     or STORE.search(text))):
@@ -123,8 +140,8 @@ def costs(diff, files, paid=(), models=()):
     return sorted(reasons)
 
 
-def patch(base, head, git):
-    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head)
+def patch(base, head, git, *only):
+    return git("-c", "core.quotePath=false", "diff", "--no-renames", "--no-ext-diff", "-U0", base, head, *only)
 
 
 def flagged(base, head, files, git):
@@ -163,6 +180,13 @@ def spending(base, head, files, git):
     if not reasons or provable(reasons, patch(base, head, git), base, head, files, git):
         return []
     return reasons
+
+
+def merge_rules(base, head, git):
+    """Merge-rule files this changes. Version bumps of pinned tools do not count."""
+    names = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
+    return sorted(name for name in names if RULES.fullmatch(name)
+                  and not bumps_only(patch(base, head, git, "--", name)))
 
 
 def lessons_proven(paths, touched, added, fixed, *, matched=None):

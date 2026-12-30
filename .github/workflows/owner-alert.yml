@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       message:
-        description: What the owner needs to do, and a link (no secrets, the run is public)
+        description: What the owner needs to do or know, and a link (no secrets, the run is public)
         required: true
         type: string
 

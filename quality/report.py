@@ -12,12 +12,7 @@ from compare import compare
 from measure import digest
 from plan import LESSONS, POLICY
 from history import feedback, previous, unmerged
-
-
-def api(path):
-    result = subprocess.run(["gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + path],
-                            timeout=30, capture_output=True, check=True)
-    return json.loads(result.stdout)
+from trusted import api
 
 
 def _original_attempt(job, jobs):
@@ -181,6 +176,7 @@ def render(r):
     rows += ["", f"Independent review · {r['review']}",
              "Owner approval for cost · " + (", ".join(r["scope"].get("cost") or []) or "not needed"),
              "Held under the spending caps · " + (", ".join(r["scope"].get("within_budget") or []) or "nothing flagged"),
+             "Merge rules changed · " + (", ".join(r["scope"].get("merge_rules") or []) or "none"),
              f"Existing harness files changed · {len(r['changed_harness'])}",
              f"New static findings · {sum(map(len, r['new_static'].values()))}",
              "", "## Test comparison", "",

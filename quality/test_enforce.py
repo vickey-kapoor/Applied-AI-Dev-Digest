@@ -25,7 +25,7 @@ class EnforcementTests(unittest.TestCase):
         files = enforce.POLICY["cost"]
         for path in ["src/a.py", "docs/guide.md", ".github/workflows/ci.yml", "main.py", "data/digests.json"]:
             self.assertEqual(costs(diff(path), files), [], path)
-        for path in ["quality/enforce.py", ".github/workflows/quality.yml", "src/openai_call.py"]:
+        for path in ["quality/enforce.py", ".github/workflows/recheck-quality.yml", "src/openai_call.py"]:
             self.assertTrue(costs(diff("docs/guide.md") + diff(path), files), path)
 
     def test_missing_evidence(self):
@@ -45,6 +45,7 @@ class EnforcementTests(unittest.TestCase):
 
     @patch("enforce.send", return_value={"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "pr"}}}})
     @patch("enforce.api")
+    @patch("enforce.merge_rules", new=lambda *args: [])
     @patch("enforce.inspect_tree")
     @patch("enforce.current")
     def test_merge_guards(self, current, tree, api, send):

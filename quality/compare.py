@@ -6,7 +6,7 @@ import re
 
 from lesson_proof import lesson_issue, selected
 from measure import git, digest
-from routine import additions, corpora_retained, flagged, patch, spending, tests_retained
+from routine import additions, corpora_retained, flagged, merge_rules, patch, spending, tests_retained
 from plan import LESSONS, POLICY, ROOT, plan
 
 
@@ -118,6 +118,7 @@ def compare(base, head, candidate, a, b):
     scope["cost"] = spending(base, candidate, POLICY["cost"], git)
     scope["owner_review"] = bool(scope["cost"])
     scope["within_budget"] = [] if scope["cost"] else flagged(base, candidate, POLICY["cost"], git)
+    scope["merge_rules"] = merge_rules(base, candidate, git)
     issue = lesson_issue(paths, touched, added, a, b) if number else None
     retained = tests_retained(patch(base, candidate, git), deleted) and corpora_retained(
         base, candidate, git) and issue is None

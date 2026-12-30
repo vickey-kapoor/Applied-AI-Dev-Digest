@@ -89,10 +89,12 @@ def test_runner_annotation_is_not_a_runner_change(assess):
                 "push", "pull_request"
             ),
         ),
-        (
-            ".github/workflows/quality.yml",
+        pytest.param(
+            ".github/workflows/recheck-quality.yml",
             WORKFLOW,
             WORKFLOW.replace("ubuntu-latest", "ubuntu-latest # note"),
+            # The evidence compares cases by name, so this one keeps its first name.
+            id=".github/workflows/quality.yml-before17-after17",
         ),
     ],
 )

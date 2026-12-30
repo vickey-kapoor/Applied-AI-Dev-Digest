@@ -238,6 +238,7 @@ def test_docs_success_needs_live_ci_even_when_auto_merge_is_off(monkeypatch):
     record = dict(history.receipt(report), run=18, attempt=2)
     monkeypatch.setattr(enforce, "current", Mock(return_value={}))
     monkeypatch.setattr(enforce, "inspect_tree", Mock(return_value=False))
+    monkeypatch.setattr(enforce, "merge_rules", Mock(return_value=[]))
     send = Mock()
     monkeypatch.setattr(enforce, "send", send)
     rules = [

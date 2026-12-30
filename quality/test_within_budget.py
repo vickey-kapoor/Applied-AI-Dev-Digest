@@ -136,14 +136,14 @@ def test_changes_bounded_by_the_caps_need_no_owner(trees, after):
         {"src/model_budget.py": TREE["src/model_budget.py"] + "APPROVED_DAILY = 7\n"},
         {"src/kv_client.py": ("None", "'{}'")},
         {"src/openai_call.py": ("**sent)", "n=5, **sent)")},
-        {"quality/policy.json": "{}\n"},
+        {"quality/owner_files.json": "[]\n"},
         {"quality/within_budget.py": "x = 1\n"},
         {"quality/routine.py": "x = 1\n"},
         {"quality/enforce.py": "x = 1\n"},
-        {"quality/reviews.py": "x = 1\n"},
+        {"quality/trusted.py": "x = 1\n"},
         {".github/workflows/approve-cost.yml": "on: push\n"},
         # A bounded change cannot carry one of those along.
-        {ADAPTER: ("20", "60"), "quality/reviews.py": "x = 1\n"},
+        {ADAPTER: ("20", "60"), "quality/trusted.py": "x = 1\n"},
         {ADAPTER: ("20", "60"), "src/kv_client.py": ("None", "'{}'")},
         {ADAPTER: ("20", "60"), NOON: ("16000", "32000")},
         # The noon digest is not metered, and neither is what feeds it.
@@ -429,13 +429,19 @@ def test_everything_that_decides_an_approval_needs_the_owner():
         "archive",
         "routine",
         "within_budget",
-        "reviews",
-        "report",
-        "measure",
+        "cost_equivalence",
+        "pins",
         "plan",
+        "trusted",
     )
     needed = {f"quality/{name}.py" for name in names} | {
         "src/model_budget.py",
         "src/kv_client.py",
+        "src/openai_call.py",
+        "evals/run_eval.py",
+        "quality/owner_files.json",
+        ".github/workflows/approve-cost.yml",
+        ".github/workflows/archive-quality.yml",
+        ".github/workflows/recheck-quality.yml",
     }
-    assert needed <= set(json.loads((ROOT / "quality/policy.json").read_text())["cost"])
+    assert needed <= set(json.loads((ROOT / "quality/owner_files.json").read_text()))

@@ -36,7 +36,7 @@ For each confirmed defect, add a lesson to `quality/lessons.json` with the PR, f
 
 Use concise, imperative commit subjects such as `Preserve pending sources`. A prefix like `fix(phase4):` is optional. Describe expected behavior and verification results in the PR. JSON contracts are optional. See [PR checks](quality/README.md) for `Python tests` and `verified-quality`.
 
-PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review, except a change that `quality/within_budget.py` proves stays under the caps the owner approved, $0.70 a day and $7 a month. Such a change may raise actual spending up to those caps. Changes to the caps, the meter or the approval code always need the owner. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions.
+PRs merge on their own once the required checks pass. Leave anything that can change spending to owner review, except a change that `quality/within_budget.py` proves stays under the caps the owner approved, $0.70 a day and $7 a month. Such a change may raise actual spending up to those caps. Changes to the caps, the meter or the approval code, listed in `quality/owner_files.json`, always need the owner. Changes to other merge rules merge without them and are announced in Telegram, so say plainly in the PR what a rule change loosens. Cover every other change with automated tests, including policy, infrastructure, production behavior, migrations and permissions.
 
 Stop remediation on the third distinct failed revision and report outstanding evidence to the owner. Repeat failures on the same revision count once. Report-only results never authorize merging.
 

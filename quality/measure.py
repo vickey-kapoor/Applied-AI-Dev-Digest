@@ -14,10 +14,7 @@ import xml.etree.ElementTree as ET
 
 import correction
 from plan import ROOT
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+from trusted import git
 
 
 def digest(path):

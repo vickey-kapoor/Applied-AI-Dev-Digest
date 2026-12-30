@@ -32,8 +32,11 @@ _MAX_ITEMS = 100
 _PAPERS_PER_DAY = 100  # The API returns 50 by default and rejects more than 100.
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
-_MAX_RELEASE_PAGE_BYTES = 12_000_000
+_MAX_RELEASE_PAGE_BYTES = 32_000_000
 _MAX_RELEASE_LISTING_BYTES = 256_000_000
+# A listing longer than this is not read to its end. See _passed_the_window.
+_LONG_RELEASE_LISTING_PAGES = 10
+_RELEASE_ORDER_MARGIN = timedelta(days=90)
 _PRODUCTION_RELEASES_TOKEN_ENV = "DIGEST_GITHUB_RELEASES_TOKEN"
 _RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
@@ -115,12 +118,33 @@ def _validate_release_url(url: str, repo: str, expected_page: int) -> None:
         raise ValueError("Invalid GitHub release pagination URL")
 
 
+def _passed_the_window(created: list[object], start: datetime) -> bool:
+    """Say whether a long listing has gone far enough back to stop reading.
+
+    A repository that releases several times a day has thousands of releases,
+    too much to read on every run. GitHub lists the newest creation first, but
+    does not promise it, so this checks every release read. A release can be
+    published after it was created. The margin allows for that: only one created
+    more than 90 days before the window and published inside it would be missed.
+    """
+    if len(created) < _LONG_RELEASE_LISTING_PAGES * _RELEASES_PER_PAGE or not all(
+        isinstance(stamp, str) for stamp in created
+    ):
+        return False
+    times = [_published(stamp) for stamp in created]
+    return (
+        times == sorted(times, reverse=True)
+        and times[-_RELEASES_PER_PAGE] < start - _RELEASE_ORDER_MARGIN
+    )
+
+
 def _github_release_rows(repo: str, start: datetime) -> list[dict]:
-    """Read the complete, bounded public release listing without redirects.
+    """Read every release in the window from the bounded public listing.
 
     GitHub does not guarantee `published_at` ordering. Every page is read
-    until the API says there is no next page; hitting a safety bound or an
-    ambiguous pagination response is an incomplete source, never a success.
+    until the API says there is no next page, or until a long listing is proven
+    to be far past the window. Hitting a safety bound or an ambiguous pagination
+    response is an incomplete source, never a success.
     """
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
@@ -136,6 +160,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     rows: list[dict] = []
+    created: list[object] = []
     total_bytes = 0
     for page in range(1, _MAX_RELEASE_PAGES + 1):
         url = _release_page_url(repo, page)
@@ -178,6 +203,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise ValueError("Missing release status")
                 if published >= start:
                     rows.append(row)
+            created.extend(row.get("created_at") for row in batch)
             links = getattr(response, "links", {})
             if not isinstance(links, dict):
                 raise ValueError("Invalid GitHub release pagination")
@@ -194,6 +220,8 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
             ):
                 raise ValueError("Invalid GitHub release pagination")
             _validate_release_url(next_link["url"], repo, page + 1)
+            if _passed_the_window(created, start):
+                return rows
         finally:
             response.close()
     raise ValueError("GitHub release listing exceeds page limit")

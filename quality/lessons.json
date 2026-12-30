@@ -1139,5 +1139,16 @@
     "observation": "A merge between preparation and delivery could change how the brief renders, so delivery refused it.",
     "invariant": "Deliver with the merged commit that prepared the brief.",
     "test": "test_a_later_merge_does_not_change_the_delivery_code"
+  },
+  {
+    "id": "189-long-release-listing",
+    "pr": 189,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "efc02c8b2cb41614f5fc1edfc4b4ca2def5747ab",
+    "corrected": "0e9e3b6603b4c9b8e835d899d3d5620550c6b6bc",
+    "observation": "A repository with thousands of releases exceeded the listing limits on every run, so its source always failed and a quiet morning could not be confirmed.",
+    "invariant": "Stop a long release listing early only when every release read is in creation order and a whole page is over 90 days older than the window; otherwise read on and fail closed at the limits.",
+    "test": "test_a_long_history_is_confirmed_without_reading_all_of_it"
   }
 ]

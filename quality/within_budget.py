@@ -7,6 +7,7 @@ both Git trees. Anything it cannot prove stays with the owner.
 """
 
 import ast
+import builtins
 import re
 from functools import lru_cache
 
@@ -293,6 +294,139 @@ def survey(ref, git):
     return unmetered, exposed
 
 
+# Words that name the client, and calls that read every field of its holder.
+CLIENT = re.compile(r"client|openai|^astuple$|^asdict$|^fields$", re.IGNORECASE)
+
+PLAIN = re.compile(r"(?:str|int|float|bool)(?: \| None)?")
+
+
+def _client_uses(sources):
+    """Every way that application code outside the seam passes a client on."""
+    found = set()
+    for name, source in sources.items():
+        if name == SEAM:
+            continue
+        tree, notes, parents = ast.parse(source), set(), {}
+        for node in ast.walk(tree):
+            for field, value in ast.iter_fields(node):
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        parents[child] = (node, field)
+            for part in (
+                getattr(node, "annotation", None),
+                getattr(node, "returns", None),
+            ):
+                if part is not None:
+                    notes.update(ast.walk(part))
+        for node in ast.walk(tree):
+            word = (
+                getattr(node, "id", None)
+                or getattr(node, "attr", None)
+                or (node.value if isinstance(node, ast.Constant) else None)
+            )
+            # Prose is not a name. `getattr` reads one from a plain string.
+            if node in notes or not (isinstance(word, str) and word.isidentifier()):
+                continue
+            if not CLIENT.search(word):
+                continue
+            parent, field = parents[node]
+            while field == "func" or isinstance(parent, ast.Attribute):
+                node = parent  # What a client's method returns may be a client.
+                parent, field = parents[node]
+            if isinstance(parent, ast.Call):
+                place = parent.args.index(node)
+                found.add((name, word, ast.unparse(parent.func), place))
+            elif isinstance(parent, ast.keyword):
+                call = parents[parent][0]
+                target = ast.unparse(getattr(call, "func", call))
+                found.add((name, word, target, parent.arg))
+            else:
+                found.add((name, word, ast.unparse(parent), field))
+    return found
+
+
+def _downstream(tree):
+    """The seam without details that cannot decide which client a call uses.
+
+    Those are docstrings, fixed options given to the application functions that
+    it calls, and optional parameters of plain types that it only hands to them.
+    """
+    tree = ast.parse(ast.unparse(tree))
+    helpers, taken = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            names = {alias.asname or alias.name for alias in node.names}
+            taken |= names
+            module = getattr(node, "module", None) or ""
+            if module.startswith("src.") and module != METER:
+                helpers |= names
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            taken.add(node.name)
+            if ast.get_docstring(node, clean=False) is not None:
+                node.body = node.body[1:] or [ast.Pass()]
+    taken |= set(dir(builtins))
+    options = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            target = node.func
+            if ast.unparse(target) == "partial" and node.args:
+                target = node.args[0]
+            if isinstance(target, ast.Name) and target.id in helpers:
+                options.append(node)
+    for call in options:
+        call.keywords = [
+            k for k in call.keywords if not isinstance(k.value, ast.Constant)
+        ]
+    handed = [
+        k for call in options for k in call.keywords if isinstance(k.value, ast.Name)
+    ]
+    only = {id(k.value) for k in handed}
+    used = {
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and id(node) not in only
+    }
+    dropped = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == SEAM_ENTRY:
+            kept = []
+            for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
+                kind = ast.unparse(arg.annotation) if arg.annotation else ""
+                if (
+                    PLAIN.fullmatch(kind)
+                    and isinstance(default, ast.Constant)
+                    and arg.arg not in used | taken
+                ):
+                    dropped.add(arg.arg)
+                else:
+                    kept.append((arg, default))
+            node.args.kwonlyargs = [arg for arg, _ in kept]
+            node.args.kw_defaults = [default for _, default in kept]
+            inside = {id(child) for child in ast.walk(node)}
+            for call in options:
+                if id(call) in inside:
+                    call.keywords = [
+                        k
+                        for k in call.keywords
+                        if not (isinstance(k.value, ast.Name) and k.value.id in dropped)
+                    ]
+    return ast.dump(tree), dropped
+
+
+def _seam_kept(base, head, git):
+    """Whether requests still reach the meter as they did before."""
+    before, after = (_seam(git("show", f"{ref}:{SEAM_PATH}")) for ref in (base, head))
+    if ast.dump(before) == ast.dump(after):
+        return True
+    (old, _), (new, options) = _downstream(before), _downstream(after)
+    if old != new:
+        return False
+    # A caller could hand its own client to an option, so none may be passed anew.
+    return not options or (
+        _client_uses(_sources(head, git)[0]) <= _client_uses(_sources(base, git)[0])
+    )
+
+
 def _seam(source):
     """The seam's code with its two sizes blanked out."""
     tree = ast.parse(source)
@@ -307,7 +441,7 @@ def _seam(source):
             and node.value.value > 0
         ):
             node.value = ast.Constant(0)
-    return ast.dump(tree)
+    return tree
 
 
 def meter_loosened(base, head, git):
@@ -324,9 +458,7 @@ def meter_loosened(base, head, git):
         f"{name.replace('.', '/')}.py: paid calls outside the spending meter"
         for name in sorted(after - before)
     ]
-    if _seam(git("show", f"{base}:{SEAM_PATH}")) != _seam(
-        git("show", f"{head}:{SEAM_PATH}")
-    ):
+    if not _seam_kept(base, head, git):
         found.append(f"{SEAM_PATH}: how requests reach the spending meter")
     return found
 

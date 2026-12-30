@@ -12,7 +12,7 @@ TEST = re.compile(r"tests/(?:[a-zA-Z_]\w*/)*test_[a-zA-Z0-9_]+\.py")
 SPEND = re.compile(
     r"\bOPENAI_(?!CHANGELOG)|LIVE_OPENAI|ANTHROPIC_API|API_KEY|\b(?:OpenAI|Anthropic)\(|\b(?:call_json|summarize_release|rank_\w+)\(|"
     r"api\.(?:openai|anthropic)\.com|chat\.completions|max_(?:output_|completion_)?tokens|"
-    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|sanitize_prompt_text|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|"
+    r"reasoning_effort|\bgpt-\d|BUDGET|ATTEMPTS\b|model_budget|sanitize_prompt_text|DIGEST_MAX_RESULTS|MAX_LIVE_|max_retries|model-budget|(?i:flush(?:db|all))|"
     r"max_budget_usd|confirm.paid|"
     # The morning digest's candidate limit and meter.
     r"(?i:assessment_limit)|require_budget|\bModelBudget\("
@@ -146,7 +146,7 @@ def patch(base, head, git, *only):
 
 def flagged(base, head, files, git):
     """Every change that touches spending, whether or not the caps bound it."""
-    from cost_equivalence import equivalent
+    from cost_equivalence import equivalent, paid_jobs_same
     from within_budget import meter_loosened
 
     diff = patch(base, head, git)
@@ -157,6 +157,9 @@ def flagged(base, head, files, git):
                 paid.add(path)
         found = git("grep", "-lE", MODEL_CALL, ref, "--", "src", "main.py", "preview.py")
         models.update(line.removeprefix(ref + ":") for line in found.splitlines())
+    # Beside a paid job, one that can neither use nor affect the key costs nothing.
+    edited = {path for path, _, _ in changes(diff)}
+    paid -= {path for path in paid & edited if paid_jobs_same(base, head, path, git)}
     reasons = [
         reason
         for reason in costs(diff, files, paid, models)

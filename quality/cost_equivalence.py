@@ -8,6 +8,9 @@ import sys
 
 _SYSTEM_PYTHON = "/usr/bin/python3"
 _MAX_BYTES = 256 * 1024
+# A key, or a way to receive one without naming it.
+_PAID = re.compile(r"API_KEY|OPENAI|ANTHROPIC|\binherit\b|\bsecrets\b(?!\.\w)", re.I)
+_SHARED = re.compile(r"artifact|cache", re.I)
 _RUNNER = re.compile(r" +runs-on: +ubuntu-latest(?: +#[ -~]*)? *")
 
 
@@ -37,44 +40,91 @@ def _syntax(source):
     return ast.dump(tree, include_attributes=False)
 
 
-def _runner_lines(source):
+def _mapping(node):
+    import yaml
+
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError("Expected a mapping")
+    pairs = {}
+    for key, value in node.value:
+        if (
+            not isinstance(key, yaml.ScalarNode)
+            or key.value in pairs
+            or key.value == "<<"
+        ):
+            raise ValueError("Ambiguous workflow keys")
+        pairs[key.value] = value
+    return pairs
+
+
+def _workflow(source):
     # Only inspect nodes. No constructors, tags or alias expansion from a PR.
     import yaml
 
     # Source marks must agree with the byte-for-byte checks below.
     if any(ch in source for ch in "\r\x85\u2028\u2029"):
         raise ValueError("Ambiguous workflow line breaks")
-
-    def mapping(node):
-        if not isinstance(node, yaml.MappingNode):
-            raise ValueError("Expected a mapping")
-        pairs = {}
-        for key, value in node.value:
-            if (
-                not isinstance(key, yaml.ScalarNode)
-                or key.value in pairs
-                or key.value == "<<"
-            ):
-                raise ValueError("Ambiguous workflow keys")
-            pairs[key.value] = value
-        return pairs
-
     try:
         if any(
             isinstance(t, (yaml.AnchorToken, yaml.AliasToken, yaml.TagToken))
             for t in yaml.scan(source, Loader=yaml.BaseLoader)
         ):
             raise ValueError("Only plain workflows can be compared")
-        root = yaml.compose(source, Loader=yaml.BaseLoader)
-        jobs = mapping(mapping(root).get("jobs"))
-        lines = set()
-        for job in jobs.values():
-            runner = mapping(job).get("runs-on")
-            if isinstance(runner, yaml.ScalarNode) and runner.value == "ubuntu-latest":
-                lines.add(runner.start_mark.line)
-        return lines
+        root = _mapping(yaml.compose(source, Loader=yaml.BaseLoader))
+        return root, {k: _mapping(v) for k, v in _mapping(root.get("jobs")).items()}
     except yaml.YAMLError as error:
         raise ValueError("Unrecognized workflow") from error
+
+
+def _runner_lines(source):
+    import yaml
+
+    lines = set()
+    for job in _workflow(source)[1].values():
+        runner = job.get("runs-on")
+        if isinstance(runner, yaml.ScalarNode) and runner.value == "ubuntu-latest":
+            lines.add(runner.start_mark.line)
+    return lines
+
+
+def _plain(value):
+    """One comparable value for a node. Quotes can change a scalar's type."""
+    import yaml
+
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, yaml.MappingNode):
+        return _plain(_mapping(value))
+    if isinstance(value, yaml.SequenceNode):
+        return [_plain(item) for item in value.value]
+    return (value.value, value.style in ("'", '"'))
+
+
+def _paid_part(source):
+    """A workflow without the jobs that can neither hold nor feed a paid key."""
+    root, jobs = _workflow(source)
+    top = _plain({key: value for key, value in root.items() if key != "jobs"})
+    jobs = _plain(jobs)
+    if _PAID.search(str(top)):
+        return top, jobs
+    paid = [
+        name for name, job in jobs.items() if "uses" in job or _PAID.search(str(job))
+    ]
+    kept = {}
+    while paid:
+        name = paid.pop()
+        if name in kept:
+            continue
+        kept[name] = jobs[name]
+        if _SHARED.search(str(jobs[name])):
+            return top, jobs  # Files can arrive from a job that it does not name.
+        needs = jobs[name].get("needs", [])
+        paid += [need for need, _ in (needs if isinstance(needs, list) else [needs])]
+    return top, kept
+
+
+def _paid_jobs_same(before, after):
+    return _paid_part(before) == _paid_part(after)
 
 
 def _runner_comments(before, after):
@@ -95,28 +145,42 @@ def _runner_comments(before, after):
     )
 
 
+def _workflows(check, before, after):
+    """Run one comparison where PyYAML is installed."""
+    try:
+        return _CHECKS[check](before, after)
+    except ImportError:
+        # The Ubuntu controller may run outside the tools environment.
+        # Pass only data to this trusted file in isolated system Python.
+        reply = subprocess.check_output(
+            [_SYSTEM_PYTHON, "-I", __file__],
+            input=json.dumps([check, before, after]).encode(),
+            env={},
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+        )
+        return reply == b"verified\n"
+
+
 def equivalent(base, head, path, git):
     """Keep the original spending decision unless equivalence is proven."""
+    return _proven("runner", base, head, path, git)
+
+
+def paid_jobs_same(base, head, path, git):
+    """Whether every job that can use or affect a paid key is unchanged."""
+    return path.startswith(".github/workflows/") and _proven(
+        "paid", base, head, path, git
+    )
+
+
+def _proven(check, base, head, path, git):
     if not re.fullmatch(r"[\w./-]+", path, re.ASCII):
         return False
     try:
         before, after = (_source(ref, path, git) for ref in (base, head))
         if path.startswith(".github/workflows/"):
-            try:
-                return _runner_comments(before, after)
-            except ImportError:
-                # The Ubuntu controller may run outside the tools environment.
-                # Pass only data to this trusted file in isolated system Python.
-                return (
-                    subprocess.check_output(
-                        [_SYSTEM_PYTHON, "-I", __file__],
-                        input=json.dumps([before, after]).encode(),
-                        env={},
-                        stderr=subprocess.DEVNULL,
-                        timeout=4,
-                    )
-                    == b"verified\n"
-                )
+            return _workflows(check, before, after)
         return path.endswith(".py") and _syntax(before) == _syntax(after)
     except (
         ImportError,
@@ -130,6 +194,10 @@ def equivalent(base, head, path, git):
         return False
 
 
+_CHECKS = {"runner": _runner_comments, "paid": _paid_jobs_same}
+
+
 if __name__ == "__main__":
-    if _runner_comments(*json.load(sys.stdin)):
+    chosen, *sources = json.load(sys.stdin)
+    if _CHECKS[chosen](*sources):
         print("verified")

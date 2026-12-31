@@ -424,6 +424,9 @@ def _plain_options(options, sources):
 # Ways to use the database that leave every record they did not name alone. A
 # module that names the spending record is flagged by its own changed line.
 STORE = "src.kv_client"
+REACHES_STORE = re.compile(
+    r"KV_|REDIS|UPSTASH|\bsrc[./]|(?<![\w-])python[\d.]*(?![\w-])", re.IGNORECASE
+)
 STORE_SAFE = {
     *("kv_configured", "kv_get", "kv_get_raw", "kv_set_if_absent"),
     *("kv_compare_and_set", "kv_compare_and_set_keep_ttl"),
@@ -450,8 +453,37 @@ def keeps_record(started, ref, git):
     for name in loaded - {STORE}:
         tree = trees[name]
         _loads(tree, hidden, {module.split(".")[0] for module in modules})
-        if any(re.search(r"KV_|REDIS|UPSTASH", t, re.I) for t in _strings(tree)):
-            return False
+        # Prose may name a program. Other text could address or start one.
+        prose = {
+            id(node.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        }
+        named = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and id(node) not in prose:
+                if isinstance(node.value, str) and REACHES_STORE.search(node.value):
+                    return False
+            # A setting may be read by its name only, not searched for or passed on.
+            elif isinstance(node, ast.Call) and ast.unparse(node.func) in (
+                "os.getenv",
+                "os.environ.get",
+            ):
+                if not (node.args and isinstance(node.args[0], ast.Constant)):
+                    return False
+                named.update(id(child) for child in ast.walk(node.func))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name | ast.Attribute) and id(node) not in named:
+                word = node.id if isinstance(node, ast.Name) else node.attr
+                if word in ("environ", "environb", "getenv", "executable"):
+                    return False
+            elif isinstance(node, ast.alias) and node.name in (
+                "environ",
+                "environb",
+                "getenv",
+                "executable",
+            ):
+                return False
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 if any(alias.name == STORE for alias in node.names):

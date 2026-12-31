@@ -1174,6 +1174,17 @@
     "test": "test_a_day_that_has_not_opened_yet_is_empty"
   },
   {
+    "id": "193-overlong-draft-rewrite",
+    "pr": 193,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "ed75d468c63a151748e3fcd9c52474f991bc6c70",
+    "corrected": "dffb63435801e74eee9b2c29242137c6e9320ed2",
+    "observation": "On the first trial morning both paid drafts were over the 300-word limit, and one overlong draft ended the whole preparation without a brief.",
+    "invariant": "Send a draft of up to twice the word limit back to the model once with its length, hold the rewrite to the same fact and length checks, and never cut the text.",
+    "test": "test_a_long_draft_is_shortened_once_and_accepted"
+  },
+  {
     "id": "188-cost-notes",
     "pr": 188,
     "area": "governance",

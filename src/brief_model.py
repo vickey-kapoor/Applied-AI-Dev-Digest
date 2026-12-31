@@ -15,28 +15,54 @@ from src.constants import (
     OPENAI_MODEL_SUMMARY,
     OPENAI_REASONING_EFFORT,
 )
+from src.failure_notes import note
 from src.openai_call import call_json, json_schema_format, reply_text, unique_fields
 from src.prepare_snapshot import PreparationEvidence
 from src.editorial_scope import BRIEF_NAMES
-from src.prepared_brief import DRAFT_FIELDS, MAX_BRIEF_WORDS, TARGET_WORDS
+from src.prepared_brief import (
+    DRAFT_FIELDS,
+    MAX_BRIEF_WORDS,
+    TARGET_WORDS,
+    OverlongBriefError,
+    render_brief,
+)
+
+# Asked of a rewrite. Labels and the link add about 20 words to the fields.
+REWRITE_WORDS = 200
+# A draft past twice the limit ignored the request altogether. It fails at once.
+_MOST_WORDS_TO_REWRITE = 2 * MAX_BRIEF_WORDS
+_DRAFT_CHARS = 8_000
+
+
+def _overrun(draft: dict[str, str]) -> OverlongBriefError | None:
+    """Return why this draft is too long to send, if a rewrite could fix it."""
+    try:
+        render_brief({field: value.strip() for field, value in draft.items()})
+    except OverlongBriefError as error:
+        return error if error.words <= _MOST_WORDS_TO_REWRITE else None
+    return None
 
 
 def draft_candidate(
-    client: OpenAI, source: PreparationEvidence, *, v2: bool = False
+    client: OpenAI,
+    source: PreparationEvidence,
+    *,
+    v2: bool = False,
+    shorten: bool = False,
 ) -> dict[str, str]:
-    """Draft six narrative fields and attach the source URL in trusted code."""
+    """Draft six narrative fields and attach the source URL in trusted code.
+
+    With `shorten`, a draft too long to send goes back to the model once, with
+    its word count. That is one more paid request. The caller checks the reply's
+    facts and length as it would a first draft, and nothing here cuts text.
+    """
     excerpt = sanitize_prompt_text(source.text, 8_000)
     if not excerpt.strip():
         raise ValueError("Cannot draft without source evidence")
-    block = untrusted_block("EVIDENCE", excerpt, new_block_nonce())
+    nonce = new_block_nonce()
+    block = untrusted_block("EVIDENCE", excerpt, nonce)
 
     fields = {key: BRIEF_NAMES[key] if v2 else key for key in DRAFT_FIELDS}
-    schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": list(fields.values()),
-        "properties": {name: {"type": "string"} for name in fields.values()},
-    }
     prompt = f"""Draft a brief for an applied AI engineer about one development.
 
 Return a JSON object with exactly these text fields:
@@ -61,6 +87,52 @@ implication will cause the draft to be rejected by the verifier.
 
 {block}
 """
+    draft = _request_draft(client, source, prompt, fields, v2=v2)
+    overrun = _overrun(draft) if shorten else None
+    if overrun is None:
+        return draft
+    note(overrun, "First draft, sent back to be shortened")
+    earlier = json.dumps(
+        {name: draft[key] for key, name in fields.items()}, ensure_ascii=False
+    )
+    draft_block = untrusted_block(
+        "DRAFT", sanitize_prompt_text(earlier, _DRAFT_CHARS), nonce
+    )
+    return _request_draft(
+        client,
+        source,
+        f"""{prompt}
+A first draft of this brief was rejected for its length. With its section labels
+and link it has {overrun.words} words. The draft is in the block below. It was
+generated from the evidence, so the rule above covers it too.
+
+{draft_block}
+
+Write the brief again in the same JSON format, in at most {REWRITE_WORDS} words across all
+fields. Count them before you reply. Keep the most important facts and drop whole
+details rather than the qualifications of those you keep. Add nothing that the
+evidence does not state.
+""",
+        fields,
+        v2=v2,
+    )
+
+
+def _request_draft(
+    client: OpenAI,
+    source: PreparationEvidence,
+    prompt: str,
+    fields: dict[str, str],
+    *,
+    v2: bool,
+) -> dict[str, str]:
+    """Send one drafting request and return its validated fields."""
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": list(fields.values()),
+        "properties": {name: {"type": "string"} for name in fields.values()},
+    }
     response = call_json(
         client,
         model=OPENAI_MODEL_SUMMARY,

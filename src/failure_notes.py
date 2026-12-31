@@ -1,7 +1,7 @@
 """Remember why a stage failed, in words that are safe for a public log.
 
-A note names the error's type, an HTTP status when there is one, and the lines of
-this repository that raised it. It never holds the error's message, because a
+A note names the error's type, an HTTP status or a brief's word count when there is
+one, and the lines of this repository that raised it. It never holds the error's message, because a
 message can carry a URL with a token, source text or a model reply.
 """
 
@@ -28,6 +28,9 @@ def describe(error: BaseException) -> str:
     text = type(error).__name__
     if type(status) is int:
         text += f" {status}"
+    words = getattr(error, "words", None)
+    if type(words) is int:
+        text += f" ({words} words)"
     if frames:
         text += f" at {' > '.join(frames[-_FRAMES:])}"
     if error.__cause__ is not None:

@@ -1,6 +1,19 @@
 {
   "digests": [
     {
+      "date": "2026-12-31",
+      "local_date": "2026-12-31",
+      "run_at": "2026-12-31T18:04:17.715759Z",
+      "top_paper_id": "a963196e-5c7d-57c6-b0e3-3b9fcb9b10ae",
+      "papers_fetched": 12,
+      "telegram_sent": true,
+      "workflow_run_id": "52996341670",
+      "top_title": "llama.cpp v1.3.0 released",
+      "top_url": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0",
+      "pick_reason": "The llama.cpp release ships concrete memory-management and serving capabilities that engineers can evaluate immediately for their own deployments.",
+      "delivery_status": "delivered"
+    },
+    {
       "date": "2026-12-30",
       "local_date": "2026-12-30",
       "run_at": "2026-12-30T18:03:49.253490Z",
@@ -750,14 +763,6 @@
       "papers_fetched": 7,
       "telegram_sent": true,
       "workflow_run_id": "36930185274"
-    },
-    {
-      "date": "2026-09-30",
-      "run_at": "2026-09-30T18:56:35.814600Z",
-      "top_paper_id": "f56d0d5e-11fa-50ee-bb6c-ca46bf5968cd",
-      "papers_fetched": 6,
-      "telegram_sent": true,
-      "workflow_run_id": "36762099509"
     }
   ]
 }

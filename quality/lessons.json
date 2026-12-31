@@ -1172,5 +1172,17 @@
     "observation": "Hugging Face refuses the current UTC date until it opens that day's list, so every collection soon after midnight UTC failed the papers source.",
     "invariant": "Treat a refused paper day as empty only when it is the newest one asked for and the refusal names the day before as the latest accepted; fail the source on any other refusal.",
     "test": "test_a_day_that_has_not_opened_yet_is_empty"
+  },
+  {
+    "id": "188-cost-reach",
+    "pr": 188,
+    "area": "governance",
+    "requirement": "G1",
+    "related": "153-owner-scope",
+    "failed": "ed75d468c63a151748e3fcd9c52474f991bc6c70",
+    "corrected": "b02f028ccb5ecec7026ec0e3a651947dff57a9e6",
+    "observation": "A change that added no AI spending waited for the owner, because every line of a workflow with a paid key and every edit to the metered entry counted as cost.",
+    "invariant": "Extend 153-owner-scope. Clear a job beside a paid one only when the paid jobs are unchanged and it cannot erase the spending record. Clear an option of the metered entry only when every caller gives it plain text.",
+    "test": "test_a_job_that_cannot_reach_the_paid_key_is_free"
   }
 ]

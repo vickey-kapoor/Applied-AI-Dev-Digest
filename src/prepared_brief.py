@@ -31,6 +31,14 @@ class UnsupportedBriefError(ValueError):
     """A structured draft lacks support for required claims or its source."""
 
 
+class OverlongBriefError(ValueError):
+    """A brief is too long to send. `words` is safe to show in a public log."""
+
+    def __init__(self, message: str, words: int) -> None:
+        super().__init__(message)
+        self.words = words
+
+
 @dataclass(frozen=True)
 class PreparedBrief:
     """Exact Markdown payload and the immutable primary evidence it cites."""
@@ -111,9 +119,13 @@ def render_brief(brief: dict[str, str]) -> str:
     payload = "\n\n".join(
         f"*{label}*\n{_escape_markdown(brief[field])}" for field, label in _SECTIONS
     )
-    if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
-        raise ValueError("Prepared brief exceeds Telegram's single-message limit")
     words = len(payload.split())
+    if len(payload) > TELEGRAM_MAX_MESSAGE_LENGTH:
+        raise OverlongBriefError(
+            "Prepared brief exceeds Telegram's single-message limit", words
+        )
     if words > MAX_BRIEF_WORDS:
-        raise ValueError(f"Prepared brief has {words} words, over {MAX_BRIEF_WORDS}")
+        raise OverlongBriefError(
+            f"Prepared brief has {words} words, over {MAX_BRIEF_WORDS}", words
+        )
     return payload

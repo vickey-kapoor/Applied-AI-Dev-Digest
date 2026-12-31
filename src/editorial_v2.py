@@ -116,7 +116,7 @@ def run_editorial_preparation(
         clock=clock,
         read_delivered_identities=read_delivered_identities,
         assess=partial(assess_in_batches, assessor),
-        draft=partial(draft_candidate, drafter, v2=True),
+        draft=partial(draft_candidate, drafter, v2=True, shorten=True),
         assessment_limit=ASSESSMENT_LIMIT,
         read_usage=None if budget is None else budget.usage,
         code_commit=code_commit,

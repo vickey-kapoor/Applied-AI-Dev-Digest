@@ -32,9 +32,10 @@ from src.recovery_lease import RecoveryLease, claim_recovery, release_recovery
 from src.shadow_recovery import ShadowRecoveryAdapters, run_recovery
 from src.shadow_recovery_dispatch import _state
 
-# One attempt makes at most two assessment and two drafting calls. The lease also
-# covers reading a full pool from Redis and the archive. Recovery's lease never
-# passes its own cutoff.
+# One attempt makes at most two assessment and four drafting calls: two stories,
+# each with one rewrite when its draft is too long. The lease also covers
+# reading a full pool from Redis and the archive. Recovery's lease never passes its
+# own cutoff.
 MODEL_TIMEOUT_SECONDS = 180.0
 PREPARE_LEASE = timedelta(minutes=25)
 RECOVER_LEASE = timedelta(minutes=25)

@@ -294,8 +294,19 @@ def survey(ref, git):
 
 
 def _seam(source):
-    """The seam's code with its two sizes blanked out."""
+    """The seam's code without docstrings and with its two sizes blanked out."""
     tree = ast.parse(source)
+    if "__doc__" not in source:  # Code that reads a docstring depends on it.
+        for node in ast.walk(tree):
+            if isinstance(
+                node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+            ) and isinstance(ast.get_docstring(node, clean=False), str):
+                node.body[0] = ast.Pass()
+            # One without a docstring must look the same as one that gains it.
+            elif isinstance(
+                node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef | ast.Module
+            ):
+                node.body.insert(0, ast.Pass())
     for node in tree.body:
         if (
             isinstance(node, ast.Assign)

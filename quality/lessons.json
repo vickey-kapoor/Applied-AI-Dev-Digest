@@ -1183,5 +1183,16 @@
     "observation": "On the first trial morning both paid drafts were over the 300-word limit, and one overlong draft ended the whole preparation without a brief.",
     "invariant": "Send a draft of up to twice the word limit back to the model once with its length, hold the rewrite to the same fact and length checks, and never cut the text.",
     "test": "test_a_long_draft_is_shortened_once_and_accepted"
+  },
+  {
+    "id": "188-cost-notes",
+    "pr": 188,
+    "area": "governance",
+    "requirement": "G1",
+    "failed": "ed75d468c63a151748e3fcd9c52474f991bc6c70",
+    "corrected": "ed9d307f5112c4b8ed8d5123ddac6f6927299e08",
+    "observation": "A docstring in the file that connects requests to the spending meter, or a comment beside a database setting in a paid workflow, asked the owner for a cost approval.",
+    "invariant": "Extend 159-cost-syntax and 159-runner-comment. Clear only text that cannot run: docstrings in the metered entry's file, and workflow comments or layout when both files parse to the same values. Wider exemptions for new options, commands or jobs beside a paid one let spending past the owner.",
+    "test": "test_a_docstring_beside_the_meter_is_free"
   }
 ]

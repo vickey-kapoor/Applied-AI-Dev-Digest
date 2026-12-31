@@ -37,44 +37,68 @@ def _syntax(source):
     return ast.dump(tree, include_attributes=False)
 
 
-def _runner_lines(source):
+def _mapping(node):
+    import yaml
+
+    if not isinstance(node, yaml.MappingNode):
+        raise ValueError("Expected a mapping")
+    pairs = {}
+    for key, value in node.value:
+        if (
+            not isinstance(key, yaml.ScalarNode)
+            or key.value in pairs
+            or key.value == "<<"
+        ):
+            raise ValueError("Ambiguous workflow keys")
+        pairs[key.value] = value
+    return pairs
+
+
+def _root(source):
     # Only inspect nodes. No constructors, tags or alias expansion from a PR.
     import yaml
 
     # Source marks must agree with the byte-for-byte checks below.
     if any(ch in source for ch in "\r\x85\u2028\u2029"):
         raise ValueError("Ambiguous workflow line breaks")
-
-    def mapping(node):
-        if not isinstance(node, yaml.MappingNode):
-            raise ValueError("Expected a mapping")
-        pairs = {}
-        for key, value in node.value:
-            if (
-                not isinstance(key, yaml.ScalarNode)
-                or key.value in pairs
-                or key.value == "<<"
-            ):
-                raise ValueError("Ambiguous workflow keys")
-            pairs[key.value] = value
-        return pairs
-
     try:
         if any(
             isinstance(t, (yaml.AnchorToken, yaml.AliasToken, yaml.TagToken))
             for t in yaml.scan(source, Loader=yaml.BaseLoader)
         ):
             raise ValueError("Only plain workflows can be compared")
-        root = yaml.compose(source, Loader=yaml.BaseLoader)
-        jobs = mapping(mapping(root).get("jobs"))
-        lines = set()
-        for job in jobs.values():
-            runner = mapping(job).get("runs-on")
-            if isinstance(runner, yaml.ScalarNode) and runner.value == "ubuntu-latest":
-                lines.add(runner.start_mark.line)
-        return lines
+        return yaml.compose(source, Loader=yaml.BaseLoader)
     except yaml.YAMLError as error:
         raise ValueError("Unrecognized workflow") from error
+
+
+def _runner_lines(source):
+    import yaml
+
+    lines = set()
+    for job in _mapping(_mapping(_root(source)).get("jobs")).values():
+        runner = _mapping(job).get("runs-on")
+        if isinstance(runner, yaml.ScalarNode) and runner.value == "ubuntu-latest":
+            lines.add(runner.start_mark.line)
+    return lines
+
+
+def _values(node):
+    """Everything a workflow says, without its comments and layout."""
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        return [(key, _values(value)) for key, value in _mapping(node).items()]
+    if isinstance(node, yaml.SequenceNode):
+        return [_values(value) for value in node.value]
+    # Quotes can change the type of a value. A script keeps its own comments.
+    return (node.value, node.style)
+
+
+def _same_workflow(before, after):
+    old, new = (_root(source) for source in (before, after))
+    _mapping(old)
+    return _values(old) == _values(new)
 
 
 def _runner_comments(before, after):
@@ -95,6 +119,10 @@ def _runner_comments(before, after):
     )
 
 
+def _unchanged(before, after):
+    return _runner_comments(before, after) or _same_workflow(before, after)
+
+
 def equivalent(base, head, path, git):
     """Keep the original spending decision unless equivalence is proven."""
     if not re.fullmatch(r"[\w./-]+", path, re.ASCII):
@@ -103,7 +131,7 @@ def equivalent(base, head, path, git):
         before, after = (_source(ref, path, git) for ref in (base, head))
         if path.startswith(".github/workflows/"):
             try:
-                return _runner_comments(before, after)
+                return _unchanged(before, after)
             except ImportError:
                 # The Ubuntu controller may run outside the tools environment.
                 # Pass only data to this trusted file in isolated system Python.
@@ -131,5 +159,5 @@ def equivalent(base, head, path, git):
 
 
 if __name__ == "__main__":
-    if _runner_comments(*json.load(sys.stdin)):
+    if _unchanged(*json.load(sys.stdin)):
         print("verified")

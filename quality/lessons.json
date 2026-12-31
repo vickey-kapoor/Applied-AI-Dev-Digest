@@ -1161,5 +1161,16 @@
     "observation": "The public release listing of a repository with many attached files still exceeded the byte limit in a real collection, because its order could not be proven and it never stopped early.",
     "invariant": "Read a release listing over 24 MB again without its files, newest release creation first, and fail closed on any error, gap or wrong order.",
     "test": "test_a_heavy_listing_is_confirmed_without_its_files"
+  },
+  {
+    "id": "192-paper-day-not-open",
+    "pr": 192,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "6d9d323475d0252a8e1554cf3e8b143200edbb48",
+    "corrected": "91d41405e304f7c044a2f36572ec9c11038b7738",
+    "observation": "Hugging Face refuses the current UTC date until it opens that day's list, so every collection soon after midnight UTC failed the papers source.",
+    "invariant": "Treat a refused paper day as empty only when it is the newest one asked for and the refusal names the day before as the latest accepted; fail the source on any other refusal.",
+    "test": "test_a_day_that_has_not_opened_yet_is_empty"
   }
 ]

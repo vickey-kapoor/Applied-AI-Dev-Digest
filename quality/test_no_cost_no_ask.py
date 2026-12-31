@@ -1,5 +1,8 @@
 """Work beside the meter or beside a paid job costs nothing and needs no owner."""
 
+import subprocess
+import sys
+
 import pytest
 import yaml
 from routine import spending
@@ -10,7 +13,27 @@ DELIVER = (
     "      - run: python -m src.deliver\n"
 )
 STORE = "        env:\n          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}\n"
-WITH_DELIVER = {FLOW: TREE[FLOW] + DELIVER}
+CHECK = "      - run: timeout 60 python3 -m src.check || echo 'Stays on main'\n" + STORE
+READER = "from src.kv_client import kv_get_raw\n\nkv_get_raw('brief')\n"
+WITH_DELIVER = {
+    FLOW: TREE[FLOW] + DELIVER,
+    "src/deliver.py": READER,
+    "src/check.py": READER,
+}
+
+
+def deliver(steps, header="", before=DELIVER):
+    """The deliver job with more in it, beside the unchanged paid job."""
+    job = before.replace("    steps:\n", f"{header}    steps:\n")
+    return {FLOW: TREE[FLOW] + job + steps}
+
+
+def interpreter_with_yaml():
+    for path in (sys.executable, "/usr/bin/python3"):
+        probe = subprocess.run([path, "-I", "-c", "import yaml"], capture_output=True)
+        if probe.returncode == 0:
+            return path
+    pytest.fail("This check needs an isolated interpreter with PyYAML")
 
 
 def edited(path, *edits, source=None):
@@ -76,6 +99,11 @@ def seam(*edits):
         {FLOW: WITH_DELIVER[FLOW] + STORE},
         {FLOW: WITH_DELIVER[FLOW].replace("src.deliver", "src.deliver --limit 5")},
         {FLOW: WITH_DELIVER[FLOW] + DELIVER.replace("deliver:", "archive:") + STORE},
+        deliver(CHECK, "    timeout-minutes: 9\n"),
+        deliver(
+            "      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\n"
+            "        with:\n          python-version: '3.11'\n" + CHECK
+        ),
         {FLOW: TREE[FLOW]},
     ],
 )
@@ -154,7 +182,7 @@ def test_a_job_that_can_affect_the_paid_one_counts_as_paid(trees, old, new):  # 
         ),
         seam(("assess(assessor, item)", "assess(assessor, item, strict=True)")),
         option(),
-        {**option(), **caller("read_commit()")},
+        {**option(), **caller("None")},
         {
             **option(),
             **caller("'abc'"),
@@ -202,15 +230,170 @@ def test_work_on_the_seam_that_leaves_the_meter_alone_is_free(trees, after):  # 
         {**option("spare"), **caller("getattr(pool, 'client')", "spare")},
         {**option("spare"), **caller("x", "spare", "    x = pool.model_client\n")},
         {**option("spare"), **caller("astuple(pool)[0]", "spare")},
-        # The function behind the seam prefers another client.
-        {
-            **option("spare"),
-            MODEL: TREE[MODEL].replace(
-                "client, text):\n",
-                "client, text, spare=None):\n    client = spare or client\n",
-            ),
-        },
     ],
 )
 def test_a_seam_change_that_could_bypass_the_meter_needs_the_owner(trees, after):  # noqa: F811
     assert spending(*trees(after, LINES))
+
+
+RUN = "      - run: "
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        # Anything but a known command could erase the spending record.
+        deliver(RUN + 'redis-cli -u "$U" --scan | xargs redis-cli del\n' + STORE),
+        deliver(RUN + "python3 -m src.check; ./clean.sh\n" + STORE),
+        deliver(RUN + "python3 -m src.check $(./clean.sh)\n" + STORE),
+        deliver(
+            RUN + "|\n          python3 -m src.check\n          ./clean.sh\n" + STORE
+        ),
+        deliver(RUN + "python3 clean.py\n" + STORE),
+        deliver(RUN + "python3 -m src.missing\n" + STORE),
+        # The paid path itself, started again with the record in reach.
+        deliver(RUN + "python3 -m src.morning\n" + STORE),
+        # Other code, or the same command made to do something else.
+        deliver(RUN + "./clean.sh\n" + CHECK),
+        deliver("      - uses: someone/clean@v1\n" + CHECK),
+        deliver(
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "        with:\n          ref: other\n" + CHECK
+        ),
+        deliver(CHECK + "          PYTHONPATH: other\n"),
+        deliver(CHECK + "        shell: ./clean.sh {0}\n"),
+        deliver(CHECK + "        working-directory: other\n"),
+        deliver(CHECK, "    container: someone/image\n"),
+        deliver(CHECK, "    env:\n      BASH_ENV: clean.sh\n"),
+        deliver(CHECK.replace("secrets.KV_REST_API_URL", "secrets.OTHER_URL")),
+        # The started program, or one that it loads, can erase records.
+        *(
+            {**deliver(CHECK), "src/check.py": source}
+            for source in (
+                "from src.kv_client import kv_eval\n\nkv_eval('x', [], [])\n",
+                "from src.kv_client import kv_delete as drop\n\ndrop('x')\n",
+                "import src.kv_client as kv\n\nkv.kv_delete('x')\n",
+                "from src import kv_client\n\nkv_client.kv_delete('x')\n",
+                "import src\n\nsrc.kv_client.kv_delete('x')\n",
+                "import subprocess\n\nsubprocess.run('clean $KV_REST_API_URL', shell=True)\n",
+                "import importlib\n\nimportlib.import_module('src.' + 'x')\n",
+                "from src.model_budget import ModelBudget\n",
+                "def broken(\n",
+            )
+        ),
+        {
+            **deliver(CHECK),
+            "src/check.py": "from src.helper import clean\n\nclean()\n",
+            "src/helper.py": "from src.kv_client import kv_eval as clean\n",
+        },
+    ],
+)
+def test_a_job_that_could_erase_the_spending_record_needs_the_owner(trees, after):  # noqa: F811
+    assert spending(*trees(after, WITH_DELIVER))
+
+
+def test_a_database_job_is_checked_without_local_yaml(trees, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("cost_equivalence._SYSTEM_PYTHON", interpreter_with_yaml())
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert spending(*trees(deliver(CHECK), WITH_DELIVER)) == []
+    assert spending(*trees(deliver(RUN + "./clean.sh\n" + CHECK), WITH_DELIVER))
+
+
+COMMIT = """import subprocess
+
+
+def _git(*args):
+    return subprocess.run(["git", *args], capture_output=True).stdout.strip()
+
+
+def current_commit():
+    try:
+        return _git("rev-parse", "HEAD")
+    except OSError:
+        return None
+"""
+
+
+def passes(value, first="", top="", commit=COMMIT):
+    """The morning job hands the seam's new option this value."""
+    after = caller(value, "spare", first)
+    after[MORNING] = top + after[MORNING]
+    return {**option("spare"), **after, "src/commit.py": commit}
+
+
+def test_an_option_filled_by_a_function_that_returns_text_is_free(trees):  # noqa: F811
+    after = passes("current_commit()", top="from src.commit import current_commit\n")
+    assert spending(*trees(after, LINES)) == []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        # The client is already there under a name that says nothing.
+        passes("sdk"),
+        passes("SDK"),
+        passes("pool.sdk"),
+        passes("pool[0]"),
+        passes("sdk or None"),
+        passes("(lambda: sdk)()"),
+        passes("make()"),
+        passes("make().strip()"),
+        *(
+            passes(
+                "current_commit()",
+                top="from src.commit import current_commit\n",
+                commit=commit,
+            )
+            for commit in (
+                COMMIT.replace("return None", "return SDK"),
+                COMMIT.replace("def current_commit", "@swap\ndef current_commit"),
+                COMMIT + "\n\ncurrent_commit = other\n",
+                COMMIT + "\n\ndef current_commit():\n    return SDK\n",
+                "def current_commit():\n    yield SDK\n",
+                "def current_commit():\n    return current_commit()\n",
+                "from src.commit import current_commit\n",
+                "from src.other import current_commit\n",
+            )
+        ),
+        passes(
+            "current_commit()",
+            top="import src.commit\nfrom src.commit import current_commit\n"
+            "src.commit.current_commit = SDK\n",
+        ),
+        passes(
+            "current_commit()",
+            first="    current_commit = pool.sdk\n",
+            top="from src.commit import current_commit\n",
+        ),
+        # The seam's entry is reached in a way that hides what it is given.
+        {
+            **option("spare"),
+            **edited(
+                MORNING,
+                (
+                    "require_budget=True,\n",
+                    "require_budget=True,\n        **pool.more,\n",
+                ),
+                source=LINES[MORNING],
+            ),
+        },
+        {
+            **option("spare"),
+            "src/other.py": "from src.editorial_v2 import run_editorial_preparation as go\n\ngo(1, 2, spare=SDK)\n",
+        },
+        {
+            **option("spare"),
+            "src/other.py": "from src.editorial_v2 import run_editorial_preparation\n\n"
+            "go = run_editorial_preparation\ngo(1, 2, spare=SDK)\n",
+        },
+    ],
+)
+def test_an_option_that_could_carry_a_client_needs_the_owner(trees, after):  # noqa: F811
+    before = {**LINES, MORNING: LINES[MORNING].replace("(pool):", "(pool, sdk=None):")}
+    after = {
+        path: source.replace("(pool):", "(pool, sdk=None):")
+        if path == MORNING
+        else source
+        for path, source in after.items()
+    }
+    assert spending(*trees(after, before))

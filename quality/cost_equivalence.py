@@ -11,6 +11,23 @@ _MAX_BYTES = 256 * 1024
 # A key, or a way to receive one without naming it.
 _PAID = re.compile(r"API_KEY|OPENAI|ANTHROPIC|\binherit\b|\bsecrets\b(?!\.\w)", re.I)
 _SHARED = re.compile(r"artifact|cache", re.I)
+# The spending record lives in this database. Whoever can write to it can erase it.
+_STORE = re.compile(r"KV_|REDIS|UPSTASH", re.I)
+_STORE_ENV = re.compile(
+    r"(KV_REST_API_(?:URL|TOKEN))=\$\{\{ secrets\.\1 \}\}|"
+    r"(?!KV_)(?:DIGEST|TELEGRAM|DELIVERY)_\w+=.*|GH_TOKEN=\$\{\{ github\.token \}\}"
+)
+# In a job that holds the database, only these may change without the owner.
+_JOB_KEYS = {"name", "if", "needs", "permissions", "concurrency", "timeout-minutes"}
+_STEP_KEYS = {"name", "id", "if", "env", "timeout-minutes", "continue-on-error"}
+_ACTION = re.compile(r"actions/(?:checkout|setup-python)@[0-9a-f]{40}")
+_ACTION_WITH = re.compile(
+    r"ref=refs/heads/main|fetch-depth=\d+|persist-credentials=false|python-version=[\d.]+"
+)
+_COMMAND = re.compile(
+    r"python3? -m pip install -r requirements\.txt|gh auth setup-git|"
+    r"(?:timeout \d+ )?python3? -m (src(?:\.\w+)+)(?: [\w-]+)*(?: \|\| echo '[\w .,-]*')?"
+)
 _RUNNER = re.compile(r" +runs-on: +ubuntu-latest(?: +#[ -~]*)? *")
 
 
@@ -123,8 +140,68 @@ def _paid_part(source):
     return top, kept
 
 
-def _paid_jobs_same(before, after):
-    return _paid_part(before) == _paid_part(after)
+def _set(step, key):
+    """The `name=value` pairs of a step's plain mapping."""
+    pairs = step.get(key, {})
+    if not isinstance(pairs, dict) or not all(
+        isinstance(value, tuple) for value in pairs.values()
+    ):
+        raise ValueError("Expected plain settings")
+    return [f"{name}={value}" for name, (value, _) in pairs.items()]
+
+
+def _store_modules(before, after):
+    """The application modules that a job with the database newly starts.
+
+    Raises when the job gains anything else that could reach the record: a script,
+    another action, other code or a setting that changes how a command runs.
+    """
+    if before is None:
+        before = {"runs-on": ("ubuntu-latest", False), "steps": []}
+    fixed = [
+        {k: v for k, v in job.items() if k not in _JOB_KEYS | {"steps"}}
+        for job in (before, after)
+    ]
+    if fixed[0] != fixed[1]:
+        raise ValueError("The job itself changed")
+    modules = set()
+    for step in after["steps"]:
+        if step in before["steps"]:
+            continue
+        if not all(_STORE_ENV.fullmatch(pair) for pair in _set(step, "env")):
+            raise ValueError("Unknown setting")
+        extra = set(step) - _STEP_KEYS
+        if extra == {"run"}:
+            for line in step["run"][0].strip().split("\n"):
+                command = _COMMAND.fullmatch(line.strip())
+                if not command:
+                    raise ValueError("Unknown command")
+                modules |= {command[1]} - {None}
+        elif extra in ({"uses"}, {"uses", "with"}):
+            settings = _set(step, "with")
+            if (
+                not _ACTION.fullmatch(step["uses"][0])
+                or not all(map(_ACTION_WITH.fullmatch, settings))
+                or "checkout" in step["uses"][0]
+                and "ref=refs/heads/main" not in settings
+            ):
+                raise ValueError("Unknown action")
+        else:
+            raise ValueError("Unknown step")
+    return modules
+
+
+def _free_jobs(before, after):
+    """Modules to inspect when every job that can use a paid key is unchanged."""
+    if _paid_part(before) != _paid_part(after):
+        return False
+    old, new = (_plain(_workflow(source)[1]) for source in (before, after))
+    shared = _STORE.search(str(_paid_part(after)[0]))
+    modules = set()
+    for name, job in new.items():
+        if job != old.get(name) and (shared or _STORE.search(str(job))):
+            modules |= _store_modules(old.get(name), job)
+    return sorted(modules)
 
 
 def _runner_comments(before, after):
@@ -159,45 +236,57 @@ def _workflows(check, before, after):
             stderr=subprocess.DEVNULL,
             timeout=4,
         )
-        return reply == b"verified\n"
+        return json.loads(reply)
+
+
+def _sound(path):
+    return re.fullmatch(r"[\w./-]+", path, re.ASCII)
+
+
+_UNPROVEN = (
+    ImportError,
+    KeyError,
+    OSError,
+    RecursionError,
+    SyntaxError,
+    TypeError,
+    UnicodeError,
+    ValueError,
+    subprocess.SubprocessError,
+)
 
 
 def equivalent(base, head, path, git):
     """Keep the original spending decision unless equivalence is proven."""
-    return _proven("runner", base, head, path, git)
-
-
-def paid_jobs_same(base, head, path, git):
-    """Whether every job that can use or affect a paid key is unchanged."""
-    return path.startswith(".github/workflows/") and _proven(
-        "paid", base, head, path, git
-    )
-
-
-def _proven(check, base, head, path, git):
-    if not re.fullmatch(r"[\w./-]+", path, re.ASCII):
+    if not _sound(path):
         return False
     try:
         before, after = (_source(ref, path, git) for ref in (base, head))
         if path.startswith(".github/workflows/"):
-            return _workflows(check, before, after)
+            return _workflows("runner", before, after) is True
         return path.endswith(".py") and _syntax(before) == _syntax(after)
-    except (
-        ImportError,
-        OSError,
-        subprocess.SubprocessError,
-        ValueError,
-        SyntaxError,
-        OverflowError,
-        RecursionError,
-    ):
+    except _UNPROVEN:
         return False
 
 
-_CHECKS = {"runner": _runner_comments, "paid": _paid_jobs_same}
+def paid_jobs_same(base, head, path, git):
+    """Whether no change to a workflow can use a paid key or erase the record."""
+    from within_budget import keeps_record
+
+    if not (_sound(path) and path.startswith(".github/workflows/")):
+        return False
+    try:
+        modules = _workflows("paid", *(_source(ref, path, git) for ref in (base, head)))
+        return isinstance(modules, list) and (
+            not modules or keeps_record(modules, head, git)
+        )
+    except _UNPROVEN:
+        return False
+
+
+_CHECKS = {"runner": _runner_comments, "paid": _free_jobs}
 
 
 if __name__ == "__main__":
     chosen, *sources = json.load(sys.stdin)
-    if _CHECKS[chosen](*sources):
-        print("verified")
+    print(json.dumps(_CHECKS[chosen](*sources)))

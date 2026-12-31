@@ -294,55 +294,164 @@ def survey(ref, git):
     return unmetered, exposed
 
 
-# Words that name the client, and calls that read every field of its holder.
-CLIENT = re.compile(r"client|openai|^astuple$|^asdict$|^fields$", re.IGNORECASE)
-
 PLAIN = re.compile(r"(?:str|int|float|bool)(?: \| None)?")
 
 
-def _client_uses(sources):
-    """Every way that application code outside the seam passes a client on."""
-    found = set()
+def _functions(sources):
+    """Functions that a name can only mean one thing for, by module and name."""
+    found = {}
     for name, source in sources.items():
-        if name == SEAM:
-            continue
-        tree, notes, parents = ast.parse(source), set(), {}
-        for node in ast.walk(tree):
-            for field, value in ast.iter_fields(node):
-                for child in value if isinstance(value, list) else [value]:
-                    if isinstance(child, ast.AST):
-                        parents[child] = (node, field)
-            for part in (
-                getattr(node, "annotation", None),
-                getattr(node, "returns", None),
-            ):
-                if part is not None:
-                    notes.update(ast.walk(part))
-        for node in ast.walk(tree):
-            word = (
-                getattr(node, "id", None)
-                or getattr(node, "attr", None)
-                or (node.value if isinstance(node, ast.Constant) else None)
-            )
-            # Prose is not a name. `getattr` reads one from a plain string.
-            if node in notes or not (isinstance(word, str) and word.isidentifier()):
-                continue
-            if not CLIENT.search(word):
-                continue
-            parent, field = parents[node]
-            while field == "func" or isinstance(parent, ast.Attribute):
-                node = parent  # What a client's method returns may be a client.
-                parent, field = parents[node]
-            if isinstance(parent, ast.Call):
-                place = parent.args.index(node)
-                found.add((name, word, ast.unparse(parent.func), place))
-            elif isinstance(parent, ast.keyword):
-                call = parents[parent][0]
-                target = ast.unparse(getattr(call, "func", call))
-                found.add((name, word, target, parent.arg))
-            else:
-                found.add((name, word, ast.unparse(parent), field))
+        tree = ast.parse(source)
+        stored = [
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        ]
+        defined = [
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        ]
+        brought = [
+            (alias.asname or alias.name)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import | ast.ImportFrom)
+            for alias in node.names
+        ]
+        bound = stored + defined + brought
+        bound += [node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)]
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and not node.decorator_list:
+                if bound.count(node.name) == 1:
+                    found[name, node.name] = node
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                for alias in node.names:
+                    if not alias.asname and bound.count(alias.name) == 1:
+                        found[name, alias.name] = (node.module, alias.name)
     return found
+
+
+def _is_text(node, module, functions, seen=()):
+    """Whether an expression can only be a plain value, never a client."""
+    if isinstance(node, ast.Constant | ast.JoinedStr):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Attribute):
+        # Only a value read from a finished command, `run(...).stdout.strip()`.
+        run = node.func.value
+        return (
+            node.func.attr == "strip"
+            and isinstance(run, ast.Attribute)
+            and run.attr == "stdout"
+            and isinstance(run.value, ast.Call)
+            and ast.unparse(run.value.func) == "subprocess.run"
+        )
+    if not isinstance(node.func, ast.Name):
+        return False
+    target = (module, node.func.id)
+    while isinstance(functions.get(target), tuple):
+        if target in seen:
+            return False
+        seen = (*seen, target)
+        target = functions[target]
+    function = functions.get(target)
+    if function is None or target in seen:
+        return False
+    parts = list(ast.walk(function))
+    if any(
+        isinstance(p, ast.Yield | ast.YieldFrom | ast.Lambda | ast.FunctionDef)
+        and p is not function
+        for p in parts
+    ):
+        return False
+    return all(
+        p.value is None or _is_text(p.value, target[0], functions, (*seen, target))
+        for p in parts
+        if isinstance(p, ast.Return)
+    )
+
+
+def _plain_options(options, sources):
+    """Whether every caller of the seam gives these options a plain value."""
+    functions = _functions(sources)
+    # A function that something else replaces is not the one that was read.
+    replaced = set()
+    for source in sources.values():
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+                replaced.add(node.attr)
+    functions = {key: f for key, f in functions.items() if key[1] not in replaced}
+    for name, source in sources.items():
+        tree, direct = ast.parse(source), set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and SEAM_ENTRY == getattr(
+                node.func, "id", None
+            ):
+                direct.add(id(node.func))
+                for word in node.keywords:
+                    if word.arg is None or (
+                        word.arg in options
+                        and not _is_text(word.value, name, functions)
+                    ):
+                        return False
+        for node in ast.walk(tree):
+            # Under another name, or as a value, its calls cannot be followed.
+            if isinstance(node, ast.alias) and node.name == SEAM_ENTRY:
+                if node.asname:
+                    return False
+            elif isinstance(node, ast.Name | ast.Attribute):
+                word = node.id if isinstance(node, ast.Name) else node.attr
+                if word == SEAM_ENTRY and id(node) not in direct:
+                    return False
+    return True
+
+
+# Ways to use the database that leave every record they did not name alone. A
+# module that names the spending record is flagged by its own changed line.
+STORE = "src.kv_client"
+STORE_SAFE = {
+    *("kv_configured", "kv_get", "kv_get_raw", "kv_set_if_absent"),
+    *("kv_compare_and_set", "kv_compare_and_set_keep_ttl"),
+    "kv_compare_and_set_persistent",
+}
+
+
+def keeps_record(started, ref, git):
+    """Whether these programs, and all they load, cannot erase the spending record."""
+    sources, hidden = _sources(ref, git)
+    trees = {name: ast.parse(source) for name, source in sources.items()}
+    modules = set(trees)
+    if not set(started) <= modules or STORE not in modules:
+        return False
+    imports = {
+        name: _imports(
+            name, tree, any(m.startswith(name + ".") for m in modules), modules
+        )
+        for name, tree in trees.items()
+    }
+    loaded = _reach(started, imports)
+    if METER in loaded:
+        return False
+    for name in loaded - {STORE}:
+        tree = trees[name]
+        _loads(tree, hidden, {module.split(".")[0] for module in modules})
+        if any(re.search(r"KV_|REDIS|UPSTASH", t, re.I) for t in _strings(tree)):
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name == STORE for alias in node.names):
+                    return False
+            elif isinstance(node, ast.ImportFrom):
+                names = {alias.name for alias in node.names}
+                if "kv_client" in names:
+                    return False
+                if (node.module or "").split(".")[-1] == "kv_client":
+                    if not names <= STORE_SAFE:
+                        return False
+            elif isinstance(node, ast.Attribute) and node.attr == "kv_client":
+                return False
+    return True
 
 
 def _downstream(tree):
@@ -421,10 +530,8 @@ def _seam_kept(base, head, git):
     (old, _), (new, options) = _downstream(before), _downstream(after)
     if old != new:
         return False
-    # A caller could hand its own client to an option, so none may be passed anew.
-    return not options or (
-        _client_uses(_sources(head, git)[0]) <= _client_uses(_sources(base, git)[0])
-    )
+    # A caller could hand its own client to an option.
+    return not options or _plain_options(options, _sources(head, git)[0])
 
 
 def _seam(source):

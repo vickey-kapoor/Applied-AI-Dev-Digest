@@ -15,8 +15,9 @@ DELIVER = (
 STORE = "        env:\n          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}\n"
 CHECK = "      - run: timeout 60 python3 -m src.check || echo 'Stays on main'\n" + STORE
 READER = "from src.kv_client import kv_get_raw\n\nkv_get_raw('brief')\n"
+PAID = TREE[FLOW].replace("jobs:", "permissions:\n  contents: read\njobs:")
 WITH_DELIVER = {
-    FLOW: TREE[FLOW] + DELIVER,
+    FLOW: PAID + DELIVER,
     "src/deliver.py": READER,
     "src/check.py": READER,
 }
@@ -25,7 +26,7 @@ WITH_DELIVER = {
 def deliver(steps, header="", before=DELIVER):
     """The deliver job with more in it, beside the unchanged paid job."""
     job = before.replace("    steps:\n", f"{header}    steps:\n")
-    return {FLOW: TREE[FLOW] + job + steps}
+    return {FLOW: PAID + job + steps}
 
 
 def interpreter_with_yaml():
@@ -104,7 +105,7 @@ def seam(*edits):
             "      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\n"
             "        with:\n          python-version: '3.11'\n" + CHECK
         ),
-        {FLOW: TREE[FLOW]},
+        {FLOW: PAID},
     ],
 )
 def test_a_job_that_cannot_reach_the_paid_key_is_free(trees, after):  # noqa: F811
@@ -266,6 +267,16 @@ RUN = "      - run: "
         deliver(CHECK, "    container: someone/image\n"),
         deliver(CHECK, "    env:\n      BASH_ENV: clean.sh\n"),
         deliver(CHECK.replace("secrets.KV_REST_API_URL", "secrets.OTHER_URL")),
+        # A job that can start a paid workflow, with or without the database.
+        deliver(RUN + "gh workflow run daily-news.yml\n"),
+        deliver(
+            RUN + "python3 -m src.check\n", "    permissions:\n      actions: write\n"
+        ),
+        deliver(CHECK, "    permissions: write-all\n"),
+        deliver(CHECK + "          GH_TOKEN: ${{ github.token }}\n"),
+        deliver(CHECK + "          DIGEST_X: ${{ github.token }}\n"),
+        deliver(CHECK + "          DIGEST_X: ${{ secrets.OTHER }}\n"),
+        deliver(CHECK, "    concurrency: morning\n"),
         # The started program, or one that it loads, can erase records.
         *(
             {**deliver(CHECK), "src/check.py": source}
@@ -290,6 +301,13 @@ RUN = "      - run: "
 )
 def test_a_job_that_could_erase_the_spending_record_needs_the_owner(trees, after):  # noqa: F811
     assert spending(*trees(after, WITH_DELIVER))
+
+
+def test_a_job_with_unstated_or_dispatch_rights_needs_the_owner(trees):  # noqa: F811
+    for rights in ("", "permissions:\n  actions: write\n", "permissions: write-all\n"):
+        flow = PAID.replace("permissions:\n  contents: read\n", rights) + DELIVER
+        before = {**WITH_DELIVER, FLOW: flow}
+        assert spending(*trees({FLOW: flow + CHECK}, before))
 
 
 def test_a_database_job_is_checked_without_local_yaml(trees, monkeypatch):  # noqa: F811
@@ -338,6 +356,11 @@ def test_an_option_filled_by_a_function_that_returns_text_is_free(trees):  # noq
         passes("(lambda: sdk)()"),
         passes("make()"),
         passes("make().strip()"),
+        passes("subprocess.run([]).stdout.strip()", first="    subprocess = pool\n"),
+        {
+            **passes("current_commit()", top="from src.commit import current_commit\n"),
+            "subprocess.py": "run = None\n",
+        },
         *(
             passes(
                 "current_commit()",
@@ -351,6 +374,11 @@ def test_an_option_filled_by_a_function_that_returns_text_is_free(trees):  # noq
                 COMMIT + "\n\ndef current_commit():\n    return SDK\n",
                 "def current_commit():\n    yield SDK\n",
                 "def current_commit():\n    return current_commit()\n",
+                COMMIT.replace("def _git(", "def _git(subprocess, "),
+                COMMIT.replace("import subprocess", "from src.other import subprocess"),
+                COMMIT.replace("import subprocess", "import src.other as subprocess"),
+                COMMIT.replace("    try:", "    subprocess = SDK\n    try:"),
+                COMMIT + "\n\nsubprocess.run = SDK\n",
                 "from src.commit import current_commit\n",
                 "from src.other import current_commit\n",
             )

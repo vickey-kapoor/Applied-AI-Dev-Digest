@@ -319,8 +319,19 @@ def _functions(sources):
             for alias in node.names
         ]
         bound = stored + defined + brought
-        bound += [node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.arg):
+                bound.append(node.arg)
+            elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+                bound.append(node.name)
+            elif isinstance(node, ast.MatchMapping):
+                bound.append(node.rest)
         for node in tree.body:
+            if isinstance(node, ast.Import) and "subprocess" not in sources:
+                # The real library, under a name that nothing here can replace.
+                if [(a.name, a.asname) for a in node.names] == [("subprocess", None)]:
+                    if bound.count("subprocess") == 1:
+                        found[name, "subprocess"] = "library"
             if isinstance(node, ast.FunctionDef) and not node.decorator_list:
                 if bound.count(node.name) == 1:
                     found[name, node.name] = node
@@ -346,6 +357,7 @@ def _is_text(node, module, functions, seen=()):
             and run.attr == "stdout"
             and isinstance(run.value, ast.Call)
             and ast.unparse(run.value.func) == "subprocess.run"
+            and functions.get((module, "subprocess")) == "library"
         )
     if not isinstance(node.func, ast.Name):
         return False
@@ -356,7 +368,7 @@ def _is_text(node, module, functions, seen=()):
         seen = (*seen, target)
         target = functions[target]
     function = functions.get(target)
-    if function is None or target in seen:
+    if not isinstance(function, ast.FunctionDef) or target in seen:
         return False
     parts = list(ast.walk(function))
     if any(
@@ -382,6 +394,8 @@ def _plain_options(options, sources):
             if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
                 replaced.add(node.attr)
     functions = {key: f for key, f in functions.items() if key[1] not in replaced}
+    if replaced & {"run", "stdout", "strip"}:
+        functions = {key: f for key, f in functions.items() if f != "library"}
     for name, source in sources.items():
         tree, direct = ast.parse(source), set()
         for node in ast.walk(tree):

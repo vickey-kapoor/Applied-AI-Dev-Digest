@@ -11,21 +11,20 @@ _MAX_BYTES = 256 * 1024
 # A key, or a way to receive one without naming it.
 _PAID = re.compile(r"API_KEY|OPENAI|ANTHROPIC|\binherit\b|\bsecrets\b(?!\.\w)", re.I)
 _SHARED = re.compile(r"artifact|cache", re.I)
-# The spending record lives in this database. Whoever can write to it can erase it.
-_STORE = re.compile(r"KV_|REDIS|UPSTASH", re.I)
-_STORE_ENV = re.compile(
-    r"(KV_REST_API_(?:URL|TOKEN))=\$\{\{ secrets\.\1 \}\}|"
-    r"(?!KV_)(?:DIGEST|TELEGRAM|DELIVERY)_\w+=.*|GH_TOKEN=\$\{\{ github\.token \}\}"
+# What may change without the owner in a job that sits beside a paid one. A script,
+# an action or a token could erase the spending record or start a paid workflow.
+_ENV = re.compile(
+    r"(KV_REST_API_URL|KV_REST_API_TOKEN|TELEGRAM_\w+)=\$\{\{ secrets\.\1 \}\}|"
+    r"(?:DIGEST|DELIVERY)_\w+=(?:[\w .-]*|\$\{\{ (?:vars|steps)\.[\w.]+ \}\})"
 )
-# In a job that holds the database, only these may change without the owner.
-_JOB_KEYS = {"name", "if", "needs", "permissions", "concurrency", "timeout-minutes"}
+_JOB_KEYS = {"name", "if", "needs", "timeout-minutes"}
 _STEP_KEYS = {"name", "id", "if", "env", "timeout-minutes", "continue-on-error"}
 _ACTION = re.compile(r"actions/(?:checkout|setup-python)@[0-9a-f]{40}")
 _ACTION_WITH = re.compile(
     r"ref=refs/heads/main|fetch-depth=\d+|persist-credentials=false|python-version=[\d.]+"
 )
 _COMMAND = re.compile(
-    r"python3? -m pip install -r requirements\.txt|gh auth setup-git|"
+    r"python3? -m pip install -r requirements\.txt|"
     r"(?:timeout \d+ )?python3? -m (src(?:\.\w+)+)(?: [\w-]+)*(?: \|\| echo '[\w .,-]*')?"
 )
 _RUNNER = re.compile(r" +runs-on: +ubuntu-latest(?: +#[ -~]*)? *")
@@ -150,12 +149,20 @@ def _set(step, key):
     return [f"{name}={value}" for name, (value, _) in pairs.items()]
 
 
-def _store_modules(before, after):
-    """The application modules that a job with the database newly starts.
+def _started_modules(before, after, top):
+    """The application modules that a changed job newly starts.
 
-    Raises when the job gains anything else that could reach the record: a script,
-    another action, other code or a setting that changes how a command runs.
+    Raises when the job gains anything else, such as a script, another action, a
+    token, other code or a setting that changes how a command runs.
     """
+    rights = after.get("permissions", top.get("permissions"))
+    if not isinstance(rights, dict) or rights.get("actions", ("none", False))[
+        0
+    ] not in (
+        "none",
+        "read",
+    ):
+        raise ValueError("The job may start other workflows")
     if before is None:
         before = {"runs-on": ("ubuntu-latest", False), "steps": []}
     fixed = [
@@ -168,7 +175,7 @@ def _store_modules(before, after):
     for step in after["steps"]:
         if step in before["steps"]:
             continue
-        if not all(_STORE_ENV.fullmatch(pair) for pair in _set(step, "env")):
+        if not all(_ENV.fullmatch(pair) for pair in _set(step, "env")):
             raise ValueError("Unknown setting")
         extra = set(step) - _STEP_KEYS
         if extra == {"run"}:
@@ -183,7 +190,8 @@ def _store_modules(before, after):
                 not _ACTION.fullmatch(step["uses"][0])
                 or not all(map(_ACTION_WITH.fullmatch, settings))
                 or "checkout" in step["uses"][0]
-                and "ref=refs/heads/main" not in settings
+                and not {"ref=refs/heads/main", "persist-credentials=false"}
+                <= set(settings)
             ):
                 raise ValueError("Unknown action")
         else:
@@ -196,11 +204,11 @@ def _free_jobs(before, after):
     if _paid_part(before) != _paid_part(after):
         return False
     old, new = (_plain(_workflow(source)[1]) for source in (before, after))
-    shared = _STORE.search(str(_paid_part(after)[0]))
+    top = _paid_part(after)[0]
     modules = set()
     for name, job in new.items():
-        if job != old.get(name) and (shared or _STORE.search(str(job))):
-            modules |= _store_modules(old.get(name), job)
+        if job != old.get(name):
+            modules |= _started_modules(old.get(name), job, top)
     return sorted(modules)
 
 

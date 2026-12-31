@@ -1178,7 +1178,6 @@
     "pr": 188,
     "area": "governance",
     "requirement": "G1",
-    "related": "153-owner-scope",
     "failed": "ed75d468c63a151748e3fcd9c52474f991bc6c70",
     "corrected": "b02f028ccb5ecec7026ec0e3a651947dff57a9e6",
     "observation": "A change that added no AI spending waited for the owner, because every line of a workflow with a paid key and every edit to the metered entry counted as cost.",

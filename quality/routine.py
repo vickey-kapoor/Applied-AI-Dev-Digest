@@ -45,7 +45,9 @@ RULES = re.compile(
     r"quality/(?!contracts/|lessons\.json$|(?:test_)?publication(?:_pr)?\.py$|.*\.md$).+|pytest\.ini|src/owner_alert\.py|"
     r"\.github/workflows/(?:ci|quality|archive-quality|recheck-quality|approve-cost|review-finished|owner-alert)\.yml"
 )
-SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run")
+SCHEDULE = re.compile(r"\bcron:|\bschedule:|\bmatrix:|repository_dispatch|workflow_run|"
+                      # Starting another workflow may start a paid one.
+                      r"\bworkflow run\b|/dispatches\b|\bactions:\s*write|write-all")
 
 
 def unique(pairs):

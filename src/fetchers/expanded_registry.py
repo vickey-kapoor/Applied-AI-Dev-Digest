@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -30,6 +30,10 @@ from src.source_collection import ChangelogEntry, SourceItem, SourcePage
 _MAX_BYTES = 2_000_000
 _MAX_ITEMS = 100
 _PAPERS_PER_DAY = 100  # The API returns 50 by default and rejects more than 100.
+_MAX_REFUSAL_BYTES = 2_000
+_DAY_NOT_OPEN = re.compile(
+    r'"date" must be less than or equal to "([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00\.000Z"'
+)
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 32_000_000
@@ -64,6 +68,24 @@ def _releases_token() -> str:
     )
 
 
+class _BadRequestError(ValueError):
+    """The endpoint itself refused the request, with this explanation."""
+
+    def __init__(self, explanation: str) -> None:
+        super().__init__("Source endpoint refused the request")
+        self.explanation = explanation
+
+
+def _refusal(response: requests.Response) -> str:
+    """Return the start of a refusal's text, which is only ever compared."""
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=_MAX_REFUSAL_BYTES):
+        body.extend(chunk)
+        if len(body) >= _MAX_REFUSAL_BYTES:
+            break
+    return bytes(body[:_MAX_REFUSAL_BYTES]).decode("utf-8", errors="replace")
+
+
 def _read(url: str, accept: str) -> str:
     """Use guarded requests and refuse redirects to a different listing."""
     body = bytearray()
@@ -71,6 +93,8 @@ def _read(url: str, accept: str) -> str:
         documented_redirect = (
             url == OPENAI_CHANGELOG_URL and response.url == _OPENAI_CANONICAL
         )
+        if response.status_code == 400 and response.url == url:
+            raise _BadRequestError(_refusal(response))
         if response.status_code != 200 or (
             response.url != url and not documented_redirect
         ):
@@ -356,6 +380,22 @@ def _page(start: datetime, cursor: str | None, items: list[SourceItem]) -> Sourc
     return SourcePage(tuple(unique.values()), cursor)
 
 
+def _day_not_open(refusal: _BadRequestError, day: date) -> bool:
+    """Say whether the site refused a day only because it has not begun there.
+
+    Hugging Face opens each daily list some time after midnight UTC. Until then
+    it answers 400 and names the latest day it accepts. That has to be the day
+    before, so a listing that stopped moving still fails.
+    """
+    try:
+        answer = json.loads(refusal.explanation)
+    except ValueError:
+        return False
+    error = answer.get("error") if isinstance(answer, dict) else None
+    latest = _DAY_NOT_OPEN.search(error) if isinstance(error, str) else None
+    return latest is not None and latest[1] == (day - timedelta(days=1)).isoformat()
+
+
 def _papers(start: datetime, cursor: str | None) -> SourcePage:
     # Daily lists are discovery only. Use arXiv publication, never listing time.
     if start.utcoffset() is None:
@@ -364,7 +404,13 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
     items: list[SourceItem] = []
     for offset in range(4):  # inclusive 72-hour collection window
         day = first + timedelta(days=offset)
-        rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
+        try:
+            rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
+        except _BadRequestError as refusal:
+            # Only the newest day can still be closed. Later runs read it again.
+            if offset == 3 and _day_not_open(refusal, day):
+                break
+            raise
         if len(rows) >= _PAPERS_PER_DAY:
             raise ValueError("Paper listing reaches replay limit")
         for row in rows:

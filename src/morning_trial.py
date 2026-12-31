@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import NoReturn
 
+from src.failure_notes import drain, note, show
 from src.kv_client import kv_get_raw
 from src.morning import _NEEDED, SWITCH, from_environment, healthy
 from src.morning_prepare import collect, prepare, recover
@@ -77,11 +78,13 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
     stage = parser.parse_args(argv).stage
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
+    drain()
     try:
         runtime = from_environment(env)
         apply_monthly_share(runtime.now(), trial=True)
         report = run(stage, runtime, env)
     except Exception as error:
+        note(error)
         report = {
             "stage": stage,
             "status": "unavailable",
@@ -89,6 +92,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
         }
     finally:
         logging.disable(previous)
+    show()
     brief = report.pop("brief", None)
     print(json.dumps(report, sort_keys=True))
     if brief is not None:

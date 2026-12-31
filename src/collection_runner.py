@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
+from src.failure_notes import note
 from src.kv_client import kv_compare_and_set_keep_ttl, kv_get_raw, kv_set_if_absent
 from src.source_collection import CollectionResult, SourcePage, collect_source
 
@@ -111,7 +112,8 @@ def run_collection(
             result = collect_source(
                 namespace, source, _now(), partial(adapter, window_start)
             )
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError) as error:
+            note(error, source)
             result = CollectionResult(source, _now(), "storage_failed")
         _persist(key, header, replace(result, observed_at=_now()))
 

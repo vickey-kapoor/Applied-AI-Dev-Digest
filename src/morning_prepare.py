@@ -26,6 +26,7 @@ from src.morning_runtime import (
     today,
 )
 from src.preparation_state import read_preparation
+from src.prepared_commit import current_commit
 from src.recovery_decision import Delivery, Preparation, RecoveryAction, RecoveryState
 from src.recovery_lease import RecoveryLease, claim_recovery, release_recovery
 from src.shadow_recovery import ShadowRecoveryAdapters, run_recovery
@@ -72,6 +73,7 @@ def _run_preparation(
         lease_for=lease_for,
         require_budget=True,
         request_timeout=MODEL_TIMEOUT_SECONDS,
+        code_commit=current_commit(),
     )
     if runtime.keeps_records and result.status in {"ready", "skipped"}:
         keep_day_evidence(runtime.namespace, day)

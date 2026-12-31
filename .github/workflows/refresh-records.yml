@@ -1,0 +1,50 @@
+name: Refresh the records branch
+
+# Copies days that the noon sender recorded on main to `digest-state`, where the
+# morning path keeps its records. docs/CUTOVER.md says when. It uses the same
+# token and permission as the morning jobs, so a published refresh also proves
+# that they will be able to save.
+#
+# Without `state` it only shows what would change. Publishing needs the state
+# commit that the preview printed. It holds no other secret and cannot send.
+
+on:
+  workflow_dispatch:
+    inputs:
+      state:
+        description: State commit from the preview. Leave empty to preview.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    if: vars.DIGEST_ACTIVE_SENDER != 'morning' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: morning-archive
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Preview or publish the refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ inputs.state }}
+        run: |
+          gh auth setup-git
+          python -m src.git_digest_archive \
+            --remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --main "$(git rev-parse HEAD)" \
+            --refresh ${STATE:+--state "$STATE"}

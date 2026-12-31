@@ -1,0 +1,43 @@
+name: Morning recovery alert
+
+# Tells the owner that the 06:30 recovery failed, while an hour is still left.
+# The recovery job may not hold the Telegram credentials, so this separate job
+# reacts to its result. It cannot send a digest: tests/test_live_delivery_safety.py
+# allows an alert job only the one command below. It cannot report a recovery that
+# never started. `python3 -m src.morning_watch` covers that from another clock.
+#
+# A job that reaches its time limit ends as `cancelled`. While another sender is
+# selected every morning job is skipped, and a skipped result matches nothing.
+
+on:
+  workflow_run:
+    workflows: ["Morning digest"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    if: >-
+      vars.DIGEST_ACTIVE_SENDER == 'morning'
+      && github.event.workflow_run.display_title == 'morning recover'
+      && github.event.workflow_run.event == 'workflow_dispatch'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == 'vickey-kapoor/Applied-AI-Dev-Digest'
+      && contains(fromJSON('["failure","cancelled","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - run: python3 -m src.owner_alert
+        env:
+          ALERT_TEXT: |-
+            The 6:30 step of this morning's digest failed. The 7:30 step sends one only if a brief is already prepared, so there may be no digest today.
+
+            Details: ${{ github.event.workflow_run.html_url }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

@@ -14,6 +14,7 @@ from src.collection_store import (
     save_collection,
     save_revisions,
 )
+from src.failure_notes import note
 from src.grounding import canonicalize_url
 from src.url_guard import UnsafeUrlError, check_url_shape
 
@@ -111,7 +112,8 @@ def collect_source(
     cursor = None if checkpoint is None else json.loads(checkpoint)["cursor"]
     try:
         page = fetch_page(cursor)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        note(error, source)
         return CollectionResult(source, observed_at, "fetch_failed")
 
     candidates = []

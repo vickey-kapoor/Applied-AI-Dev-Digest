@@ -136,6 +136,7 @@ def publish_ready(
     verifier_version: str,
     editorial: dict | None = None,
     usage: dict | None = None,
+    code_commit: str | None = None,
 ) -> bool:
     """Atomically record the verifier's exact rendered payload and ready status."""
     if not verified_payload.strip() or not verifier_version.strip():
@@ -152,6 +153,7 @@ def publish_ready(
         verifier_version=verifier_version,
         **({"editorial": editorial} if editorial is not None else {}),
         **({"usage": usage} if usage is not None else {}),
+        **({"code_commit": code_commit} if code_commit else {}),
     )
 
 

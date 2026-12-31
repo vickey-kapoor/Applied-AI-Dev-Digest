@@ -32,6 +32,7 @@ from typing import NoReturn
 
 from openai import OpenAI
 
+from src.failure_notes import drain, note, show
 from src.fetchers.expanded_registry import morning_adapters
 from src.git_digest_archive import DigestArchive
 from src.morning_archive import (
@@ -170,14 +171,17 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
     stage = parser.parse_args(argv).stage
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
+    drain()
     try:
         runtime = from_environment(env)
         apply_monthly_share(runtime.now(), trial=False)
         report = run(stage, runtime)
-    except Exception:
+    except Exception as error:
+        note(error)
         report = {"stage": stage, "status": "unavailable"}
     finally:
         logging.disable(previous)
+    show()
     print(json.dumps(report, sort_keys=True))
     if "GITHUB_OUTPUT" in env:
         # A later step names this outcome in an alert to the owner.

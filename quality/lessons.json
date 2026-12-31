@@ -1095,5 +1095,82 @@
     "observation": "New tests that failed on PR 172 and PR 175 counted as missing on every other PR, so the two blocked each other and everything else.",
     "invariant": "Require an earlier failure to pass on its own PR, on PRs built from it and once it is on main. Do not require a test that only another unmerged PR contains.",
     "test": "test_two_prs_with_failed_new_tests_do_not_block_each_other"
+  },
+  {
+    "id": "182-bad-quote",
+    "pr": 182,
+    "area": "selection",
+    "requirement": "R1",
+    "failed": "755bcb2c1a6d78b233a4cf3baaa00dd1758fe57e",
+    "corrected": "c7d7601b06eb728ef9bd6980b255ab0bba1de03b",
+    "observation": "One model quote missing from its source discarded all judgments, and usually the whole morning.",
+    "invariant": "Drop only the story whose evidence fails its check, and never let an unjudged story justify a quiet day.",
+    "test": "test_the_other_story_is_still_prepared"
+  },
+  {
+    "id": "182-hidden-cause",
+    "pr": 182,
+    "area": "delivery",
+    "requirement": "R1",
+    "failed": "755bcb2c1a6d78b233a4cf3baaa00dd1758fe57e",
+    "corrected": "c7d7601b06eb728ef9bd6980b255ab0bba1de03b",
+    "observation": "Morning stages reported unavailable or archive_unsettled without the error behind it.",
+    "invariant": "Every caught failure leaves its type, status and code location in the log, and never its message.",
+    "test": "test_a_failed_model_call_names_its_error"
+  },
+  {
+    "id": "182-late-warning",
+    "pr": 182,
+    "area": "delivery",
+    "requirement": "R1",
+    "failed": "755bcb2c1a6d78b233a4cf3baaa00dd1758fe57e",
+    "corrected": "c7d7601b06eb728ef9bd6980b255ab0bba1de03b",
+    "observation": "A failed or missing 06:30 recovery stayed unknown to the owner until the 07:30 delivery.",
+    "invariant": "A failed recovery alerts at once, and a check on another clock reports one that never started.",
+    "test": "test_a_recovery_that_never_started_is_reported"
+  },
+  {
+    "id": "182-delivery-code",
+    "pr": 182,
+    "area": "delivery",
+    "requirement": "R1",
+    "failed": "755bcb2c1a6d78b233a4cf3baaa00dd1758fe57e",
+    "corrected": "c7d7601b06eb728ef9bd6980b255ab0bba1de03b",
+    "observation": "A merge between preparation and delivery could change how the brief renders, so delivery refused it.",
+    "invariant": "Deliver with the merged commit that prepared the brief.",
+    "test": "test_a_later_merge_does_not_change_the_delivery_code"
+  },
+  {
+    "id": "189-long-release-listing",
+    "pr": 189,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "efc02c8b2cb41614f5fc1edfc4b4ca2def5747ab",
+    "corrected": "0e9e3b6603b4c9b8e835d899d3d5620550c6b6bc",
+    "observation": "A repository with thousands of releases exceeded the listing limits on every run, so its source always failed and a quiet morning could not be confirmed.",
+    "invariant": "Stop a long release listing early only when every release read is in creation order and a whole page is over 90 days older than the window; otherwise read on and fail closed at the limits.",
+    "test": "test_a_long_history_is_confirmed_without_reading_all_of_it"
+  },
+  {
+    "id": "191-heavy-release-listing",
+    "pr": 191,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "6421fd483d3aa422e68831f1552b080730d99b13",
+    "corrected": "6bcb713f353cf8779a64d5d0401092742cade1c3",
+    "observation": "The public release listing of a repository with many attached files still exceeded the byte limit in a real collection, because its order could not be proven and it never stopped early.",
+    "invariant": "Read a release listing over 24 MB again without its files, newest release creation first, and fail closed on any error, gap or wrong order.",
+    "test": "test_a_heavy_listing_is_confirmed_without_its_files"
+  },
+  {
+    "id": "192-paper-day-not-open",
+    "pr": 192,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "6d9d323475d0252a8e1554cf3e8b143200edbb48",
+    "corrected": "91d41405e304f7c044a2f36572ec9c11038b7738",
+    "observation": "Hugging Face refuses the current UTC date until it opens that day's list, so every collection soon after midnight UTC failed the papers source.",
+    "invariant": "Treat a refused paper day as empty only when it is the newest one asked for and the refusal names the day before as the latest accepted; fail the source on any other refusal.",
+    "test": "test_a_day_that_has_not_opened_yet_is_empty"
   }
 ]

@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -30,10 +30,32 @@ from src.source_collection import ChangelogEntry, SourceItem, SourcePage
 _MAX_BYTES = 2_000_000
 _MAX_ITEMS = 100
 _PAPERS_PER_DAY = 100  # The API returns 50 by default and rejects more than 100.
+_MAX_REFUSAL_BYTES = 2_000
+_DAY_NOT_OPEN = re.compile(
+    r'"date" must be less than or equal to "([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00\.000Z"'
+)
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
-_MAX_RELEASE_PAGE_BYTES = 12_000_000
-_MAX_RELEASE_LISTING_BYTES = 256_000_000
+_MAX_RELEASE_PAGE_BYTES = 32_000_000
+# Past this much data, the rest is read without the files. See _slim_release_rows.
+_HEAVY_RELEASE_LISTING_BYTES = 24_000_000
+_MAX_SLIM_PAGE_BYTES = 8_000_000
+# A listing longer than this is not read to its end. See _passed_the_window.
+_LONG_RELEASE_LISTING_PAGES = 10
+_RELEASE_ORDER_MARGIN = timedelta(days=90)
+_GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
+_SLIM_RELEASES_QUERY = """
+query($owner: String!, $name: String!, $size: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    releases(
+      first: $size, after: $after, orderBy: {field: CREATED_AT, direction: DESC}
+    ) {
+      nodes { tagName createdAt publishedAt isDraft isPrerelease description }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 _PRODUCTION_RELEASES_TOKEN_ENV = "DIGEST_GITHUB_RELEASES_TOKEN"
 _RELEASES_TOKEN_ENV = "SHADOW_GITHUB_RELEASES_TOKEN"
 _OPENAI_CANONICAL = "https://developers.openai.com/api/docs/changelog"
@@ -46,6 +68,24 @@ def _releases_token() -> str:
     )
 
 
+class _BadRequestError(ValueError):
+    """The endpoint itself refused the request, with this explanation."""
+
+    def __init__(self, explanation: str) -> None:
+        super().__init__("Source endpoint refused the request")
+        self.explanation = explanation
+
+
+def _refusal(response: requests.Response) -> str:
+    """Return the start of a refusal's text, which is only ever compared."""
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=_MAX_REFUSAL_BYTES):
+        body.extend(chunk)
+        if len(body) >= _MAX_REFUSAL_BYTES:
+            break
+    return bytes(body[:_MAX_REFUSAL_BYTES]).decode("utf-8", errors="replace")
+
+
 def _read(url: str, accept: str) -> str:
     """Use guarded requests and refuse redirects to a different listing."""
     body = bytearray()
@@ -53,6 +93,8 @@ def _read(url: str, accept: str) -> str:
         documented_redirect = (
             url == OPENAI_CHANGELOG_URL and response.url == _OPENAI_CANONICAL
         )
+        if response.status_code == 400 and response.url == url:
+            raise _BadRequestError(_refusal(response))
         if response.status_code != 200 or (
             response.url != url and not documented_redirect
         ):
@@ -115,12 +157,123 @@ def _validate_release_url(url: str, repo: str, expected_page: int) -> None:
         raise ValueError("Invalid GitHub release pagination URL")
 
 
+def _passed_the_window(created: list[object], start: datetime) -> bool:
+    """Say whether a long listing has gone far enough back to stop reading.
+
+    A repository that releases several times a day has thousands of releases,
+    too much to read on every run. GitHub lists the newest creation first, but
+    does not promise it, so this checks every release read. A release can be
+    published after it was created. The margin allows for that: only one created
+    more than 90 days before the window and published inside it would be missed.
+    """
+    if len(created) < _LONG_RELEASE_LISTING_PAGES * _RELEASES_PER_PAGE or not all(
+        isinstance(stamp, str) for stamp in created
+    ):
+        return False
+    times = [_published(stamp) for stamp in created]
+    return (
+        times == sorted(times, reverse=True)
+        and times[-_RELEASES_PER_PAGE] < start - _RELEASE_ORDER_MARGIN
+    )
+
+
+def _slim_release_page(repo: str, headers: dict[str, str], after: str | None) -> dict:
+    """Read one page of releases without their files, newest creation first."""
+    owner, name = repo.split("/")
+    response = requests.post(
+        _GITHUB_GRAPHQL_URL,
+        json={
+            "query": _SLIM_RELEASES_QUERY,
+            "variables": {
+                "owner": owner,
+                "name": name,
+                "size": _RELEASES_PER_PAGE,
+                "after": after,
+            },
+        },
+        timeout=30,
+        headers=headers,
+        stream=True,
+        allow_redirects=False,
+    )
+    try:
+        if response.status_code != 200:
+            raise ValueError("GitHub slim release listing unavailable")
+        payload = bytearray()
+        for chunk in response.iter_content(chunk_size=65536):
+            payload.extend(chunk)
+            if len(payload) > _MAX_SLIM_PAGE_BYTES:
+                raise ValueError("GitHub slim release page exceeds byte limit")
+    finally:
+        response.close()
+    answer = json.loads(payload.decode("utf-8"))
+    # GitHub reports query errors with status 200, sometimes beside partial data.
+    if not isinstance(answer, dict) or answer.get("errors"):
+        raise ValueError("GitHub slim release query failed")
+    try:
+        listing = answer["data"]["repository"]["releases"]
+        nodes, info = listing["nodes"], listing["pageInfo"]
+        valid = (
+            isinstance(nodes, list)
+            and all(isinstance(node, dict) for node in nodes)
+            and type(info["hasNextPage"]) is bool
+        )
+    except (KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise ValueError("Invalid GitHub slim release listing")
+    return listing
+
+
+def _slim_release_rows(repo: str, start: datetime, headers: dict) -> list[dict]:
+    """Read the window from a listing that leaves out each release's files.
+
+    The public listing describes every attached file, which adds up to hundreds
+    of megabytes for a repository that attaches dozens of files several times a
+    day. This one also has a documented order, by when the release itself was
+    created, so reading stops 90 days before the window. Only a release drafted
+    earlier than that and published inside the window would be missed.
+    """
+    rows: list[dict] = []
+    previous: datetime | None = None
+    after: str | None = None
+    for _ in range(_MAX_RELEASE_PAGES):
+        listing = _slim_release_page(repo, headers, after)
+        for node in listing["nodes"]:
+            created = _published(node.get("createdAt"))
+            if previous is not None and created > previous:
+                raise ValueError("GitHub slim release listing out of order")
+            previous = created
+            row = {
+                "draft": node.get("isDraft"),
+                "prerelease": node.get("isPrerelease"),
+                "published_at": node.get("publishedAt"),
+                "tag_name": node.get("tagName"),
+                "body": node.get("description"),
+            }
+            if type(row["draft"]) is not bool or type(row["prerelease"]) is not bool:
+                raise ValueError("Missing release status")
+            if _published(row["published_at"]) >= start:
+                rows.append(row)
+        if not listing["pageInfo"]["hasNextPage"]:
+            return rows
+        if previous is not None and previous < start - _RELEASE_ORDER_MARGIN:
+            return rows
+        cursor = listing["pageInfo"].get("endCursor")
+        if not isinstance(cursor, str) or not cursor or cursor == after:
+            raise ValueError("Invalid GitHub slim release pagination")
+        after = cursor
+    raise ValueError("GitHub slim release listing exceeds page limit")
+
+
 def _github_release_rows(repo: str, start: datetime) -> list[dict]:
-    """Read the complete, bounded public release listing without redirects.
+    """Read every release in the window from the bounded public listing.
 
     GitHub does not guarantee `published_at` ordering. Every page is read
-    until the API says there is no next page; hitting a safety bound or an
-    ambiguous pagination response is an incomplete source, never a success.
+    until the API says there is no next page, or until a long listing is proven
+    to be far past the window. A listing that turns out to be very large is read
+    again from the start without its files. Hitting a safety bound or an ambiguous pagination
+    response is an incomplete source, never a success.
     """
     if start.utcoffset() is None:
         raise ValueError("Missing lookback timezone")
@@ -136,6 +289,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     rows: list[dict] = []
+    created: list[object] = []
     total_bytes = 0
     for page in range(1, _MAX_RELEASE_PAGES + 1):
         url = _release_page_url(repo, page)
@@ -156,11 +310,10 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise ValueError("Invalid GitHub release response")
                 payload.extend(chunk)
                 total_bytes += len(chunk)
-                if (
-                    len(payload) > _MAX_RELEASE_PAGE_BYTES
-                    or total_bytes > _MAX_RELEASE_LISTING_BYTES
-                ):
+                if len(payload) > _MAX_RELEASE_PAGE_BYTES:
                     raise ValueError("GitHub release listing exceeds byte limit")
+                if total_bytes > _HEAVY_RELEASE_LISTING_BYTES:
+                    return _slim_release_rows(repo, start, headers)
             batch = json.loads(payload.decode("utf-8"))
             if not isinstance(batch, list) or not all(
                 isinstance(row, dict) for row in batch
@@ -178,6 +331,7 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
                     raise ValueError("Missing release status")
                 if published >= start:
                     rows.append(row)
+            created.extend(row.get("created_at") for row in batch)
             links = getattr(response, "links", {})
             if not isinstance(links, dict):
                 raise ValueError("Invalid GitHub release pagination")
@@ -194,6 +348,8 @@ def _github_release_rows(repo: str, start: datetime) -> list[dict]:
             ):
                 raise ValueError("Invalid GitHub release pagination")
             _validate_release_url(next_link["url"], repo, page + 1)
+            if _passed_the_window(created, start):
+                return rows
         finally:
             response.close()
     raise ValueError("GitHub release listing exceeds page limit")
@@ -224,6 +380,22 @@ def _page(start: datetime, cursor: str | None, items: list[SourceItem]) -> Sourc
     return SourcePage(tuple(unique.values()), cursor)
 
 
+def _day_not_open(refusal: _BadRequestError, day: date) -> bool:
+    """Say whether the site refused a day only because it has not begun there.
+
+    Hugging Face opens each daily list some time after midnight UTC. Until then
+    it answers 400 and names the latest day it accepts. That has to be the day
+    before, so a listing that stopped moving still fails.
+    """
+    try:
+        answer = json.loads(refusal.explanation)
+    except ValueError:
+        return False
+    error = answer.get("error") if isinstance(answer, dict) else None
+    latest = _DAY_NOT_OPEN.search(error) if isinstance(error, str) else None
+    return latest is not None and latest[1] == (day - timedelta(days=1)).isoformat()
+
+
 def _papers(start: datetime, cursor: str | None) -> SourcePage:
     # Daily lists are discovery only. Use arXiv publication, never listing time.
     if start.utcoffset() is None:
@@ -232,7 +404,13 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
     items: list[SourceItem] = []
     for offset in range(4):  # inclusive 72-hour collection window
         day = first + timedelta(days=offset)
-        rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
+        try:
+            rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
+        except _BadRequestError as refusal:
+            # Only the newest day can still be closed. Later runs read it again.
+            if offset == 3 and _day_not_open(refusal, day):
+                break
+            raise
         if len(rows) >= _PAPERS_PER_DAY:
             raise ValueError("Paper listing reaches replay limit")
         for row in rows:

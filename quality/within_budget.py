@@ -7,7 +7,6 @@ both Git trees. Anything it cannot prove stays with the owner.
 """
 
 import ast
-import builtins
 import re
 from functools import lru_cache
 
@@ -294,295 +293,20 @@ def survey(ref, git):
     return unmetered, exposed
 
 
-PLAIN = re.compile(r"(?:str|int|float|bool)(?: \| None)?")
-
-
-def _functions(sources):
-    """Functions that a name can only mean one thing for, by module and name."""
-    found = {}
-    for name, source in sources.items():
-        tree = ast.parse(source)
-        stored = [
-            node.id
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-        ]
-        defined = [
-            node.name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-        ]
-        brought = [
-            (alias.asname or alias.name)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Import | ast.ImportFrom)
-            for alias in node.names
-        ]
-        bound = stored + defined + brought
-        for node in ast.walk(tree):
-            if isinstance(node, ast.arg):
-                bound.append(node.arg)
-            elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
-                bound.append(node.name)
-            elif isinstance(node, ast.MatchMapping):
-                bound.append(node.rest)
-        for node in tree.body:
-            if isinstance(node, ast.Import) and "subprocess" not in sources:
-                # The real library, under a name that nothing here can replace.
-                if [(a.name, a.asname) for a in node.names] == [("subprocess", None)]:
-                    if bound.count("subprocess") == 1:
-                        found[name, "subprocess"] = "library"
-            if isinstance(node, ast.FunctionDef) and not node.decorator_list:
-                if bound.count(node.name) == 1:
-                    found[name, node.name] = node
-            elif isinstance(node, ast.ImportFrom) and not node.level:
-                for alias in node.names:
-                    if not alias.asname and bound.count(alias.name) == 1:
-                        found[name, alias.name] = (node.module, alias.name)
-    return found
-
-
-def _is_text(node, module, functions, seen=()):
-    """Whether an expression can only be a plain value, never a client."""
-    if isinstance(node, ast.Constant | ast.JoinedStr):
-        return True
-    if not isinstance(node, ast.Call):
-        return False
-    if isinstance(node.func, ast.Attribute):
-        # Only a value read from a finished command, `run(...).stdout.strip()`.
-        run = node.func.value
-        return (
-            node.func.attr == "strip"
-            and isinstance(run, ast.Attribute)
-            and run.attr == "stdout"
-            and isinstance(run.value, ast.Call)
-            and ast.unparse(run.value.func) == "subprocess.run"
-            and functions.get((module, "subprocess")) == "library"
-        )
-    if not isinstance(node.func, ast.Name):
-        return False
-    target = (module, node.func.id)
-    while isinstance(functions.get(target), tuple):
-        if target in seen:
-            return False
-        seen = (*seen, target)
-        target = functions[target]
-    function = functions.get(target)
-    if not isinstance(function, ast.FunctionDef) or target in seen:
-        return False
-    parts = list(ast.walk(function))
-    if any(
-        isinstance(p, ast.Yield | ast.YieldFrom | ast.Lambda | ast.FunctionDef)
-        and p is not function
-        for p in parts
-    ):
-        return False
-    return all(
-        p.value is None or _is_text(p.value, target[0], functions, (*seen, target))
-        for p in parts
-        if isinstance(p, ast.Return)
-    )
-
-
-def _plain_options(options, sources):
-    """Whether every caller of the seam gives these options a plain value."""
-    functions = _functions(sources)
-    # A function that something else replaces is not the one that was read.
-    replaced = set()
-    for source in sources.values():
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
-                replaced.add(node.attr)
-    functions = {key: f for key, f in functions.items() if key[1] not in replaced}
-    if replaced & {"run", "stdout", "strip"}:
-        functions = {key: f for key, f in functions.items() if f != "library"}
-    for name, source in sources.items():
-        tree, direct = ast.parse(source), set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and SEAM_ENTRY == getattr(
-                node.func, "id", None
-            ):
-                direct.add(id(node.func))
-                for word in node.keywords:
-                    if word.arg is None or (
-                        word.arg in options
-                        and not _is_text(word.value, name, functions)
-                    ):
-                        return False
-        for node in ast.walk(tree):
-            # Under another name, or as a value, its calls cannot be followed.
-            if isinstance(node, ast.alias) and node.name == SEAM_ENTRY:
-                if node.asname:
-                    return False
-            elif isinstance(node, ast.Name | ast.Attribute):
-                word = node.id if isinstance(node, ast.Name) else node.attr
-                if word == SEAM_ENTRY and id(node) not in direct:
-                    return False
-    return True
-
-
-# Ways to use the database that leave every record they did not name alone. A
-# module that names the spending record is flagged by its own changed line.
-STORE = "src.kv_client"
-REACHES_STORE = re.compile(
-    r"KV_|REDIS|UPSTASH|\bsrc[./]|(?<![\w-])python[\d.]*(?![\w-])", re.IGNORECASE
-)
-STORE_SAFE = {
-    *("kv_configured", "kv_get", "kv_get_raw", "kv_set_if_absent"),
-    *("kv_compare_and_set", "kv_compare_and_set_keep_ttl"),
-    "kv_compare_and_set_persistent",
-}
-
-
-def keeps_record(started, ref, git):
-    """Whether these programs, and all they load, cannot erase the spending record."""
-    sources, hidden = _sources(ref, git)
-    trees = {name: ast.parse(source) for name, source in sources.items()}
-    modules = set(trees)
-    if not set(started) <= modules or STORE not in modules:
-        return False
-    imports = {
-        name: _imports(
-            name, tree, any(m.startswith(name + ".") for m in modules), modules
-        )
-        for name, tree in trees.items()
-    }
-    loaded = _reach(started, imports)
-    if METER in loaded:
-        return False
-    for name in loaded - {STORE}:
-        tree = trees[name]
-        _loads(tree, hidden, {module.split(".")[0] for module in modules})
-        # Prose may name a program. Other text could address or start one.
-        prose = {
-            id(node.value)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        }
-        named = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and id(node) not in prose:
-                if isinstance(node.value, str) and REACHES_STORE.search(node.value):
-                    return False
-            # A setting may be read by its name only, not searched for or passed on.
-            elif isinstance(node, ast.Call) and ast.unparse(node.func) in (
-                "os.getenv",
-                "os.environ.get",
-            ):
-                if not (node.args and isinstance(node.args[0], ast.Constant)):
-                    return False
-                named.update(id(child) for child in ast.walk(node.func))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name | ast.Attribute) and id(node) not in named:
-                word = node.id if isinstance(node, ast.Name) else node.attr
-                if word in ("environ", "environb", "getenv", "executable"):
-                    return False
-            elif isinstance(node, ast.alias) and node.name in (
-                "environ",
-                "environb",
-                "getenv",
-                "executable",
-            ):
-                return False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                if any(alias.name == STORE for alias in node.names):
-                    return False
-            elif isinstance(node, ast.ImportFrom):
-                names = {alias.name for alias in node.names}
-                if "kv_client" in names:
-                    return False
-                if (node.module or "").split(".")[-1] == "kv_client":
-                    if not names <= STORE_SAFE:
-                        return False
-            elif isinstance(node, ast.Attribute) and node.attr == "kv_client":
-                return False
-    return True
-
-
-def _downstream(tree):
-    """The seam without details that cannot decide which client a call uses.
-
-    Those are docstrings, fixed options given to the application functions that
-    it calls, and optional parameters of plain types that it only hands to them.
-    """
-    tree = ast.parse(ast.unparse(tree))
-    helpers, taken = set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom | ast.Import):
-            names = {alias.asname or alias.name for alias in node.names}
-            taken |= names
-            module = getattr(node, "module", None) or ""
-            if module.startswith("src.") and module != METER:
-                helpers |= names
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            taken.add(node.name)
-            if ast.get_docstring(node, clean=False) is not None:
-                node.body = node.body[1:] or [ast.Pass()]
-    taken |= set(dir(builtins))
-    options = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            target = node.func
-            if ast.unparse(target) == "partial" and node.args:
-                target = node.args[0]
-            if isinstance(target, ast.Name) and target.id in helpers:
-                options.append(node)
-    for call in options:
-        call.keywords = [
-            k for k in call.keywords if not isinstance(k.value, ast.Constant)
-        ]
-    handed = [
-        k for call in options for k in call.keywords if isinstance(k.value, ast.Name)
-    ]
-    only = {id(k.value) for k in handed}
-    used = {
-        node.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and id(node) not in only
-    }
-    dropped = set()
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == SEAM_ENTRY:
-            kept = []
-            for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
-                kind = ast.unparse(arg.annotation) if arg.annotation else ""
-                if (
-                    PLAIN.fullmatch(kind)
-                    and isinstance(default, ast.Constant)
-                    and arg.arg not in used | taken
-                ):
-                    dropped.add(arg.arg)
-                else:
-                    kept.append((arg, default))
-            node.args.kwonlyargs = [arg for arg, _ in kept]
-            node.args.kw_defaults = [default for _, default in kept]
-            inside = {id(child) for child in ast.walk(node)}
-            for call in options:
-                if id(call) in inside:
-                    call.keywords = [
-                        k
-                        for k in call.keywords
-                        if not (isinstance(k.value, ast.Name) and k.value.id in dropped)
-                    ]
-    return ast.dump(tree), dropped
-
-
-def _seam_kept(base, head, git):
-    """Whether requests still reach the meter as they did before."""
-    before, after = (_seam(git("show", f"{ref}:{SEAM_PATH}")) for ref in (base, head))
-    if ast.dump(before) == ast.dump(after):
-        return True
-    (old, _), (new, options) = _downstream(before), _downstream(after)
-    if old != new:
-        return False
-    # A caller could hand its own client to an option.
-    return not options or _plain_options(options, _sources(head, git)[0])
-
-
 def _seam(source):
-    """The seam's code with its two sizes blanked out."""
+    """The seam's code without docstrings and with its two sizes blanked out."""
     tree = ast.parse(source)
+    if "__doc__" not in source:  # Code that reads a docstring depends on it.
+        for node in ast.walk(tree):
+            if isinstance(
+                node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+            ) and isinstance(ast.get_docstring(node, clean=False), str):
+                node.body[0] = ast.Pass()
+            # One without a docstring must look the same as one that gains it.
+            elif isinstance(
+                node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef | ast.Module
+            ):
+                node.body.insert(0, ast.Pass())
     for node in tree.body:
         if (
             isinstance(node, ast.Assign)
@@ -594,7 +318,7 @@ def _seam(source):
             and node.value.value > 0
         ):
             node.value = ast.Constant(0)
-    return tree
+    return ast.dump(tree)
 
 
 def meter_loosened(base, head, git):
@@ -611,7 +335,9 @@ def meter_loosened(base, head, git):
         f"{name.replace('.', '/')}.py: paid calls outside the spending meter"
         for name in sorted(after - before)
     ]
-    if not _seam_kept(base, head, git):
+    if _seam(git("show", f"{base}:{SEAM_PATH}")) != _seam(
+        git("show", f"{head}:{SEAM_PATH}")
+    ):
         found.append(f"{SEAM_PATH}: how requests reach the spending meter")
     return found
 

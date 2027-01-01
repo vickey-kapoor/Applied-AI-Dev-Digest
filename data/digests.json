@@ -1,6 +1,19 @@
 {
   "digests": [
     {
+      "date": "2027-01-01",
+      "local_date": "2027-01-01",
+      "run_at": "2027-01-01T18:03:44.820172Z",
+      "top_paper_id": "8c133d31-e931-5893-bc58-b3f87c7a8da5",
+      "papers_fetched": 4,
+      "telegram_sent": true,
+      "workflow_run_id": "53177128072",
+      "top_title": "Agentic Resource Discovery 1.0 and Banyan: Connecting Agents to the World's Open Data",
+      "top_url": "https://huggingface.co/blog/agentic-resource-discovery",
+      "pick_reason": "Banyan offers an immediately usable, keyless MCP endpoint for agent data discovery, while River’s enormous base model requires substantial infrastructure.",
+      "delivery_status": "delivered"
+    },
+    {
       "date": "2026-12-31",
       "local_date": "2026-12-31",
       "run_at": "2026-12-31T18:04:17.715759Z",
@@ -755,14 +768,6 @@
       "papers_fetched": 12,
       "telegram_sent": true,
       "workflow_run_id": "37060953789"
-    },
-    {
-      "date": "2026-10-01",
-      "run_at": "2026-10-01T21:40:34.257216Z",
-      "top_paper_id": "a0185a63-a05c-567c-94fb-40a4ab57328f",
-      "papers_fetched": 7,
-      "telegram_sent": true,
-      "workflow_run_id": "36930185274"
     }
   ]
 }

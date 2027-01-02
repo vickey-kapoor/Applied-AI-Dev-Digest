@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 
 # Fields that describe the pick, and the most of each worth keeping.
-_PICK_FIELDS = ("top_title", "top_url", "pick_reason")
+_PICK_FIELDS = ("top_title", "top_url", "top_launch", "pick_reason")
 _MAX_PICK_CHARS = 1000
 
 # Allowed filenames for JSON data files
@@ -191,6 +191,8 @@ def _pick_details(item: dict | None) -> dict[str, str]:
     details = {
         "top_title": item.get("title"),
         "top_url": item.get("url"),
+        # The model's name when the pick is a launch, so it is not sent again.
+        "top_launch": item.get("launch"),
         "pick_reason": item.get("pick_reason") or item.get("headline_note"),
     }
     return {
@@ -209,6 +211,7 @@ def export_digest(
     abstention_reason: str | None = None,
     failure_reason: str | None = None,
     top_item: dict | None = None,
+    held_launches: list[dict] | None = None,
 ):
     """
     Export digest entry to digests.json keyed by consistent America/Chicago local date.
@@ -218,6 +221,8 @@ def export_digest(
     duplicate checks agree across UTC midnight crossings and DST transitions.
 
     ``top_item`` adds the pick's title, link and reason, for later review.
+    ``held_launches`` are the launches later days may still send. Leave it out when
+    nothing was ranked, so that the previous list stays in use.
     """
     data = load_json("digests.json")
     if "digests" not in data:
@@ -257,6 +262,8 @@ def export_digest(
                 digest["abstention_reason"] = abstention_reason
             if failure_reason is not None:
                 digest["failure_reason"] = failure_reason
+            if held_launches is not None:
+                digest["held_launches"] = held_launches
             if previous_run_at:
                 digest["previous_run_at"] = previous_run_at
                 logger.warning(
@@ -287,6 +294,8 @@ def export_digest(
         digest["abstention_reason"] = abstention_reason
     if failure_reason is not None:
         digest["failure_reason"] = failure_reason
+    if held_launches is not None:
+        digest["held_launches"] = held_launches
 
     # Add to beginning of list
     data["digests"].insert(0, digest)

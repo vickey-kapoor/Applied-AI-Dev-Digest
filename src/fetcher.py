@@ -473,7 +473,10 @@ def fetch_all(max_results: int = 20, filter_keywords: list[str] | None = None) -
         info = per_source_health.get(name)
         if info and info.get("attempted", 0) > 0 and info.get("succeeded", 0) == 0:
             failed_sources[name] = info.get("error") or "all_requests_failed"
-            logger.error("Collector %s failed all %d request(s)", name, info["attempted"])
+            logger.error(
+                "Collector %s failed all %d request(s): %s",
+                name, info["attempted"], " ".join(failed_sources[name].split()),
+            )
         else:
             succeeded_sources.append(name)
 

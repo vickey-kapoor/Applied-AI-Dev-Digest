@@ -49,7 +49,7 @@ With all three unset, each step uses its own [default](../src/constants.py).
 | Official pages | Anthropic news, engineering and release notes, plus the OpenAI platform changelog |
 | GitHub releases | openai-python, anthropic-sdk-python, python-genai, transformers, vllm, llama.cpp, mcp/servers |
 | Hacker News | Up to five stories with at least 100 points from the last 24 hours |
-| Hugging Face | Up to five Daily Papers with at least 20 upvotes. The fetcher tries yesterday's list if today's is empty. |
+| Hugging Face | Up to five Daily Papers with at least 20 upvotes. The fetcher tries yesterday's list if today's is empty or cannot be read. A failed read is repeated up to three times and its reason is logged. |
 
 The table describes what each fetcher can return. The [combined pool](../src/fetcher.py)
 uses a 72-hour age limit by default and removes duplicate coverage. Hacker News

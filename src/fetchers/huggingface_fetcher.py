@@ -24,8 +24,11 @@ for today can legitimately return []. The previous day is tried in that case.
 """
 
 import json
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 
 from src.constants import HF_MAX_PAPERS, HF_MIN_UPVOTES, REQUEST_TIMEOUT, USER_AGENT
 from src.fetchers._health import record_source_health
@@ -34,6 +37,11 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 HF_DAILY_PAPERS_URL = "https://huggingface.co/api/daily_papers"
+
+# Seconds to wait before each further read of a day that could not be read.
+_RETRY_PAUSES = (1, 3, 10)
+_REFUSAL_BYTES = 2_000
+_REASON_LENGTH = 160
 
 
 def _parse_dt(value: str) -> datetime | None:
@@ -62,21 +70,54 @@ def _listed_at(entry: dict, paper: dict) -> datetime | None:
     )
 
 
-def _fetch_day(date_str: str) -> list:
-    """Fetch one day's list. Returns [] on any failure or unexpected shape."""
-    url = f"{HF_DAILY_PAPERS_URL}?date={date_str}"
+def _why(error: Exception) -> str:
+    """Describe a failed read on one line: the status and the site's own words."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return " ".join(f"{type(error).__name__}: {error}".split())[:_REASON_LENGTH]
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
-            data = json.loads(resp.read())
-    except Exception:
-        logger.error("Could not fetch Hugging Face daily papers for %s", date_str)
-        return []
+        body = error.read(_REFUSAL_BYTES)
+        answer = json.loads(body)
+        words = answer.get("error") if isinstance(answer, dict) else ""
+    except (OSError, HTTPException, ValueError):
+        words = ""
+    return " ".join(f"HTTP {error.code} {words or ''}".split())[:_REASON_LENGTH]
 
-    if not isinstance(data, list):
-        logger.warning("Unexpected HF daily papers response format for %s", date_str)
-        return []
-    return data
+
+def _read_day(date_str: str) -> list:
+    """Read one day's list once. Raises when there is no list in the answer."""
+    url = f"{HF_DAILY_PAPERS_URL}?date={date_str}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+        payload = json.loads(resp.read())
+    if not isinstance(payload, list):
+        raise TypeError("answer is not a list")
+    return payload
+
+
+def _fetch_day(date_str: str) -> tuple[list, str]:
+    """Return one day's list, and why it could not be read if it could not.
+
+    The site's servers do not always agree on which days exist, so even a
+    refusal is worth asking again: the next request may reach another server.
+    Reading a public list has no side effects.
+    """
+    for pause in (*_RETRY_PAUSES, None):
+        try:
+            return _read_day(date_str), ""
+        except (OSError, HTTPException, ValueError) as error:
+            reason = _why(error)
+            if pause is None:
+                break
+            logger.warning(
+                "Hugging Face daily papers for %s: %s. Trying again in %ds",
+                date_str, reason, pause,
+            )
+            time.sleep(pause)
+        except Exception as error:
+            reason = _why(error)
+            break
+    logger.error("Could not fetch Hugging Face daily papers for %s: %s", date_str, reason)
+    return [], reason
 
 
 def fetch_huggingface_papers(filter_keywords: list[str] | None = None) -> list[dict]:
@@ -88,41 +129,22 @@ def fetch_huggingface_papers(filter_keywords: list[str] | None = None) -> list[d
     least one keyword are returned. Returns up to HF_MAX_PAPERS items.
     """
     now = datetime.now(timezone.utc)
-    attempted = 0
-    succeeded = 0
-    failed = 0
-
-    def _fetch_day_tracked(date_str: str) -> list:
-        nonlocal attempted, succeeded, failed
-        attempted += 1
-        url = f"{HF_DAILY_PAPERS_URL}?date={date_str}"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
-                payload = json.loads(resp.read())
-        except Exception:
-            failed += 1
-            logger.error("Could not fetch Hugging Face daily papers for %s", date_str)
-            return []
-        if not isinstance(payload, list):
-            failed += 1
-            logger.warning("Unexpected HF daily papers response format for %s", date_str)
-            return []
-        succeeded += 1
-        return payload
-
-    data = _fetch_day_tracked(now.strftime("%Y-%m-%d"))
+    today = now.strftime("%Y-%m-%d")
+    data, reason = _fetch_day(today)
+    reasons = [reason]
     if not data:
         yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-        logger.info("No daily papers listed for today yet — trying %s", yesterday)
-        data = _fetch_day_tracked(yesterday)
+        logger.info("No daily papers read for %s, trying %s", today, yesterday)
+        data, reason = _fetch_day(yesterday)
+        reasons.append(reason)
 
+    failures = [reason for reason in reasons if reason]
     record_source_health(
         "HF Papers",
-        attempted=attempted,
-        succeeded=succeeded,
-        failed=failed,
-        error="hf_daily_papers_failed" if attempted and succeeded == 0 else "",
+        attempted=len(reasons),
+        succeeded=len(reasons) - len(failures),
+        failed=len(failures),
+        error=f"hf_daily_papers_failed: {failures[-1]}" if failures else "",
     )
 
     papers = []

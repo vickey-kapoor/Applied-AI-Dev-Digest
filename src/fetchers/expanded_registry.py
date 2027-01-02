@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from urllib.parse import parse_qs, quote, urlsplit
@@ -34,6 +35,8 @@ _MAX_REFUSAL_BYTES = 2_000
 _DAY_NOT_OPEN = re.compile(
     r'"date" must be less than or equal to "([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00\.000Z"'
 )
+# Seconds to wait before each further request for a refused paper day.
+_REFUSED_DAY_PAUSES = (1, 1, 2, 2)
 _MAX_RELEASE_PAGES = 100
 _RELEASES_PER_PAGE = 100
 _MAX_RELEASE_PAGE_BYTES = 32_000_000
@@ -380,20 +383,40 @@ def _page(start: datetime, cursor: str | None, items: list[SourceItem]) -> Sourc
     return SourcePage(tuple(unique.values()), cursor)
 
 
-def _day_not_open(refusal: _BadRequestError, day: date) -> bool:
-    """Say whether the site refused a day only because it has not begun there.
+def _latest_day(refusal: _BadRequestError) -> str | None:
+    """Return the latest day the site says it accepts, if that is why it refused."""
+    try:
+        answer = json.loads(refusal.explanation)
+    except ValueError:
+        return None
+    error = answer.get("error") if isinstance(answer, dict) else None
+    latest = _DAY_NOT_OPEN.search(error) if isinstance(error, str) else None
+    return latest[1] if latest else None
+
+
+def _paper_rows(day: date, newest: bool) -> list[dict] | None:
+    """Read one daily list, or return None if the newest day has not opened yet.
 
     Hugging Face opens each daily list some time after midnight UTC. Until then
     it answers 400 and names the latest day it accepts. That has to be the day
     before, so a listing that stopped moving still fails.
+
+    Its servers can disagree by days on the latest one, so any other refusal of
+    a date is asked again and may reach another server. A day that stays refused
+    fails the source. It never counts as read.
     """
-    try:
-        answer = json.loads(refusal.explanation)
-    except ValueError:
-        return False
-    error = answer.get("error") if isinstance(answer, dict) else None
-    latest = _DAY_NOT_OPEN.search(error) if isinstance(error, str) else None
-    return latest is not None and latest[1] == (day - timedelta(days=1)).isoformat()
+    url = f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}"
+    for pause in (*_REFUSED_DAY_PAUSES, None):
+        try:
+            return _rows(url)
+        except _BadRequestError as refusal:
+            latest = _latest_day(refusal)
+            if newest and latest == (day - timedelta(days=1)).isoformat():
+                return None
+            if latest is None or pause is None:
+                raise
+        time.sleep(pause)
+    raise AssertionError("unreachable")
 
 
 def _papers(start: datetime, cursor: str | None) -> SourcePage:
@@ -404,13 +427,9 @@ def _papers(start: datetime, cursor: str | None) -> SourcePage:
     items: list[SourceItem] = []
     for offset in range(4):  # inclusive 72-hour collection window
         day = first + timedelta(days=offset)
-        try:
-            rows = _rows(f"{HF_DAILY_PAPERS_URL}?limit={_PAPERS_PER_DAY}&date={day}")
-        except _BadRequestError as refusal:
-            # Only the newest day can still be closed. Later runs read it again.
-            if offset == 3 and _day_not_open(refusal, day):
-                break
-            raise
+        rows = _paper_rows(day, newest=offset == 3)
+        if rows is None:  # Later runs read it again.
+            break
         if len(rows) >= _PAPERS_PER_DAY:
             raise ValueError("Paper listing reaches replay limit")
         for row in rows:

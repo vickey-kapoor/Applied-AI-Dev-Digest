@@ -275,6 +275,14 @@ def test_only_launches_the_ranker_still_wants_are_held(digest):
     assert digest.held() == ["Mistral 5"]
 
 
+def test_an_item_no_longer_called_a_launch_stops_waiting(digest):
+    _passed_over(digest)
+    keep = [PAPER["title"], HELIUM["title"], MISTRAL["title"]]
+    names = {HELIUM["title"]: "Gemini Helium"}
+    assert digest.run(1, [PAPER], keep, names) == PAPER["title"]
+    assert digest.held() == ["Gemini Helium"]
+
+
 def test_a_launch_that_fails_the_fact_check_is_let_go(digest):
     _passed_over(digest)
     keep = [HELIUM["title"], PAPER["title"], MISTRAL["title"]]

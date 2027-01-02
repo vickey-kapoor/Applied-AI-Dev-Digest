@@ -483,8 +483,10 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
             for i in kept
         ]
         launches = _launch_names(content)
+        # Today's verdict replaces the name a held launch was stored with.
         ranked = [
-            {**item, "launch": launches[i]} if i in launches else item
+            {**{key: value for key, value in item.items() if key != "launch"},
+             **({"launch": launches[i]} if i in launches else {})}
             for i, item in zip(kept, ranked)
         ]
         # The verdict explains only its first choice. Keep that with the item,

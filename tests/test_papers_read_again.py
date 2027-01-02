@@ -112,6 +112,8 @@ def test_the_outage_line_names_the_reason(site, caplog, monkeypatch):
     from src import fetcher
 
     site(refusal)
+    # Restored afterwards, since later tests read the last run's health.
+    monkeypatch.setattr(fetcher, "_LAST_FETCH_HEALTH", {})
     for name in ("fetch_blog_posts", "fetch_github_releases", "fetch_hackernews_stories",
                  "fetch_openai_changelog", "fetch_anthropic_posts",
                  "fetch_anthropic_release_notes"):

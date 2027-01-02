@@ -57,6 +57,7 @@ def _was_sent(launch: str, sent: list[dict]) -> bool:
         other = _names(row.get("top_launch"))
         if name in _names(row.get("top_title")) or name in other:
             return True
+        # A longer name for the same model, such as "GPT-6.3" and "GPT-6.3 Astra".
         if other and other in name:
             return True
     return False

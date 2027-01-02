@@ -210,6 +210,29 @@ def test_versions_written_into_a_name_are_compared_whole(launch, title, repeat):
     assert _was_sent(launch, [{"top_title": title}]) is repeat
 
 
+def test_a_shorter_name_for_a_sent_model_still_counts():
+    from src.held_launches import _was_sent
+
+    assert _was_sent("GPT-6.3 Astra", [{"top_title": "News", "top_launch": "GPT-6.3"}])
+
+
+def test_a_second_run_on_one_day_replaces_the_list(digest):
+    _passed_over(digest)
+    digest.run(1, [], [HELIUM["title"], MISTRAL["title"]], LAUNCHES, refused=True)
+    assert digest.run(1, [], [HELIUM["title"]], LAUNCHES) == HELIUM["title"]
+    assert digest.held() == []
+    assert len(digest.rows()) == 2
+
+
+def test_a_story_still_goes_out_when_the_list_cannot_be_updated(digest):
+    _passed_over(digest)
+    # Patching by name must fail as an assertion where the feature is missing.
+    assert hasattr(main, "still_held")
+    with patch("main.still_held", side_effect=ValueError("damaged")):
+        assert digest.run(1, [PAPER], [PAPER["title"]]) == PAPER["title"]
+    assert "held_launches" not in digest.rows()[0]
+
+
 def test_a_different_version_is_a_different_launch(digest):
     _passed_over(digest)
     newer = {"title": "Introducing Mistral 5.1", "url": "https://example.com/5-1"}

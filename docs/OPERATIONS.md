@@ -60,6 +60,13 @@ The default cap for each aggregator is one candidate. The pipeline can relax
 the cap when it would leave too few candidates for ranking. Telegram still
 receives at most one story per digest.
 
+A model launch that developers can use right away, and that the ranker kept but
+did not send, is listed under `held_launches` in that day's record. It is ranked
+again for up to five days, at most three at a time, and is meant to go ahead of
+papers, techniques and routine releases. It is dropped when the ranker rejects
+it, when its brief fails the fact check, or when a story about the same model
+was sent under any title. See [held launches](../src/held_launches.py).
+
 ## Untrusted input
 
 Item titles, feed summaries and fetched page bodies are written by whoever got

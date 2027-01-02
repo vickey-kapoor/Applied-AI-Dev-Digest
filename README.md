@@ -11,7 +11,7 @@ The ranking question is *"What changes what I build this week?"* A callable mode
 ## How it works
 
 1. Collect candidates from lab blogs, changelogs, GitHub releases, Hacker News and Hugging Face Daily Papers.
-2. Fetch article text, then screen, deduplicate and rank candidates across nine topics. Try up to two ranked stories and select the first brief that passes the source checks.
+2. Fetch article text, then screen, deduplicate and rank candidates across nine topics. Try up to two ranked stories and select the first brief that passes the source checks. A model launch that was worth sending but lost to another story waits up to five days and is ranked again each day.
 3. If a story qualifies, acquire a daily delivery claim in KV and send one brief to Telegram. On a quiet day, record the outcome without sending a message.
 
 The scheduled workflow publishes the day's record separately. A failed workflow can still mean the message arrived.

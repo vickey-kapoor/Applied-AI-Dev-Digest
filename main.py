@@ -19,6 +19,7 @@ from src.logger import get_logger
 from src.schedule_guard import now_local
 from src.topic_config import get_active_keywords
 from src.fetcher import AllSourcesFailedError, fetch_all, get_last_fetch_health
+from src.held_launches import add_held, read_held, still_held
 from src.news_ranker import (
     get_last_ranking_outcome,
     rank_news_ranked,
@@ -137,6 +138,9 @@ def main():
         fetch_error = f"fetch_failed:{type(e).__name__}"
         logger.error("Operational error fetching items (%s): %s", type(e).__name__, e)
 
+    # Launches passed over on an earlier day, still waiting for a turn.
+    held = read_held(today_local)
+
     # Distinguish operational fetch failure (total OR partial outage yielding 0 items)
     # from a genuine empty-source quiet day (all sources healthy, 0 items).
     if not items:
@@ -162,6 +166,7 @@ def main():
                 logger.warning("Could not record fetch failure in data/digests.json: %s", e)
             sys.exit(1)
 
+    if not items and not held:
         logger.info("No items found today — abstaining silently")
         try:
             export_digest(
@@ -185,13 +190,20 @@ def main():
     new_items = [item for item in items if _paper_id_for_item(item) not in sent_ids]
     if new_items:
         logger.info("Filtered out %d already-sent items", len(items) - len(new_items))
+    elif held:
+        logger.info("Nothing new today")
     else:
         logger.info("All %d items were previously sent — abstaining silently", len(items))
         skip_reason = "everything today had already been sent"
 
+    if held:
+        logger.info("Ranking %d held launch(es) again", len(held))
+        new_items = add_held(new_items, held)
+
     top_paper_id = None
     top_item = None
     ranked_candidates: list[dict] = []
+    failed_checks: set[str] = set()
 
     if new_items:
         logger.info("Screening and ranking %d candidates...", len(new_items))
@@ -255,6 +267,8 @@ def main():
             if g_status.startswith("summary_generation_failed:") or g_status == "invalid_summary_payload":
                 operational_summary_errors += 1
                 last_summary_error = g_status
+            elif g_status == "failed_grounding":
+                failed_checks.add(_paper_id_for_item(candidate))
             logger.warning(
                 "Candidate #%d '%s' failed grounding gate (%s)",
                 idx,
@@ -368,6 +382,13 @@ def main():
                         claim_status_diag = "locked_unconfirmed"
 
     logger.info("Exporting digest record to JSON...")
+    waiting = None
+    if get_last_ranking_outcome()[0] in ("selected", "abstained"):
+        try:
+            waiting = still_held(ranked_candidates, held, top_item, failed_checks, today_local)
+            logger.info("Holding %d launch(es): %s", len(waiting), "; ".join(w["launch"] for w in waiting) or "none")
+        except Exception as e:
+            logger.warning("Could not update the held launches (%s)", type(e).__name__)
     try:
         archived = export_digest(
             top_paper_id=top_paper_id,
@@ -378,6 +399,7 @@ def main():
             abstention_reason=skip_reason or None,
             failure_reason=operational_failure or (type(send_error).__name__ if send_error else None),
             top_item=top_item,
+            held_launches=waiting,
         )
         if archived is False:
             raise OSError("Archive write not acknowledged")

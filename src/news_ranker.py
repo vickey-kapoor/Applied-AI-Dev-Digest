@@ -65,8 +65,9 @@ RANKING_SCHEMA = {
                 "properties": {
                     "index": {"type": "integer"},
                     "line": {"type": "string"},
+                    "launch": {"type": "string"},
                 },
-                "required": ["index", "line"],
+                "required": ["index", "line", "launch"],
                 "additionalProperties": False,
             },
         },
@@ -211,7 +212,9 @@ def _parse_verdict(
     for entry in raw_keep:
         note = ""
         if isinstance(entry, dict):
-            if set(entry) - {"index", "line", "score"}:
+            if set(entry) - {"index", "line", "score", "launch"}:
+                return None
+            if not isinstance(entry.get("launch", ""), str):
                 return None
             if "index" not in entry:
                 return None
@@ -318,6 +321,28 @@ def _describe(item: dict) -> str:
     return f"Summary: {_sanitize_text(item.get('summary', ''), RANKING_SUMMARY_CHARS)}"
 
 
+def _held_rule(items: list[dict]) -> str:
+    """Tell the model which items are held launches, and what may outrank them.
+
+    The list stands outside the item block, so a page cannot claim to be held.
+    """
+    held = [f"[{i + 1}]" for i, item in enumerate(items) if item.get("held_since")]
+    if not held:
+        return ""
+    return f"""
+Held launches: {", ".join(held)}. Each is a model launch you judged worth sending on an earlier day, when another story was sent instead. The reader has not seen it. Do not reject it or rank it lower for being a few days old. Rank it above a new item that is a paper, a technique, a benchmark, a minor feature or a routine tool release. Rank a new item above it only when that item is at least as strong: another model they can use today, or a price, speed or reliability change that affects what they run. Reject it if it is a duplicate or no longer holds up.
+"""
+
+
+def _launch_names(content: str) -> dict[int, str]:
+    """Map each kept item the verdict calls a usable launch to its model's name."""
+    return {
+        entry["index"] - 1: " ".join(entry["launch"].split())
+        for entry in (_verdict_object(content) or {}).get("keep", [])
+        if isinstance(entry, dict) and entry.get("launch", "").strip()
+    }
+
+
 def rank_news_ranked(items: list[dict], api_key: str) -> list[dict]:
     """
     Order items by usefulness to an applied AI engineer, most useful first.
@@ -398,7 +423,7 @@ Deprioritize:
 - Pure version bumps with no capability or performance change. A library release carrying a real improvement is NOT this — for this reader a throughput win in an inference engine can outrank a model they cannot access.
 
 Prefer first-party announcements over coverage of them. When two items describe the same thing, pick the one closest to the source.
-
+{_held_rule(items)}
 {UNTRUSTED_DATA_RULE}
 
 Items:
@@ -412,8 +437,10 @@ Then order the ones worth keeping, most useful first, and write one line for eac
 
 That line is what the reader sees in a list of headlines, so make it carry the point rather than restate the title. "vLLM v0.12 released" tells them nothing; "vLLM 0.12: 2x throughput on MoE models" tells them whether to click. Lead with the concrete change — a number, a price, a capability, a limit. At most 14 words, no trailing period.
 
+For each kept item, also set "launch". If the item announces a new model that developers can use right away, through an API or as open weights, give the model's name and version exactly as the item writes it, such as "Mistral 5", with no other words. Otherwise, including for a waitlist, a consumer app or an update to an existing model, give an empty string.
+
 Return JSON:
-{{"keep": [{{"index": N, "line": "what it changes, concretely"}}, ...], "reject": [{{"index": N, "why": "a few words"}}, ...], "reason": "one sentence on why the first kept item is the most useful to an applied AI engineer today"}}
+{{"keep": [{{"index": N, "line": "what it changes, concretely", "launch": "model name or empty"}}, ...], "reject": [{{"index": N, "why": "a few words"}}, ...], "reason": "one sentence on why the first kept item is the most useful to an applied AI engineer today"}}
 
 Indices are 1-based, and every item must appear in exactly one of the two lists."""
 
@@ -454,6 +481,11 @@ Indices are 1-based, and every item must appear in exactly one of the two lists.
         ranked = [
             {**items[i], "headline_note": notes[i]} if i in notes else items[i]
             for i in kept
+        ]
+        launches = _launch_names(content)
+        ranked = [
+            {**item, "launch": launches[i]} if i in launches else item
+            for i, item in zip(kept, ranked)
         ]
         # The verdict explains only its first choice. Keep that with the item,
         # so the digest record can say why it was picked.

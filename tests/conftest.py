@@ -14,6 +14,17 @@ def isolated_same_day_digest_check():
 
 
 @pytest.fixture(autouse=True)
+def isolated_held_launches():
+    """Keep launches held in the checkout's live history out of unrelated tests.
+
+    The daily run tests its own data commit, so a real held launch would
+    otherwise join every test's candidates. See tests/test_held_launches.py.
+    """
+    with patch("main.read_held", return_value=[], create=True):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def no_outbound_article_fetches():
     """Keep the suite hermetic now that ranking opens every candidate's link.
 

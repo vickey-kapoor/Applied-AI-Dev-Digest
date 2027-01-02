@@ -46,7 +46,7 @@ class Digest:
     def held(self):
         return [item["launch"] for item in self.rows()[0]["held_launches"]]
 
-    def run(self, offset, items, keep, launches=(), failing=()):
+    def run(self, offset, items, keep, launches=(), failing=(), refused=False):
         """`keep` lists titles in ranked order. `launches` maps titles to models."""
         names = dict(launches)
         day = START + timedelta(days=offset)
@@ -89,7 +89,7 @@ class Digest:
 
         clock = Mock(wraps=datetime)
         clock.now.side_effect = lambda tz=None: noon.astimezone(tz)
-        sent = Mock()
+        sent = Mock(side_effect=main.PreDeliveryError("no") if refused else None)
         patches = [
             patch("main.now_local", return_value=noon),
             patch("src.json_exporter.datetime", clock),
@@ -110,7 +110,7 @@ class Digest:
             try:
                 main.main()
             except SystemExit as stop:
-                assert not stop.code
+                assert bool(stop.code) is refused
         return sent.call_args.args[2] if sent.called else None
 
 
@@ -184,6 +184,30 @@ def test_the_model_name_catches_a_repeat_that_the_title_hides(digest):
     assert digest.run(1, [other], keep, names) == other["title"]
     assert digest.rows()[0]["top_launch"] == "Mistral-5"
     assert digest.held() == []
+
+
+def test_a_launch_that_provably_never_went_out_keeps_waiting(digest):
+    _passed_over(digest)
+    both = [HELIUM["title"], MISTRAL["title"]]
+    digest.run(1, [], both, LAUNCHES, refused=True)
+    assert digest.rows()[0]["telegram_sent"] is False
+    assert digest.held() == ["Gemini Helium", "Mistral 5"]
+
+
+@pytest.mark.parametrize(
+    "launch, title, repeat",
+    [
+        ("Qwen2.5", "Qwen2 is out", False),
+        ("Qwen2", "Qwen2.5 is out", False),
+        ("Qwen2.5", "Qwen 2.5 is out", True),
+        ("GPT-4", "GPT-4o is out", False),
+        ("GPT-6.3 Astra", "Introducing GPT\u20116.3 Astra", True),
+    ],
+)
+def test_versions_written_into_a_name_are_compared_whole(launch, title, repeat):
+    from src.held_launches import _was_sent
+
+    assert _was_sent(launch, [{"top_title": title}]) is repeat
 
 
 def test_a_different_version_is_a_different_launch(digest):

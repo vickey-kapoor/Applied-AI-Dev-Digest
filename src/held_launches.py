@@ -42,8 +42,11 @@ _ENTRY_CHARS = 4000
 
 
 def _names(text: object) -> str:
-    """Reduce text to spaced words. "Mistral 5" stays apart from "Mistral 5.1"."""
-    words = re.findall(r"\d+(?:\.\d+)+|[^\W_]+", str(text or "").casefold())
+    """Reduce text to spaced words and whole versions.
+
+    "Qwen2.5" equals "Qwen 2.5" and stays apart from "Qwen2".
+    """
+    words = re.findall(r"\d+(?:\.\d+)*[^\W\d_]*|[^\W\d_]+", str(text or "").casefold())
     return f" {' '.join(words)} " if words else ""
 
 
@@ -140,6 +143,7 @@ def still_held(
 
     Only launches the ranker kept today stay. One whose brief failed the fact
     check does not, because it would take one of the day's two attempts again.
+    ``sent_item`` is the story that reached the reader, or may have.
     """
     day = date.fromisoformat(today)
     sent = _sent_rows(load_json("digests.json").get("digests", []))

@@ -385,7 +385,9 @@ def main():
     waiting = None
     if get_last_ranking_outcome()[0] in ("selected", "abstained"):
         try:
-            waiting = still_held(ranked_candidates, held, top_item, failed_checks, today_local)
+            # A pick that provably never went out can still wait for another day.
+            sent = top_item if delivery_status in ("delivered", "ambiguous_delivery") else None
+            waiting = still_held(ranked_candidates, held, sent, failed_checks, today_local)
             logger.info("Holding %d launch(es): %s", len(waiting), "; ".join(w["launch"] for w in waiting) or "none")
         except Exception as e:
             logger.warning("Could not update the held launches (%s)", type(e).__name__)

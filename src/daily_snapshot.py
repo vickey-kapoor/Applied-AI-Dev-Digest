@@ -44,11 +44,13 @@ def freeze_snapshot(
     observations: dict[str, datetime],
     coverage: dict[str, str],
     policy_version: str,
+    held: Iterable[str] = (),
 ) -> dict:
     """Persist the first complete snapshot and reuse it on subsequent attempts.
 
     Observations map committed revision IDs to their first collection times.
     The caller supplies the planned cutoff so a delayed runner cannot widen it.
+    Held revisions are launches from earlier mornings. They join whatever their age.
     """
     cutoff_text = _utc(cutoff)
     cutoff_utc = datetime.fromisoformat(cutoff_text)
@@ -70,6 +72,9 @@ def freeze_snapshot(
         ):
             read_revision(namespace, revision, retain=True)
             revisions.append(revision)
+    for revision in sorted(set(held) - set(revisions)):
+        read_revision(namespace, revision, retain=True)
+        revisions.append(revision)
 
     inputs = {
         "cutoff": cutoff_text,
@@ -125,6 +130,7 @@ def freeze_from_collection_runs(
     *,
     expected_sources: Iterable[str],
     policy_version: str,
+    held: Iterable[str] = (),
 ) -> dict:
     """Freeze stored collection observations and source coverage as of cutoff.
 
@@ -173,4 +179,7 @@ def freeze_from_collection_runs(
 
     for source, (_, status) in latest_runs.items():
         coverage[source] = status
-    return freeze_snapshot(namespace, cutoff, observations, coverage, policy_version)
+    extra = {"held": held} if held else {}
+    return freeze_snapshot(
+        namespace, cutoff, observations, coverage, policy_version, **extra
+    )

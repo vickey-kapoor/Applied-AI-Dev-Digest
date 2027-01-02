@@ -42,7 +42,16 @@ _V2_FIELDS = {
         "enum": [None, *(x.value for x in Exclusion)],
     },
     "support": {"type": "string"},
+    "launch": {"type": "string"},
 }
+
+
+LAUNCH_RULE = """
+Set launch to the model's name and version, exactly as the excerpt writes them
+and with no other words, when the candidate announces a new model that
+developers can use right away through an API or as downloadable open weights.
+Otherwise, including for an update to an existing model, use an empty string.
+"""
 
 
 def _schema(fields: dict) -> dict:
@@ -119,7 +128,7 @@ true only for evidence scores of 1 or 2. Popularity is irrelevant.
 Set project_fit only for a direct fit to Scout, Operon or AI Isolation Research.
 Judge every candidate, including weak ones. Assessments are not rankings.
 
-{SCOPE_RULES if v2 else ""}
+{SCOPE_RULES + LAUNCH_RULE if v2 else ""}
 {UNTRUSTED_DATA_RULE}
 
 {block}
@@ -155,8 +164,14 @@ assessment per zero-based candidate index and use only these fields:
 
     by_index: dict[int, EditorialAssessment] = {}
     for row in payload["assessments"]:
-        if not isinstance(row, dict) or row.keys() != fields.keys():
+        if not isinstance(row, dict) or row.keys() | {"launch"} != fields.keys() | {
+            "launch"
+        }:
             raise ValueError("Invalid editorial assessment fields")
+        # Replies recorded before launches were named leave it out.
+        launch = row.get("launch", "")
+        if not isinstance(launch, str) or ("launch" in row and not v2):
+            raise ValueError("Invalid launch name")
         index = row["index"]
         if type(index) is not int or not 0 <= index < len(pool) or index in by_index:
             raise ValueError("Invalid or duplicate editorial assessment index")
@@ -173,6 +188,7 @@ assessment per zero-based candidate index and use only these fields:
             exclusion=Exclusion(row["exclusion"])
             if v2 and row["exclusion"] is not None
             else None,
+            launch=" ".join(launch.split())[:80],
         )
         problem = ""
         if assessment.primary_evidence != (assessment.evidence > 0):

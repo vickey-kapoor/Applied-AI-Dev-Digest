@@ -22,7 +22,13 @@ The assessment model must return a complete, indexed decision for each remaining
 | routine-bump | Reject version changes without a capability or performance change. |
 | unsupported-benchmark | Reject claims without supporting methods or evidence. |
 
-The domain, substantive change, primary evidence and practical experiment are all required. Rank by experiment strength, evidence, project fit, recency and stable revision ID. Only a grounding rejection permits a second candidate. A malformed response, refusal or service error fails the run for recovery. A healthy pool without a verified candidate produces a silent skip. An incomplete pool cannot justify abstention.
+The domain, substantive change, primary evidence and practical experiment are all required. Rank by experiment strength (see [held launches](#held-launches)), evidence, project fit, recency and stable revision ID. Only a grounding rejection permits a second candidate. A malformed response, refusal or service error fails the run for recovery. A healthy pool without a verified candidate produces a silent skip. An incomplete pool cannot justify abstention.
+
+## Held launches
+
+An eligible model launch that developers can use now, but that lost to another story, waits for up to five days. Each finished preparation lists such launches, at most three, and its own choice under `editorial.launches`. A later morning adds them to its frozen snapshot after they leave the 72-hour window, assesses them first within the same limit of 25, and ranks each as if its experiment score were 2. A story with a strong experiment and better evidence still goes ahead.
+
+A launch is dropped when it is no longer eligible, when its brief fails the fact check, or when it was delivered. It is also dropped when a story about the same model was chosen on another page, or sent by the noon digest. An unreadable earlier record holds nothing and never stops preparation. See `src/waiting_launches.py`.
 
 ## Assessment limit
 

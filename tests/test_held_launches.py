@@ -238,7 +238,11 @@ def test_a_launch_that_fails_the_fact_check_is_let_go(digest):
 
 def test_no_more_than_three_launches_wait(digest):
     models = [
-        {"title": f"Introducing Model{n}", "url": f"https://example.com/{n}", "source": "Lab"}
+        {
+            "title": f"Introducing Model{n}",
+            "url": f"https://example.com/{n}",
+            "source": "Lab",
+        }
         for n in range(5)
     ]
     names = {item["title"]: f"Model{n}" for n, item in enumerate(models)}

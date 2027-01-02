@@ -63,7 +63,8 @@ def _sent_rows(rows: list[dict]) -> list[dict]:
     return [
         row
         for row in rows
-        if row.get("telegram_sent") or row.get("delivery_status") == "ambiguous_delivery"
+        if row.get("telegram_sent")
+        or row.get("delivery_status") == "ambiguous_delivery"
     ]
 
 
@@ -89,7 +90,9 @@ def read_held(today: str) -> list[dict]:
     """
     try:
         rows = load_json("digests.json").get("digests", [])
-        listed = next((row["held_launches"] for row in rows if "held_launches" in row), [])
+        listed: list = next(
+            (row["held_launches"] for row in rows if "held_launches" in row), []
+        )
         day, sent = date.fromisoformat(today), _sent_rows(rows)
         sent_ids = {row.get("top_paper_id") for row in sent}
         return [

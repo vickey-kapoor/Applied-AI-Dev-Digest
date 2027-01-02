@@ -1194,5 +1194,27 @@
     "observation": "A docstring in the file that connects requests to the spending meter, or a comment beside a database setting in a paid workflow, asked the owner for a cost approval.",
     "invariant": "Extend 159-cost-syntax and 159-runner-comment. Clear only text that cannot run: docstrings in the metered entry's file, and workflow comments or layout when both files parse to the same values. Wider exemptions for new options, commands or jobs beside a paid one let spending past the owner.",
     "test": "test_a_docstring_beside_the_meter_is_free"
+  },
+  {
+    "id": "197-noon-papers-reason",
+    "pr": 197,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "70c40c22af3071aa1e41807da54a9f5e8a8c8d48",
+    "corrected": "1c3000ecdd8d5a543d60d833f2f4bc4da878f5bc",
+    "observation": "The noon digest lost its papers source after one quick refusal per day, and the log did not say why.",
+    "invariant": "Read a failed papers day again a bounded number of times, then record the status and the site's reason in the log and the source health.",
+    "test": "test_a_lasting_failure_stops_and_names_the_reason"
+  },
+  {
+    "id": "197-paper-servers-disagree",
+    "pr": 197,
+    "area": "selection",
+    "requirement": "G1",
+    "failed": "70c40c22af3071aa1e41807da54a9f5e8a8c8d48",
+    "corrected": "1c3000ecdd8d5a543d60d833f2f4bc4da878f5bc",
+    "observation": "Hugging Face's servers name different latest days, so a server that was behind could fail the papers source for a day that was already open.",
+    "invariant": "Extend 192-paper-day-not-open. Ask again when a day is refused for its date, and fail the source if it stays refused. Never count an unread day as read.",
+    "test": "test_a_day_refused_by_a_server_that_is_behind_is_asked_again"
   }
 ]

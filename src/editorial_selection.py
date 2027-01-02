@@ -33,6 +33,8 @@ class EditorialAssessment:
     exclusion: Exclusion | None = None
     # The model's evidence did not check out, so its judgment counts for nothing.
     unverified: bool = False
+    # The model's name, when the item launches one that developers can use now.
+    launch: str = ""
 
     @property
     def rejection_reason(self) -> str:
@@ -82,11 +84,15 @@ def rank_assessed_candidates(
     assessments: Sequence[EditorialAssessment],
     *,
     collection_complete: bool,
+    held: Collection[str] = (),
 ) -> tuple[str, ...]:
     """Return the first and optional second candidate to verify.
 
     An empty tuple is a justified abstention. Incomplete assessment, or an
     incomplete collection with no eligible item, raises a retryable error.
+
+    A held launch was passed over on an earlier morning. It ranks as if its
+    experiment were strong, so only a story that is strong itself stays ahead.
     """
     expected = set(candidate_ids)
     assessed = {assessment.candidate_id for assessment in assessments}
@@ -107,7 +113,7 @@ def rank_assessed_candidates(
     eligible.sort(key=lambda assessment: assessment.candidate_id)
     eligible.sort(
         key=lambda assessment: (
-            assessment.experiment,
+            2 if assessment.candidate_id in held else assessment.experiment,
             assessment.evidence,
             assessment.project_fit,
             assessment.published_at.astimezone(timezone.utc),

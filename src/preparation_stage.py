@@ -25,6 +25,7 @@ from src.prepare_snapshot import (
     PreparationResult,
     prepare_snapshot,
 )
+from src.waiting_launches import Waiting, read_waiting
 
 
 @dataclass(frozen=True)
@@ -177,12 +178,16 @@ def run_preparation(
                     "skipped", "already_prepared", current["snapshot_id"]
                 )
         sources = tuple(sorted(set(expected_sources)))
+        waiting = (
+            read_waiting(namespace, day) if policy_version == VERSION else Waiting()
+        )
         snapshot = freeze_from_collection_runs(
             namespace,
             cutoff,
             _manifests(namespace, collection_slots, cutoff, sources),
             expected_sources=sources,
             policy_version=policy_version,
+            held=waiting.held,
         )
         if snapshot["inputs"]["policy_version"] != policy_version and VERSION in (
             policy_version,
@@ -212,6 +217,7 @@ def run_preparation(
             draft=draft,
             read_delivered_identities=read_delivered_identities,
             assessment_limit=assessment_limit,
+            waiting=waiting,
         )
     except Exception as error:
         note(error)

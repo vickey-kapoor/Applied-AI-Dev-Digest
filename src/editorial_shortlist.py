@@ -5,7 +5,7 @@ an item for the digest, and it returns everything it leaves out.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from typing import TYPE_CHECKING
@@ -72,12 +72,17 @@ def _source(item: "PreparationEvidence") -> str:
     return host if host in _PUBLISHERS else "discovery"
 
 
-def shortlist(evidence: Mapping[str, "PreparationEvidence"], limit: int) -> Shortlist:
+def shortlist(
+    evidence: Mapping[str, "PreparationEvidence"],
+    limit: int,
+    first: Collection[str] = (),
+) -> Shortlist:
     """Give each source a turn, best-signalled items first, until the limit.
 
     Turns keep a long paper listing from displacing changelogs and engineering
     blogs. Recency and then the revision only break ties. Bare titles wait
-    until every candidate with usable text has had a turn.
+    until every candidate with usable text has had a turn. Launches held from an
+    earlier morning go first.
     """
     if type(limit) is not int or limit < 1:
         raise ValueError("The shortlist limit must be a positive integer")
@@ -109,6 +114,7 @@ def shortlist(evidence: Mapping[str, "PreparationEvidence"], limit: int) -> Shor
         queue.append((thin, turns[source], score, recency, revision))
     queue.sort()
     keys = [entry[-1] for entry in queue]
+    keys.sort(key=lambda key: key not in first)
     return Shortlist(
         {key: evidence[key] for key in keys[:limit]},
         {

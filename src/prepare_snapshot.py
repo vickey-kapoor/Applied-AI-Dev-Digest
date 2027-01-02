@@ -15,6 +15,7 @@ from src.failure_notes import note
 from src.model_budget import BudgetRefused
 from src.prepared_brief import PreparedBrief, UnsupportedBriefError, prepare_brief
 from src.url_guard import check_url_shape
+from src.waiting_launches import Waiting, list_launches
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,7 @@ def prepare_snapshot(
     v2: bool = False,
     read_delivered_identities: Callable[[str], Collection[str]] | None = None,
     assessment_limit: int | None = None,
+    waiting: Waiting = Waiting(),
 ) -> PreparationResult:
     """Assess the frozen pool and verify no more than two ranked drafts.
 
@@ -190,6 +192,8 @@ def prepare_snapshot(
         v2=v2,
         read_delivered_identities=read_delivered_identities,
         assessment_limit=assessment_limit,
+        waiting=waiting,
+        day=day,
     )
 
 
@@ -204,6 +208,8 @@ def prepare_evidence(
     v2: bool,
     read_delivered_identities: Callable[[str], Collection[str]] | None,
     assessment_limit: int | None = None,
+    waiting: Waiting = Waiting(),
+    day: date | None = None,
 ) -> PreparationResult:
     """Apply the same policy to validated evidence without accessing storage."""
     reasons: dict[str, str] = {}
@@ -243,7 +249,7 @@ def prepare_evidence(
 
     try:
         if editorial is not None and assessment_limit is not None:
-            chosen = shortlist(evidence, assessment_limit)
+            chosen = shortlist(evidence, assessment_limit, waiting.held)
             reasons.update(dict.fromkeys(chosen.omitted, NOT_ASSESSED))
             editorial["shortlist"] = {
                 "limit": assessment_limit,
@@ -263,7 +269,14 @@ def prepare_evidence(
             # A story nobody judged properly cannot justify a quiet day.
             collection_complete = False
         ranked = rank_assessed_candidates(
-            evidence.keys(), assessments, collection_complete=collection_complete
+            evidence.keys(),
+            assessments,
+            collection_complete=collection_complete,
+            held={
+                row.candidate_id
+                for row in assessments
+                if row.launch and waiting.since(row.candidate_id, row.launch)
+            },
         )
     except BudgetRefused:
         return PreparationResult("failed", "budget_refused", snapshot_id)
@@ -274,6 +287,13 @@ def prepare_evidence(
     by_id = {a.candidate_id: a for a in assessments}
     for key, assessment in by_id.items():
         reasons[key] = assessment.rejection_reason or "lower-ranked"
+
+    def record_launches(selected: str | None) -> None:
+        if editorial is not None and day is not None:
+            editorial["launches"] = list_launches(
+                day, evidence, assessments, reasons, selected, waiting
+            )
+
     attempts: list[str] = []
     operational_failure = False
     for revision in ranked:
@@ -330,10 +350,12 @@ def prepare_evidence(
                     "violations": [],
                 },
             )
+            record_launches(revision)
         return PreparationResult(
             "ready", "verified", snapshot_id, tuple(attempts), brief, editorial
         )
 
+    record_launches(None)
     status = "failed" if operational_failure or not collection_complete else "skipped"
     reason = "draft_failed" if operational_failure else "no_verified_candidate"
     return PreparationResult(
